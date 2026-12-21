@@ -1,0 +1,30 @@
+# AirBridge Web (PWA)
+
+React + Vite + TypeScript + Tailwind CSS v4. Dark Glassmorphism, tiếng Việt, mobile-first.
+
+## Route (cùng cổng server 8765)
+
+- `/` — giao diện điện thoại: ghép đôi PIN (QR mở `/?pair=<PIN>` tự điền PIN),
+  gửi file (progress thật), file trên PC, hộp clipboard, mở link trên PC.
+- `/desktop` — giao diện máy tính: tạo PIN + QR, danh sách thiết bị, thu hồi ghép đôi.
+
+Server cần phục vụ `dist/index.html` cho cả `/` và `/desktop` (SPA fallback),
+cùng các API `/api/*` và WebSocket `/ws`.
+
+## Chạy dev
+
+```bash
+npm install
+npm run dev     # Vite dev, proxy /api và /ws -> http://localhost:8765
+```
+
+## Build
+
+```bash
+npm run build   # tsc --noEmit && vite build -> dist/
+npm run preview # xem thử bản build (vẫn proxy API sang 8765)
+```
+
+PWA: `public/manifest.json` + `public/icons/icon.svg` + `public/sw.js`
+(service worker chỉ đăng ký ở bản build, không cache `/api` hay `/ws`).
+Token ghép đôi lưu ở `localStorage`, không có token thật trong source.

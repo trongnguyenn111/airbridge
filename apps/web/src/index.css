@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html { color-scheme: dark; }
+body {
+  @apply bg-[#0b1020] text-slate-100 antialiased;
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+}
+
+/* Nền aurora + kính mờ (Dark Glassmorphism) */
+.aurora {
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: -1;
+  background:
+    radial-gradient(60rem 40rem at 15% -10%, rgba(56, 189, 248, .28), transparent 60%),
+    radial-gradient(50rem 36rem at 90% 0%, rgba(232, 121, 249, .20), transparent 60%),
+    radial-gradient(46rem 40rem at 50% 115%, rgba(129, 140, 248, .24), transparent 60%),
+    #0b1020;
+}
+.glass {
+  background: linear-gradient(150deg, rgba(255,255,255,.10), rgba(255,255,255,.04));
+  border: 1px solid rgba(255,255,255,.14);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: 0 18px 50px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.14);
+}
+.field {
+  @apply w-full rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-base text-slate-50
+         placeholder:text-slate-500 outline-none transition focus:border-sky-400/70 focus:bg-white/10
+         focus:ring-4 focus:ring-sky-400/20;
+}
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 font-semibold text-white
+         bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 shadow-lg shadow-indigo-500/30
+         transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none;
+}
+.btn-soft {
+  @apply inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/8 px-4 py-2.5
+         font-medium text-slate-100 transition hover:bg-white/15 active:scale-[.98] disabled:opacity-50;
+}
+.btn-ghost {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium
+         text-slate-300 transition hover:bg-white/10 hover:text-white active:scale-[.98] disabled:opacity-50;
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+.toast-in { animation: toast-in .25s ease-out; }
+@keyframes pulse-dot { 50% { opacity: .35; } }
+.dot-live { animation: pulse-dot 1.6s ease-in-out infinite; }

@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import { api, formatTime, type Device, type PairingCreate } from '../api';
+import { useToast } from './Toasts';
+
+function pairUrl(data: PairingCreate): string {
+  const base = data.pairUrl || data.url || data.lanUrl || `${location.origin}/`;
+  if (base.includes('pair=')) return base;
+  return `${base}${base.includes('?') ? '&' : '?'}pair=${encodeURIComponent(data.pin)}`;
+}
+
+export default function DesktopApp() {
+  const toast = useToast();
+  const [serverName, setServerName] = useState('');
+  const [pairing, setPairing] = useState<PairingCreate | null>(null);
+  const [qr, setQr] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [devices, setDevices] = useState<Device[] | null>(null);
+  const [devicesError, setDevicesError] = useState('');
+  const [now, setNow] = useState(Date.now());
+
+  const loadDevices = useCallback(async () => {
+    try { setDevices(await api.devices()); setDevicesError(''); }
+    catch (e) { setDevicesError(e instanceof Error ? e.message : 'Không tải được danh sách thiết bị'); }
+  }, []);
+
+  useEffect(() => {
+    api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
+    void loadDevices();
+    const poll = setInterval(() => void loadDevices(), 8000);
+    // WebSocket localhost: nhận sự kiện mở link / file mới / ghép đôi từ iPhone.
+    let ws: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const connect = () => {
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as { type?: string; url?: string; from?: string; file?: { name?: string }; device?: { name?: string } };
+          if (msg.type === 'open-link' && msg.url) { window.open(msg.url, '_blank', 'noopener'); toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok'); }
+          else if (msg.type === 'upload') toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          else if (msg.type === 'pairing') { toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok'); void loadDevices(); }
+          else if (msg.type === 'clipboard') toast('📋 Có văn bản mới từ iPhone', 'ok');
+        } catch { /* bỏ qua */ }
+      };
+      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 3000); };
+    };
+    connect();
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => { closed = true; clearInterval(poll); clearInterval(tick); clearTimeout(retry); ws?.close(); };
+  }, [loadDevices]);
+
+  async function createPin() {
+    setCreating(true);
+    try {
+      const data = await api.createPairing();
+      setPairing(data);
+      setQr(await QRCode.toDataURL(pairUrl(data), {
+        width: 560, margin: 2, color: { dark: '#0b1020', light: '#ffffff' },
+      }));
+      toast('Đã tạo mã PIN ghép đôi', 'ok');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Không tạo được PIN (trang này chỉ dùng trên chính máy tính)', 'error');
+    } finally { setCreating(false); }
+  }
+
+  async function revoke(device: Device) {
+    const id = device.id ?? device.deviceId;
+    const name = device.deviceName ?? device.name ?? 'thiết bị này';
+    if (!id) return;
+    if (!window.confirm(`Thu hồi ghép đôi của ${name}? Thiết bị sẽ bị đăng xuất ngay.`)) return;
+    try {
+      await api.revokeDevice(id);
+      toast(`Đã thu hồi ${name}`, 'ok');
+      void loadDevices();
+    } catch (e) { toast(e instanceof Error ? e.message : 'Thu hồi thất bại', 'error'); }
+  }
+
+  const expiresIn = pairing?.expiresAt
+    ? Math.max(0, Math.round((new Date(pairing.expiresAt).getTime() - now) / 1000))
+    : null;
+  const qrIsLocalhost = pairing && !pairing.pairUrl && !pairing.url && !pairing.lanUrl
+    && ['localhost', '127.0.0.1'].includes(location.hostname);
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-8">
+      <header className="glass flex flex-wrap items-center justify-between gap-3 rounded-3xl px-5 py-4">
+        <div className="flex items-center gap-3">
+          <img src="/icons/icon.svg" alt="" className="h-12 w-12 rounded-2xl" />
+          <div>
+            <h1 className="text-xl font-bold leading-tight">AirBridge <span className="text-slate-400">· Máy tính</span></h1>
+            <p className="text-sm text-slate-400">{serverName ? `Máy chủ: ${serverName}` : 'Kết nối iPhone qua mạng LAN'}</p>
+          </div>
+        </div>
+        <a href="/" className="btn-soft text-sm">Mở giao diện điện thoại →</a>
+      </header>
+
+      <div className="mt-5 grid gap-5 md:grid-cols-2">
+        <section className="glass rounded-[2rem] p-6">
+          <h2 className="text-xl font-bold">Ghép đôi iPhone</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+            Tạo mã PIN, rồi trên iPhone quét mã QR (cùng mạng Wi-Fi) hoặc mở địa chỉ AirBridge và nhập PIN.
+          </p>
+
+          {!pairing ? (
+            <button className="btn-primary mt-6 w-full py-4 text-base" disabled={creating} onClick={() => void createPin()}>
+              {creating ? 'Đang tạo…' : '🔗 Tạo mã PIN ghép đôi'}
+            </button>
+          ) : (
+            <div className="mt-6 flex flex-col items-center text-center">
+              {qr && <img src={qr} alt={`Mã QR ghép đôi, PIN ${pairing.pin}`}
+                className="w-56 max-w-full rounded-3xl bg-white p-2 shadow-2xl" />}
+              <p className="mt-5 text-sm text-slate-400">Mã PIN</p>
+              <p className="text-5xl font-extrabold tracking-[.3em]">{pairing.pin}</p>
+              {expiresIn !== null && (
+                <p className={`mt-2 text-sm ${expiresIn === 0 ? 'text-red-300' : 'text-slate-400'}`}>
+                  {expiresIn === 0 ? 'Mã đã hết hạn — tạo mã mới nhé' : `Hết hạn sau ${expiresIn} giây`}
+                </p>
+              )}
+              <p className="mt-3 max-w-full break-all text-xs text-slate-500">{pairUrl(pairing)}</p>
+              {qrIsLocalhost && (
+                <p className="mt-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
+                  ⚠️ QR đang trỏ tới localhost vì máy chủ chưa trả địa chỉ LAN — điện thoại sẽ không mở được.
+                  Hãy nhập PIN tay trên iPhone, hoặc mở trang này bằng địa chỉ IP LAN của máy tính.
+                </p>
+              )}
+              <button className="btn-soft mt-5" disabled={creating} onClick={() => void createPin()}>
+                {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="glass rounded-[2rem] p-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-bold">Thiết bị đã ghép đôi</h2>
+            <button className="btn-soft !px-3 !py-1.5 text-sm" onClick={() => void loadDevices()}>↻ Làm mới</button>
+          </div>
+          {devicesError && (
+            <p className="mt-4 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">{devicesError}</p>
+          )}
+          {devices === null && !devicesError && <p className="mt-4 text-sm text-slate-400">Đang tải…</p>}
+          {devices?.length === 0 && (
+            <p className="mt-4 text-sm leading-relaxed text-slate-400">
+              Chưa có thiết bị nào. Tạo mã PIN ở khung bên cạnh rồi quét QR bằng iPhone.
+            </p>
+          )}
+          <ul className="mt-4 space-y-3">
+            {devices?.map((d, i) => {
+              const id = d.id ?? d.deviceId ?? String(i);
+              return (
+                <li key={id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                  <span className="text-2xl">📱</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2 font-medium">
+                      <span className="truncate">{d.deviceName ?? d.name ?? 'Thiết bị'}</span>
+                      {d.online !== undefined && (
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${d.online ? 'dot-live bg-emerald-400' : 'bg-slate-500'}`} />
+                      )}
+                    </span>
+                    <span className="block text-xs text-slate-400">
+                      {d.createdAt ? `Ghép đôi ${formatTime(d.createdAt)}` : ''}
+                      {d.lastSeenAt ? ` · Hoạt động ${formatTime(d.lastSeenAt)}` : ''}
+                    </span>
+                  </span>
+                  <button className="btn-ghost shrink-0 !text-red-300 hover:!bg-red-500/15" onClick={() => void revoke(d)}>
+                    Thu hồi
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-5 text-xs leading-relaxed text-slate-500">
+            Thu hồi sẽ ngắt kết nối của thiết bị ngay lập tức. Trang máy tính này chỉ nên mở trên chính máy Windows chạy AirBridge.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

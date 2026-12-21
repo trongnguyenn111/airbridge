@@ -1,0 +1,14 @@
+node_modules/
+dist/
+data/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+release/
+out/
+*.exe
+*.blockmap
+coverage/
+scripts/smoke-result.json

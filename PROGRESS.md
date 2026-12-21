@@ -1,0 +1,27 @@
+# PROGRESS — AirBridge
+
+Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chưa đo** (chỉ đo Linux/CI).
+
+## v0.1 Core Transfer
+- [x] Fastify+WS+multipart+static cổng 8765, PWA `/` + `/desktop` + manifest
+- [x] PIN 6 số 60s một lần, QR, token randomBytes(32) lưu băm SHA-256, tạo PIN/thu hồi chỉ localhost, revoke đóng WS 4401
+- [x] Upload stream chống trùng tên/traversal, download Range, hộp văn bản lịch sử 50, open-link qua WS desktop
+- [x] Baseline: build + lint + smoke 17/17 PASS (Linux, 21/12/2026)
+
+## v0.2 Shortcuts + Clipboard
+- [ ] PlatformAdapter (clipboard/media/volume/lock/open URL/folder/mDNS, stub unsupported rõ ràng)
+- [ ] Clipboard 2 chiều + lịch sử 50 + dedup/echo
+- [ ] API Shortcuts upload/clipboard get-set/open-url (Bearer, JSON gọn)
+- [ ] Tab Clipboard UI + mục iOS Shortcuts Setup + shortcuts/README.md
+
+## v0.3 Smart Productivity
+- [ ] HEIC→JPG tự động + công tắc + lỗi giữ gốc
+- [ ] Instant Camera-to-PC UI/API/shortcut
+- [ ] Open URL chỉ http/https qua adapter execFile không shell
+- [ ] Remote mini volume/media/lock, công tắc quyền mặc định TẮT, 403 khi tắt
+- [ ] Trang Cài đặt + scripts/allow-firewall.ps1 (chưa đo Windows)
+
+## v1.0 Electron + Release
+- [ ] apps/desktop Electron Tray, electron-builder NSIS+Portable (.exe chưa kiểm chứng, CI windows build)
+- [ ] CI ubuntu+windows + release.yml tag v*
+- [ ] README.md (EN) + README.vi.md, CONTRIBUTING, SECURITY, CHANGELOG, version 1.0.0
