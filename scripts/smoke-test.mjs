@@ -1,8 +1,38 @@
-// Kiểm chứng AirBridge v0.1 bằng HTTP thật. Chạy server trước, rồi: node scripts/smoke-test.mjs
+// Kiểm chứng AirBridge bằng HTTP thật.
+// - Có AIRBRIDGE_URL: test server đang chạy ở địa chỉ đó.
+// - Không có: tự spawn server đã build (apps/server/dist) với thư mục tạm rồi tắt.
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const BASE = process.env.AIRBRIDGE_URL ?? "http://127.0.0.1:8765";
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+let BASE = process.env.AIRBRIDGE_URL;
+let serverProc = null;
+let tmpRoot = null;
+if (!BASE) {
+  const port = 18765 + Math.floor(Math.random() * 1000);
+  BASE = `http://127.0.0.1:${port}`;
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "airbridge-smoke-"));
+  serverProc = spawn(process.execPath, [path.join(ROOT, "apps/server/dist/index.js")], {
+    env: {
+      ...process.env,
+      AIRBRIDGE_PORT: String(port),
+      AIRBRIDGE_DATA_DIR: path.join(tmpRoot, "data"),
+      AIRBRIDGE_DOWNLOAD_DIR: path.join(tmpRoot, "downloads"),
+    },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      const res = await fetch(`${BASE}/api/health`);
+      if (res.ok) break;
+    } catch { /* server chưa lên */ }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
 const results = [];
 function check(name, ok, detail = "") {
   results.push({ name, ok, detail });
@@ -108,7 +138,38 @@ check("thu hồi thiết bị", revoked.status === 200);
 const afterRevoke = await json("/api/files", { headers: auth });
 check("token sau thu hồi bị 401", afterRevoke.status === 401);
 
+// 8. Shortcuts API + clipboard dedup (v0.2) — dùng token mới vì token cũ đã thu hồi
+const created2 = await json("/api/pairing/create", { method: "POST" });
+const paired2 = await json("/api/pairing/verify", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ pin: created2.body.data.pin, deviceName: "Shortcut test" }),
+});
+const auth2 = { authorization: `Bearer ${paired2.body.data.token}` };
+const scSet = await json("/api/shortcuts/clipboard", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ text: "Từ Shortcuts" }),
+});
+check("shortcuts clipboard set", scSet.status === 200 && scSet.body.text === "Từ Shortcuts");
+const scGet = await json("/api/shortcuts/clipboard", { headers: auth2 });
+check("shortcuts clipboard get", scGet.status === 200 && scGet.body.text === "Từ Shortcuts");
+const scNoAuth = await json("/api/shortcuts/clipboard");
+check("shortcuts không token bị 401", scNoAuth.status === 401);
+const dup = await json("/api/clipboard", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ text: "Từ Shortcuts" }),
+});
+check("clipboard dedup", dup.body.data.deduped === true);
+const desktop = await fetch(BASE + "/desktop");
+check("PWA /desktop trả 200", desktop.status === 200);
+const manifest = await fetch(BASE + "/manifest.json");
+check("manifest trả 200", manifest.status === 200);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);
+if (serverProc) serverProc.kill();
+if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
 process.exit(failed.length ? 1 : 0);

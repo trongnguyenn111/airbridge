@@ -333,10 +333,15 @@ export default function MobileApp() {
                 <button className="btn-primary flex-1" disabled={!clipText.trim()} onClick={() => void onSendClip()}>Gửi sang PC</button>
                 <button className="btn-soft" onClick={() => void pasteFromDevice()}>Dán từ máy này</button>
                 <button className="btn-ghost" onClick={() => void loadClip()}>↻ Làm mới</button>
+                <button className="btn-ghost" onClick={() => void (async () => {
+                  try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard từ PC' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
+                  catch (e) { toast(e instanceof Error ? e.message : 'Không kéo được clipboard PC', 'error'); }
+                })()}>⬇ Kéo từ PC</button>
               </div>
               <p className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
-                ℹ️ Safari iOS khoá clipboard hệ thống trên HTTP trong mạng LAN, nên đây là hộp gửi văn bản:
-                bạn dán tay vào ô trên. Đồng bộ clipboard hệ thống tự động qua Shortcuts sẽ có ở bản v0.2.
+                ℹ️ Safari iOS khoá clipboard hệ thống trên HTTP trong mạng LAN. Văn bản gửi từ đây được ghi
+                thẳng vào clipboard của PC. Muốn gửi/nhận clipboard hệ thống của iPhone tự động, hãy tạo
+                phím tắt theo mục “iOS Shortcuts Setup” bên dưới.
               </p>
               <h3 className="mt-5 font-semibold">Lịch sử</h3>
               <p className="text-xs text-slate-400">Bấm vào một mục để copy.</p>
@@ -354,6 +359,19 @@ export default function MobileApp() {
                   </li>
                 ))}
               </ul>
+              <div className="mt-6 rounded-2xl border border-sky-400/30 bg-sky-400/10 px-4 py-4 text-sm leading-relaxed text-sky-50">
+                <h3 className="font-semibold">📱 iOS Shortcuts Setup (Phím tắt)</h3>
+                <p className="mt-1.5 text-sky-100/90">
+                  Tạo 3 phím tắt trong app Phím tắt để gửi ảnh từ Share Sheet, chạm mặt lưng (Back Tap)
+                  gửi clipboard lên PC và lấy clipboard PC về iPhone. Hướng dẫn từng bước: thư mục
+                  <strong> shortcuts/README.md</strong> trong repo AirBridge.
+                </p>
+                <p className="mt-2 break-all text-xs text-sky-100/80">Địa chỉ server: {location.origin}</p>
+                <button className="btn-soft mt-3" onClick={() => void copyText(auth.token ?? '')}>
+                  Copy Device Token cho Shortcuts
+                </button>
+                <p className="mt-2 text-xs text-sky-100/70">Token chỉ của thiết bị này — đừng chia sẻ cho ai.</p>
+              </div>
             </section>
           )}
 

@@ -63,6 +63,8 @@ export const api = {
   clipboard: () => request<{ items: ClipItem[] }>('/api/clipboard'),
   sendClipboard: (text: string) =>
     request<unknown>('/api/clipboard', { method: 'POST', body: JSON.stringify({ text }) }),
+  pullClipboard: () =>
+    request<{ text: string; changed: boolean }>('/api/clipboard/pull', { method: 'POST', body: '{}' }),
   openLink: (url: string) =>
     request<unknown>('/api/open-link', { method: 'POST', body: JSON.stringify({ url }) }),
   createPairing: () => request<PairingCreate>('/api/pairing/create', { method: 'POST', body: '{}' }),

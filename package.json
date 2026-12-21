@@ -18,8 +18,9 @@
     "dev": "pnpm --filter @airbridge/server dev",
     "lint": "eslint .",
     "start": "pnpm --filter @airbridge/server start",
-    "test": "node scripts/smoke-test.mjs"
+    "test": "pnpm --filter @airbridge/server test && node scripts/smoke-test.mjs",
+    "typecheck": "pnpm -r typecheck"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module"
 }

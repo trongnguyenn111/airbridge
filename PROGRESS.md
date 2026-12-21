@@ -9,10 +9,11 @@ Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chư
 - [x] Baseline: build + lint + smoke 17/17 PASS (Linux, 21/12/2026)
 
 ## v0.2 Shortcuts + Clipboard
-- [ ] PlatformAdapter (clipboard/media/volume/lock/open URL/folder/mDNS, stub unsupported rõ ràng)
-- [ ] Clipboard 2 chiều + lịch sử 50 + dedup/echo
-- [ ] API Shortcuts upload/clipboard get-set/open-url (Bearer, JSON gọn)
-- [ ] Tab Clipboard UI + mục iOS Shortcuts Setup + shortcuts/README.md
+- [x] PlatformAdapter (clipboard/media/volume/lock/open URL/folder/mDNS stub unsupported rõ ràng; Windows execFile args cố định, Linux/CI không crash)
+- [x] Clipboard 2 chiều + lịch sử 50 + dedup/echo, lưu atomic data/clipboard.json, poll clipboard hệ thống Windows
+- [x] API Shortcuts upload/clipboard get-set/open-url (Bearer, JSON gọn)
+- [x] Tab Clipboard UI + mục iOS Shortcuts Setup (mobile + desktop) + shortcuts/README.md tiếng Việt
+- [x] Test Vitest+Supertest 15/15 + smoke 23/23 (Linux; iPhone/Windows thật chưa đo)
 
 ## v0.3 Smart Productivity
 - [ ] HEIC→JPG tự động + công tắc + lỗi giữ gốc

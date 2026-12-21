@@ -38,7 +38,7 @@ Giới hạn thật: HTTP trong LAN không mã hóa. Chỉ dùng trên Wi-Fi nh�
 ## Clipboard và link
 
 - Safari iOS khóa clipboard hệ thống trên HTTP LAN (không phải secure context), nên v0.1 có **hộp gửi văn bản** trong PWA + lịch sử 50 mục; clipboard hệ thống hai chiều qua iOS Shortcuts ở v0.2 (xem `docs/SHORTCUTS.md`).
-- `POST /api/open-link` phát sự kiện WebSocket cho trang desktop mở link; mở trực tiếp trên Windows thuộc bản Tauri v1.0.
+- `POST /api/open-link` phát sự kiện WebSocket cho trang desktop mở link; mở trực tiếp trên Windows qua PlatformAdapter (rundll32, execFile không shell); adapter không mở được thì phát sự kiện cho trang desktop.
 
 ## Sự kiện WebSocket `/ws`
 
@@ -47,6 +47,15 @@ Giới hạn thật: HTTP trong LAN không mã hóa. Chỉ dùng trên Wi-Fi nh�
 ## Lộ trình
 
 - **v0.1 Core Transfer** (bản này): ghép đôi QR/PIN, truyền file hai chiều, hộp văn bản, PWA, trang desktop.
-- **v0.2 Shortcuts**: bộ phím tắt Share Sheet/Back Tap, clipboard hệ thống, Instant Camera/Screenshot-to-PC.
-- **v0.3 Smart Productivity**: HEIC→JPG, lịch sử clipboard đầy đủ, remote control mini (media, âm lượng, khóa máy).
-- **v1.0 Tauri flagship**: app Windows System Tray (Tauri v2 + Rust), tự khởi động, mở link/file trực tiếp, ký số.
+- **v0.2 Shortcuts**: bộ phím tắt Share Sheet/Back Tap, clipboard hệ thống 2 chiều + lịch sử 50 + dedup/echo, API Shortcuts gọn.
+- **v0.3 Smart Productivity**: HEIC→JPG, Instant Camera-to-PC, remote control mini (media, âm lượng, khóa máy) có công tắc quyền, trang Cài đặt.
+- **v1.0 Electron flagship**: app Windows System Tray bằng **Electron** (master prompt mới chốt Electron, thay Tauri trong VERDICT v0.1), electron-builder NSIS + Portable.
+
+## PlatformAdapter (v0.2+)
+
+Mọi thao tác hệ điều hành đi qua `apps/server/src/platform.ts`: clipboard đọc/ghi
+(Windows: `Get-Clipboard`/`clip.exe`), mở URL (`rundll32 url.dll,FileProtocolHandler`),
+mở thư mục (`explorer.exe`), âm lượng/media (PowerShell `keybd_event` script cố định),
+khóa máy (`rundll32 user32.dll,LockWorkStation`), mDNS (stub trả `unsupported` rõ ràng —
+chưa có thư viện MIT đã kiểm chứng). Mọi lệnh dùng `execFile` với args cố định,
+không nội suy input người dùng vào shell. Linux/CI trả `unsupported` thay vì crash.

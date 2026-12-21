@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, formatTime, type Device, type PairingCreate } from '../api';
+import { api, formatTime, type ClipItem, type Device, type PairingCreate } from '../api';
 import { useToast } from './Toasts';
 
 function pairUrl(data: PairingCreate): string {
@@ -18,6 +18,12 @@ export default function DesktopApp() {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [devicesError, setDevicesError] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [clipText, setClipText] = useState('');
+  const [clipItems, setClipItems] = useState<ClipItem[]>([]);
+
+  const loadClip = useCallback(async () => {
+    try { setClipItems((await api.clipboard()).items ?? []); } catch { /* giữ lịch sử cũ */ }
+  }, []);
 
   const loadDevices = useCallback(async () => {
     try { setDevices(await api.devices()); setDevicesError(''); }
@@ -27,7 +33,8 @@ export default function DesktopApp() {
   useEffect(() => {
     api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
     void loadDevices();
-    const poll = setInterval(() => void loadDevices(), 8000);
+    void loadClip();
+    const poll = setInterval(() => { void loadDevices(); void loadClip(); }, 8000);
     // WebSocket localhost: nhận sự kiện mở link / file mới / ghép đôi từ iPhone.
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +47,7 @@ export default function DesktopApp() {
           if (msg.type === 'open-link' && msg.url) { window.open(msg.url, '_blank', 'noopener'); toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok'); }
           else if (msg.type === 'upload') toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
           else if (msg.type === 'pairing') { toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok'); void loadDevices(); }
-          else if (msg.type === 'clipboard') toast('📋 Có văn bản mới từ iPhone', 'ok');
+          else if (msg.type === 'clipboard') { toast('📋 Có văn bản mới từ iPhone (đã ghi vào clipboard PC)', 'ok'); void loadClip(); }
         } catch { /* bỏ qua */ }
       };
       ws.onclose = () => { if (!closed) retry = setTimeout(connect, 3000); };
@@ -48,7 +55,7 @@ export default function DesktopApp() {
     connect();
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => { closed = true; clearInterval(poll); clearInterval(tick); clearTimeout(retry); ws?.close(); };
-  }, [loadDevices]);
+  }, [loadDevices, loadClip]);
 
   async function createPin() {
     setCreating(true);
@@ -172,6 +179,50 @@ export default function DesktopApp() {
           </ul>
           <p className="mt-5 text-xs leading-relaxed text-slate-500">
             Thu hồi sẽ ngắt kết nối của thiết bị ngay lập tức. Trang máy tính này chỉ nên mở trên chính máy Windows chạy AirBridge.
+          </p>
+        </section>
+      </div>
+
+      <div className="mt-5 grid gap-5 md:grid-cols-2">
+        <section className="glass rounded-[2rem] p-6">
+          <h2 className="text-xl font-bold">Clipboard hai chiều</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+            Văn bản iPhone gửi lên được ghi thẳng vào clipboard Windows. Gửi ngược lại: dán vào ô dưới,
+            hoặc copy trên PC rồi bấm “Kéo clipboard PC vào lịch sử”.
+          </p>
+          <textarea className="field mt-4 resize-y" rows={3} placeholder="Nội dung gửi sang iPhone…"
+            value={clipText} onChange={(e) => setClipText(e.target.value)} />
+          <div className="mt-3 flex flex-wrap gap-2.5">
+            <button className="btn-primary flex-1" disabled={!clipText.trim()} onClick={() => void (async () => {
+              try { await api.sendClipboard(clipText); setClipText(''); toast('Đã gửi sang iPhone', 'ok'); void loadClip(); }
+              catch (e) { toast(e instanceof Error ? e.message : 'Gửi thất bại', 'error'); }
+            })()}>Gửi sang iPhone</button>
+            <button className="btn-soft" onClick={() => void (async () => {
+              try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard PC vào lịch sử' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
+              catch (e) { toast(e instanceof Error ? e.message : 'Không đọc được clipboard PC', 'error'); }
+            })()}>Kéo clipboard PC</button>
+          </div>
+          <ul className="mt-4 space-y-2.5">
+            {clipItems.slice(0, 10).map((item, i) => (
+              <li key={`${String(item.at)}-${i}`} className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                <span className="block whitespace-pre-wrap break-words text-sm">{item.text}</span>
+                <span className="mt-1 block text-xs text-slate-400">{item.from ? `${item.from} · ` : ''}{formatTime(item.at)}</span>
+              </li>
+            ))}
+          </ul>
+          {clipItems.length === 0 && <p className="mt-3 text-sm text-slate-400">Chưa có nội dung clipboard nào.</p>}
+        </section>
+
+        <section className="glass rounded-[2rem] p-6">
+          <h2 className="text-xl font-bold">📱 iOS Shortcuts Setup</h2>
+          <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-300">
+            <li>Ghép đôi iPhone bằng QR/PIN ở khung trên, rồi trong PWA tab Clipboard bấm “Copy Device Token”.</li>
+            <li>Mở app <strong>Phím tắt</strong> trên iPhone, tạo phím tắt theo hướng dẫn từng bước trong <strong>shortcuts/README.md</strong> (Share Sheet gửi ảnh, Back Tap clipboard 2 chiều).</li>
+            <li>Điền địa chỉ server là IP LAN của máy này, cổng 8765, kèm header Authorization: Bearer + token.</li>
+          </ol>
+          <p className="mt-3 text-xs leading-relaxed text-slate-500">
+            Shortcuts gọi API gọn: POST /api/shortcuts/upload, GET/POST /api/shortcuts/clipboard,
+            POST /api/shortcuts/open-url. Chưa đo trên iPhone thật.
           </p>
         </section>
       </div>
