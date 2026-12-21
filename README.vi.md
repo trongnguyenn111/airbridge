@@ -1,0 +1,103 @@
+# AirBridge 🌉
+
+**Kết nối iPhone (không jailbreak) với Windows qua mạng LAN — không server trung gian, không tài khoản đám mây.**
+
+Quét QR ghép đôi một lần, sau đó gửi ảnh/file gốc từ iPhone lên PC, tải file từ PC xuống
+iPhone, đồng bộ clipboard hai chiều, mở link trên PC, tự chuyển HEIC sang JPG, chụp ảnh
+gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
+
+> English: [README.md](README.md) · Hướng dẫn Phím tắt: [shortcuts/README.md](shortcuts/README.md)
+
+## Tính năng
+
+- 🔐 **Ghép đôi QR + PIN 6 số** (hết hạn 60 giây, dùng một lần), token riêng từng máy
+  chỉ lưu băm SHA-256, thu hồi tức thì (WebSocket đóng mã 4401)
+- 📤 **Gửi file gốc iPhone → PC** stream thẳng xuống `Downloads/AirBridge`, không nạp
+  vào RAM, không nén ảnh; chống trùng tên + path traversal
+- 📥 **Tải file PC → iPhone** hỗ trợ Range (tải tiếp đoạn)
+- 🖼️ **HEIC → JPG tự động** khi upload (giữ cả gốc; lỗi chuyển đổi thì giữ gốc + báo lỗi,
+  không bao giờ mất file), có công tắc trong Cài đặt
+- 📸 **Instant Camera-to-PC**: chụp trong PWA hoặc bằng Phím tắt, ảnh về thẳng PC
+- 📋 **Clipboard hai chiều**: chữ từ iPhone ghi thẳng vào clipboard Windows, kéo ngược
+  clipboard PC về iPhone; lịch sử 50 mục, chống lặp/echo
+- 🔗 **Mở link trên PC**: chỉ http/https (chặn `javascript:`/`file:`/`data:`),
+  mở bằng `execFile` args cố định, không qua shell
+- 🎛️ **Điều khiển từ xa mini**: âm lượng, media, khóa máy — **mặc định TẮT**,
+  chủ máy bật trong Cài đặt (API trả 403 khi đang tắt)
+- 📱 **PWA + iOS Shortcuts**: gửi từ Share Sheet, Back Tap clipboard 2 chiều,
+  mở link, chụp gửi PC ([hướng dẫn từng bước](shortcuts/README.md))
+- 🖥️ **Trang desktop** `/desktop`: QR/PIN, quản lý thiết bị, clipboard,
+  Cài đặt (HEIC, điều khiển từ xa, thư mục nhận, trạng thái)
+- 🪟 **App Electron Tray cho Windows**, đóng gói NSIS + Portable `.exe`
+  bằng GitHub Actions trên `windows-latest`
+
+## Chạy từ mã nguồn
+
+Yêu cầu: Node.js ≥ 20, pnpm 10 (xem `packageManager` trong `package.json`).
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
+
+Server in ra địa chỉ LAN, ví dụ `http://192.168.1.10:8765`.
+
+1. Trên PC mở `http://localhost:8765/desktop` → bấm **Tạo mã PIN ghép đôi**.
+2. iPhone quét QR (cùng Wi-Fi) → xác nhận ghép đôi.
+3. Gửi file, văn bản, link ngay trong PWA. Bấm **Chia sẻ → Thêm vào Màn hình chính**
+   để dùng như app.
+
+**Windows Firewall:** chỉ mở TCP 8765 cho mạng *Private* (Wi-Fi nhà) — chạy
+[`scripts/allow-firewall.ps1`](scripts/allow-firewall.ps1) bằng PowerShell quyền
+Administrator, hoặc bấm Cho phép khi Windows hỏi lần đầu.
+
+## App Windows (.exe)
+
+Khi gắn tag `v*`, workflow `.github/workflows/release.yml` build app Electron Tray
+trên `windows-latest` và đính kèm `.exe` NSIS + Portable vào GitHub Release.
+Menu Tray: mở giao diện máy tính, mở thư mục nhận, xem trạng thái, thoát.
+App tự khởi động server AirBridge cổng 8765.
+
+> ⚠️ Nói thẳng: bản `.exe` **chưa kiểm chứng trên Windows thật**, luồng iPhone
+> **chưa kiểm chứng trên iPhone thật**. Mọi thứ mới đo trên Linux + CI
+> (Vitest/Supertest + smoke HTTP thật). Chi tiết mục nào đã/chưa đo:
+> [VERDICT.md](VERDICT.md), [PROGRESS.md](PROGRESS.md).
+
+## Bảo mật
+
+- Tạo PIN, thu hồi thiết bị, sửa Cài đặt: **chỉ localhost** (chính máy PC).
+- Token thiết bị ngẫu nhiên 32 byte, chỉ lưu băm SHA-256 trong `data/devices.json`
+  (ghi atomic). Thu hồi là ngắt WebSocket ngay.
+- Điều khiển từ xa **mặc định TẮT**, chủ máy tự bật.
+- Lệnh hệ điều hành chạy bằng `execFile` args cố định — không nội suy input vào shell.
+  Mở link chỉ nhận http/https.
+- ⚠️ HTTP trong LAN **không mã hóa**. Chỉ dùng Wi-Fi nhà tin cậy, tuyệt đối không
+  port-forward cổng 8765 ra Internet. HTTPS cục bộ là mục tiêu tương lai.
+- Báo lỗi bảo mật: [SECURITY.md](SECURITY.md).
+
+## Kiến trúc
+
+Monorepo pnpm, TypeScript strict:
+
+| Gói | Vai trò |
+|---|---|
+| `apps/server` | Fastify + WebSocket + multipart + static PWA cổng 8765; `PlatformAdapter` cho thao tác hệ điều hành |
+| `apps/web` | React + Vite + Tailwind PWA: mobile `/`, desktop `/desktop` |
+| `apps/desktop` | Electron Tray + electron-builder (NSIS/Portable) |
+| `packages/shared` | Types dùng chung |
+
+Chi tiết: [ARCHITECTURE.md](ARCHITECTURE.md) · Tiến độ: [PROGRESS.md](PROGRESS.md) ·
+Thay đổi: [CHANGELOG.md](CHANGELOG.md) · Giấy phép thư viện: [NOTICE.md](NOTICE.md)
+
+## Phát triển
+
+```bash
+pnpm typecheck   # tsc strict mọi gói
+pnpm lint        # eslint
+pnpm test        # Vitest + Supertest + smoke HTTP thật
+pnpm build       # shared + server + web + desktop
+```
+
+Đóng góp: [CONTRIBUTING.md](CONTRIBUTING.md). Giấy phép MIT: [LICENSE](LICENSE)
+(thư viện bên thứ ba giữ giấy phép riêng, gồm libheif-js LGPL-3.0 — xem [NOTICE.md](NOTICE.md)).

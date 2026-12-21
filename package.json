@@ -21,6 +21,6 @@
     "test": "pnpm --filter @airbridge/server test && node scripts/smoke-test.mjs",
     "typecheck": "pnpm -r typecheck"
   },
-  "version": "0.3.0",
+  "version": "1.0.0",
   "type": "module"
 }

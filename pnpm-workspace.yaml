@@ -3,3 +3,7 @@ packages:
   - "packages/*"
 allowBuilds:
   esbuild: true
+onlyBuiltDependencies:
+  - electron
+  - electron-winstaller
+  - esbuild

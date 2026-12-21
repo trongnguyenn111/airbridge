@@ -24,6 +24,8 @@ Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chư
 - [x] Test Vitest+Supertest 23/23 + smoke mở rộng (Linux; Windows/iPhone thật chưa đo)
 
 ## v1.0 Electron + Release
-- [ ] apps/desktop Electron Tray, electron-builder NSIS+Portable (.exe chưa kiểm chứng, CI windows build)
-- [ ] CI ubuntu+windows + release.yml tag v*
-- [ ] README.md (EN) + README.vi.md, CONTRIBUTING, SECURITY, CHANGELOG, version 1.0.0
+- [x] apps/desktop Electron Tray (mở UI desktop, mở thư mục nhận, trạng thái, thoát; headless/CI không crash, typecheck/build Linux được, không chạy GUI)
+- [x] electron-builder NSIS+Portable .exe (.exe chưa kiểm chứng trên Windows thật, CI windows-latest build khi gắn tag v*)
+- [x] CI ubuntu+windows (frozen install, typecheck, lint, test, build) + release.yml tag v* (artifact + GitHub Release)
+- [x] README.md (EN) + README.vi.md, CONTRIBUTING, SECURITY, CHANGELOG 0.1→1.0, NOTICE giấy phép, version 1.0.0
+- [ ] Đo trên Windows thật + iPhone thật + .exe thật (chưa đo — cần máy thật)

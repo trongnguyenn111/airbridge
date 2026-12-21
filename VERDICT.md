@@ -1,50 +1,64 @@
-# VERDICT — AirBridge v0.1 MVP
+# VERDICT — AirBridge v1.0.0
 
-Kiểm chứng đêm 21/12/2026 trên VM Linux (Node v24.22.1, pnpm 12.30.1). Chưa test trên Windows thật và iPhone thật — hai mục đó ghi rõ **chưa đo**.
+Kiểm chứng 21/12/2026 trên VM Linux (Node v24.22.1, pnpm 10.34.10).
+**Windows thật, iPhone thật và file .exe: chưa đo** — ghi rõ từng mục bên dưới,
+không trình bày như đã chạy được trên máy thật.
 
-## Đã xây
+Quyết định kiến trúc: master prompt mới chốt **Electron** cho app desktop
+(thay Tauri nhắc trong VERDICT v0.1 và docs/FEASIBILITY.md).
 
-- TypeScript monorepo pnpm workspaces: `apps/server` (Fastify + @fastify/websocket/multipart/static), `apps/web` (React + Vite + Tailwind PWA), `packages/shared` (types `DeviceInfo`/`PairingSession`/`TransferItem`/`WsEvent`/`ApiResponse`).
-- Cùng cổng 8765: mobile `/`, desktop `/desktop`.
-- Ghép đôi: PIN 6 số 60 giây dùng một lần, QR `http://<LAN_IP>:8765/?pair=<PIN>`, token `crypto.randomBytes(32)`, `data/devices.json` chỉ lưu băm SHA-256, tạo PIN/thu hồi chỉ localhost, thu hồi ngắt WebSocket.
-- Upload stream xuống `~/Downloads/AirBridge` (đổi bằng `AIRBRIDGE_DOWNLOAD_DIR`), chống trùng tên + path traversal; download hỗ trợ Range/Content-Disposition.
-- Hộp gửi văn bản + lịch sử 50 mục, mở link qua sự kiện desktop, WebSocket pairing/upload/clipboard/open-link/revoke.
-- README Việt + tóm tắt Anh, ARCHITECTURE.md, docs/SHORTCUTS.md, docs/FEASIBILITY.md, LICENSE MIT, ESLint, tsconfig strict.
-- Repo git local đã init, **chưa commit, chưa push GitHub** (chờ Trọng xác nhận riêng).
+## Đã xây theo cột mốc
 
-## Số đo thật
+- **v0.1 Core Transfer**: Fastify+WS+multipart+static cổng 8765, PIN 6 số 60s một lần,
+  QR, token randomBytes(32) lưu băm SHA-256 `data/devices.json`, tạo PIN/thu hồi chỉ
+  localhost, revoke đóng WS 4401, upload stream chống trùng/traversal, download Range,
+  hộp văn bản lịch sử 50, open-link WS desktop, PWA `/` + `/desktop` + manifest.
+- **v0.2 Shortcuts + Clipboard**: PlatformAdapter (clipboard/media/volume/lock/open
+  URL/folder, mDNS stub `unsupported` rõ ràng; Windows `execFile` args cố định không
+  shell, Linux/CI không crash), clipboard 2 chiều + lịch sử 50 + dedup/echo + poll hệ
+  thống, API Shortcuts JSON gọn (upload/clipboard get-set/open-url), tab Clipboard +
+  mục iOS Shortcuts Setup UI, `shortcuts/README.md` tiếng Việt từng bước.
+- **v0.3 Smart Productivity**: HEIC→JPG tự động (heic-convert ISC + libheif-js LGPL-3.0,
+  ghi NOTICE.md) giữ gốc/lỗi giữ gốc/công tắc; Instant Camera-to-PC UI/API/shortcut;
+  open URL chỉ http/https; remote mini volume/media/lock công tắc quyền mặc định TẮT
+  (403 khi tắt); trang Cài đặt + `data/settings.json` atomic;
+  `scripts/allow-firewall.ps1` TCP 8765 Private (chưa đo Windows).
+- **v1.0 Electron + Release**: `apps/desktop` Electron Tray (mở UI desktop, mở thư mục
+  nhận, trạng thái, thoát; headless/CI không crash), electron-builder NSIS + Portable,
+  CI ubuntu+windows, release.yml tag `v*`, README EN + README.vi, CONTRIBUTING,
+  SECURITY, CHANGELOG, version 1.0.0.
+
+## Số đo thật (Linux)
 
 | Kiểm tra | Kết quả |
-| --- | --- |
-| `pnpm -r build` (shared + server + web) | PASS, web dist 316 KB, JS gzip 87,48 KB |
+|---|---|
+| `pnpm typecheck` (strict, 4 gói) | PASS |
 | `pnpm lint` | PASS |
-| Smoke test HTTP thật `scripts/smoke-test.mjs` | **17/17 PASS** |
-| Upload file giả lập 20 MB (loopback) | 55,9 MB/s lần 1; 18,0 MB/s lần 2 (VM đang tải) |
-| Tải về 20 MB + so hash SHA-256 | khớp cả 2 lần, 67,4 MB/s lần 1; 25,2 MB/s lần 2 |
-| Sai PIN / PIN dùng lại / không token / token sau thu hồi | 401 / 410 / 401 / 401 |
-| Range bytes=0-99 | 206, đúng 100 byte |
-| Path traversal `../../etc/passwd` | 404 bị chặn |
-| Link `file://` | 400 bị chặn |
-| PWA `/`, `/desktop`, `/manifest.json` | 200 |
+| `pnpm build` (shared+server+web+desktop) | PASS |
+| Vitest + Supertest | 23/23 PASS (PIN localhost/hết hạn/dùng lại/sai 5 lần, 401, revoke WS 4401, upload SHA-256, Range, traversal, trùng tên, clipboard dedup/50/echo, shortcuts auth/validation, URL validation, remote 403/bật gọi adapter test-double, HEIC fixture thật/fallback/công tắc, settings atomic, `/` `/desktop` manifest health 200) |
+| Smoke HTTP thật `scripts/smoke-test.mjs` | 27/27 PASS (gồm upload/tải 20 MB hash khớp) |
+| HEIC fixture thật tự tạo (691 byte, pillow-heif) → JPG | 1405 byte, magic `ffd8ff` |
+| `pnpm install --frozen-lockfile` | PASS (pnpm 10.34.10 khớp `packageManager`, CI dùng cùng) |
 
-Lưu ý: tốc độ đo trên loopback cùng máy, **không** phải tốc độ Wi-Fi thật. Tốc độ LAN iPhone↔Windows: **chưa đo**.
+Tốc độ upload/tải đo trên loopback cùng máy, **không** phải tốc độ Wi-Fi thật.
 
-## Kiểm chứng độc lập + đã sửa
+## Chưa đo / chưa làm
 
-Đội kiểm chứng độc lập rà code, tìm thấy và đã sửa + test lại: PIN sai 5 lần bị hủy (429, PIN đúng sau đó 410 — đã đo thật); trang desktop nối WebSocket localhost để thật sự mở link/nhận sự kiện; token qua query chỉ còn cho tải file + WS, log redact token/PIN; upload bị cắt cụt trả 413 và xóa file dở; Range suffix `bytes=-500` đúng; tên file chứa `%` không còn lỗi; contract toast/danh sách thiết bị web↔server khớp; revoke đóng 4401 thì client về màn ghép đôi.
-Còn tồn tại ghi nhận: Vite dev proxy khiến máy LAN qua cổng 5173 hiện là localhost (chỉ dùng khi dev, bản thật chạy cổng 8765); chưa rate-limit tổng upload; `lanIp()` có thể chọn nhầm adapter ảo trên Windows nhiều card mạng — chưa đo máy thật.
-
-## Chưa làm / chưa đo
-
-- Chưa test iPhone thật (quét QR, PWA Add to Home Screen, Shortcuts) và Windows thật (Firewall Private TCP 8765, thư mục Downloads) — chưa đo.
-- Clipboard hệ thống hai chiều: v0.2 qua Shortcuts (Safari khóa clipboard trên HTTP LAN).
-- HEIC→JPG, Instant Camera, remote control mini: v0.2–v0.3, chưa làm.
-- Windows System Tray Tauri v2 + Rust, mở link trực tiếp trên Windows: v1.0, chưa làm (v0.1 phát sự kiện cho trang desktop mở).
-- HTTPS cục bộ: v0.5. HTTP LAN không mã hóa, chỉ Wi-Fi nhà tin cậy.
+- **Windows thật: chưa đo** — clipboard `clip.exe`/`Get-Clipboard`, `rundll32` mở link/
+  khóa máy, PowerShell media/volume, Explorer mở thư mục, Firewall script, thư mục
+  Downloads, chọn LAN IP khi nhiều card mạng.
+- **iPhone thật: chưa đo** — quét QR, PWA Add to Home Screen, Shortcuts Share Sheet/
+  Back Tap, chụp camera, HEIC từ máy ảnh iPhone thật.
+- **File .exe: chưa kiểm chứng** — electron-builder NSIS/Portable mới cấu hình;
+  CI `windows-latest` build khi gắn tag. Đóng gói server + node_modules pnpm vào
+  extraResources cần đo thật trên Windows (symlink/junction của pnpm là rủi ro đã biết).
+- mDNS/Bonjour: stub `unsupported` (chưa có thư viện MIT đã kiểm chứng).
+- HTTPS cục bộ: chưa làm. HTTP LAN không mã hóa — chỉ Wi-Fi nhà tin cậy,
+  không port-forward.
 - Ảnh chụp demo cho README: chưa có, cần chụp trên iPhone/Windows thật.
+- Chưa push GitHub / chưa tạo repo GitHub (chỉ commit + tag local, chờ Trọng quyết).
 
-## Để lên GitHub
+## Git local
 
-1. Trọng xác nhận tên repo + public/private.
-2. Chụp 3–4 ảnh demo (desktop QR, PWA mobile, gửi file) gắn vào README.
-3. Commit đầu + push; bật Issues/Discussions nếu muốn nhận đóng góp.
+Tag `v0.1.0`, `v0.2.0`, `v0.3.0`, `v1.0.0` — mỗi cột mốc commit sau khi test xanh.
+Không commit `node_modules/`, `dist/`, `data/`, `release/`, `*.exe`, secret.

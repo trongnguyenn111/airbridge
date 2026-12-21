@@ -1,0 +1,65 @@
+{
+  "build": {
+    "appId": "vn.airbridge.desktop",
+    "directories": {
+      "output": "../../release"
+    },
+    "extraResources": [
+      {
+        "from": "../server/dist",
+        "to": "airbridge/server/dist"
+      },
+      {
+        "from": "../server/node_modules",
+        "to": "airbridge/server/node_modules"
+      },
+      {
+        "from": "../web/dist",
+        "to": "airbridge/web/dist"
+      },
+      {
+        "from": "assets",
+        "to": "assets"
+      }
+    ],
+    "files": [
+      "dist/**",
+      "assets/**",
+      "package.json"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false
+    },
+    "portable": {
+      "artifactName": "AirBridge-Portable-${version}.exe"
+    },
+    "productName": "AirBridge",
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    }
+  },
+  "description": "AirBridge Desktop — Electron System Tray cho Windows",
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "^35.7.5",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.7.2"
+  },
+  "main": "dist/main.js",
+  "name": "@airbridge/desktop",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dist:win": "electron-builder --win nsis portable",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "version": "1.0.0"
+}

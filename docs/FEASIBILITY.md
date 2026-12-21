@@ -1,3 +1,5 @@
+> Cập nhật 21/12/2026: master prompt mới chốt **Electron** cho app desktop Windows (thay hướng Tauri trong tài liệu khả thi này). Nội dung dưới giữ nguyên làm hồ sơ phân tích v0.1.
+
 # AirBridge — Đánh giá khả quan (Feasibility)
 
 Đánh giá thật cho AirBridge: iPhone **không jailbreak** ↔ Windows qua LAN, server Node tại `http://<IP-PC>:8765`, ghép đôi bằng PIN 6 số (60 giây) để lấy Device Token, API gồm `POST /api/pairing/verify`, `POST /api/upload` (multipart, field `file`), `POST /api/clipboard`, `GET /api/clipboard`, `POST /api/open-link`, xác thực bằng header `Authorization: Bearer <token>`.

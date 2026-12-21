@@ -17,6 +17,7 @@ iPhone (PWA / Shortcuts) ──HTTP + WebSocket (LAN, cổng 8765)──► Serv
 | --- | --- |
 | `apps/server` | Fastify + TypeScript: API, WebSocket, phục vụ PWA cùng cổng 8765 |
 | `apps/web` | React + Vite + Tailwind PWA: mobile tại `/`, desktop tại `/desktop` |
+| `apps/desktop` | Electron Tray Windows + electron-builder NSIS/Portable, tự khởi động server |
 | `packages/shared` | Types dùng chung: `DeviceInfo`, `PairingSession`, `TransferItem`, `WsEvent`, `ApiResponse` |
 
 ## Ghép đôi và bảo mật
@@ -46,7 +47,7 @@ Giới hạn thật: HTTP trong LAN không mã hóa. Chỉ dùng trên Wi-Fi nh�
 
 ## Lộ trình
 
-- **v0.1 Core Transfer** (bản này): ghép đôi QR/PIN, truyền file hai chiều, hộp văn bản, PWA, trang desktop.
+- **v0.1 Core Transfer**: ghép đôi QR/PIN, truyền file hai chiều, hộp văn bản, PWA, trang desktop.
 - **v0.2 Shortcuts**: bộ phím tắt Share Sheet/Back Tap, clipboard hệ thống 2 chiều + lịch sử 50 + dedup/echo, API Shortcuts gọn.
 - **v0.3 Smart Productivity**: HEIC→JPG, Instant Camera-to-PC, remote control mini (media, âm lượng, khóa máy) có công tắc quyền, trang Cài đặt.
 - **v1.0 Electron flagship**: app Windows System Tray bằng **Electron** (master prompt mới chốt Electron, thay Tauri trong VERDICT v0.1), electron-builder NSIS + Portable.

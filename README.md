@@ -1,70 +1,107 @@
 # AirBridge 🌉
 
-**Kết nối iPhone (không jailbreak) với Windows qua mạng LAN — không server trung gian, không tài khoản đám mây.**
+**Connect a non-jailbroken iPhone to a Windows PC over your home LAN — no cloud server, no account.**
 
-Quét QR ghép đôi một lần, sau đó gửi ảnh/file gốc từ iPhone lên PC, tải file từ PC xuống iPhone, gửi văn bản hai chiều, mở link trên PC — tất cả trong Wi-Fi nhà của bạn.
+Pair once with a QR code + 6-digit PIN, then stream original files both ways, sync the
+clipboard, open links on the PC, auto-convert HEIC photos to JPG, shoot photos straight
+to the PC, and (only if you enable it) control volume/media or lock the PC from your phone.
 
-> *English summary: AirBridge is an open-source LAN bridge between a non-jailbroken iPhone and a Windows PC. Pair once with a QR code + 6-digit PIN, then stream original files both ways, share text, and open links on the PC — no cloud server, no account. Server: Fastify + TypeScript. Client: React PWA + iOS Shortcuts. MIT licensed.*
+> Tiếng Việt: xem [README.vi.md](README.vi.md) · Shortcuts guide: [shortcuts/README.md](shortcuts/README.md)
 
-## Tính năng v0.1
+## Features
 
-- 🔐 **Ghép đôi QR + PIN 6 số** (hết hạn 60 giây, dùng một lần), Device Token riêng từng máy, thu hồi tức thì
-- 📤 **Gửi file gốc iPhone → PC** stream thẳng xuống `Downloads/AirBridge`, không nạp vào RAM, không nén ảnh
-- 📥 **Tải file PC → iPhone** hỗ trợ Range (tải tiếp đoạn)
-- 📋 **Hộp gửi văn bản hai chiều** + lịch sử 50 mục (clipboard hệ thống qua Shortcuts ở v0.2 — Safari iOS khóa clipboard trên HTTP LAN)
-- 🔗 **Mở link trên PC** từ iPhone
-- 🖥️ Trang desktop `/desktop`: tạo QR/PIN, xem và thu hồi thiết bị
-- 📱 PWA Dark Glassmorphism, thêm vào màn hình chính iPhone được
-- ⚡ WebSocket thông báo tức thì: thiết bị mới, file mới, văn bản mới
+- 🔐 **QR + PIN pairing** — 6-digit PIN, 60-second expiry, single use; per-device token
+  (`crypto.randomBytes(32)`), only its SHA-256 hash is stored; instant revoke (WebSocket close 4401)
+- 📤 **Original files iPhone → PC** — streamed to `Downloads/AirBridge`, never loaded fully
+  into RAM, no recompression; duplicate-name and path-traversal protection
+- 📥 **Files PC → iPhone** — HTTP Range support for resumable downloads
+- 🖼️ **HEIC → JPG automatically** on upload (original kept; on conversion error the
+  original is kept and the error is reported — no file is ever lost)
+- 📸 **Instant Camera-to-PC** — shoot in the PWA or via an iOS Shortcut, photo lands on the PC
+- 📋 **Two-way clipboard** — text from iPhone is written to the Windows clipboard;
+  PC clipboard can be pulled back; 50-item history with dedup/echo suppression
+- 🔗 **Open link on PC** — http/https only (`javascript:`/`file:`/`data:` are rejected),
+  opened via `execFile` with fixed arguments, never through a shell
+- 🎛️ **Mini remote** — volume, media keys, lock workstation. **Off by default**;
+  the PC owner enables it in Settings (API returns 403 while off)
+- 📱 **PWA + iOS Shortcuts** — Share Sheet upload, Back Tap clipboard both ways,
+  open-url and camera shortcuts ([step-by-step guide](shortcuts/README.md))
+- 🖥️ **Desktop page** at `/desktop` — QR/PIN pairing, device management, clipboard,
+  Settings (HEIC toggle, remote toggle, receive folder, status)
+- 🪟 **Electron Tray app** for Windows with NSIS installer + Portable `.exe`
+  (built by GitHub Actions on `windows-latest`)
 
-## Cài đặt và chạy
+## Quick start (from source)
 
-Yêu cầu: Node.js ≥ 20, pnpm.
+Requirements: Node.js ≥ 20, pnpm 10 (see `packageManager` in `package.json`).
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build
 pnpm start
 ```
 
-Server in ra địa chỉ LAN, ví dụ `http://192.168.1.10:8765`.
+The server prints its LAN address, e.g. `http://192.168.1.10:8765`.
 
-1. Trên PC mở `http://localhost:8765/desktop` → bấm **Tạo mã ghép đôi**.
-2. iPhone quét QR (cùng Wi-Fi) → xác nhận ghép đôi.
-3. Xong: gửi file, văn bản, link ngay trong PWA. Bấm **Chia sẻ → Thêm vào Màn hình chính** để dùng như app.
+1. On the PC open `http://localhost:8765/desktop` → **Create pairing PIN**.
+2. Scan the QR code with your iPhone (same Wi-Fi) → confirm pairing.
+3. Send files, text and links from the PWA. Use **Share → Add to Home Screen**
+   to install it like an app.
 
-**Windows Firewall:** lần đầu chạy, Windows hỏi quyền mạng — chọn **Private (Riêng tư)**. Nếu đã lỡ chặn, mở TCP 8765 cho mạng Private trong Windows Defender Firewall. Wi-Fi công cộng có AP isolation có thể chặn thiết bị thấy nhau — AirBridge thiết kế cho Wi-Fi nhà.
+**Windows Firewall:** allow inbound TCP 8765 on the *Private* profile only —
+run [`scripts/allow-firewall.ps1`](scripts/allow-firewall.ps1) as Administrator,
+or accept the Windows prompt the first time Node/Electron listens.
 
-## iOS Shortcuts (Share Sheet / Back Tap)
+## Windows app (.exe)
 
-Hướng dẫn từng bước tạo phím tắt gửi ảnh từ Share Sheet, Back Tap gửi clipboard: xem [`docs/SHORTCUTS.md`](docs/SHORTCUTS.md).
+Tagged releases (`v*`) trigger `.github/workflows/release.yml`, which builds the
+Electron Tray app on `windows-latest` and attaches NSIS + Portable `.exe` files to
+the GitHub Release. The Tray menu opens the desktop UI, opens the receive folder,
+shows status, and quits. The app starts the AirBridge server itself on port 8765.
 
-## Kiến trúc
+> ⚠️ Honest status: the `.exe` build is **not yet verified on a real Windows machine**,
+> and the iPhone flow is **not yet verified on a real iPhone**. Everything is tested
+> on Linux + CI (Vitest/Supertest + real-HTTP smoke test). See [VERDICT.md](VERDICT.md)
+> and [PROGRESS.md](PROGRESS.md) for exactly what has and has not been measured.
 
-TypeScript monorepo (pnpm workspaces): `apps/server` Fastify + WebSocket, `apps/web` React + Vite + Tailwind, `packages/shared` types dùng chung. Chi tiết: [`ARCHITECTURE.md`](ARCHITECTURE.md). Đánh giá khả quan và giới hạn iOS: [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md).
+## Security model
 
-## Bảo mật
+- Pairing PIN creation and device revoke/settings changes are **localhost-only**.
+- Device tokens are random 32-byte values; only SHA-256 hashes are stored in
+  `data/devices.json` (atomic writes). Revoking a device closes its WebSocket immediately.
+- Remote control is **off by default** and must be enabled by the PC owner.
+- OS commands run via `execFile` with fixed argument lists — user input is never
+  interpolated into a shell. Open-URL accepts http/https only.
+- ⚠️ Traffic is plain HTTP on your LAN (not encrypted). Use only on a trusted home
+  Wi-Fi; never port-forward port 8765 to the Internet. Local HTTPS is a future goal.
+- See [SECURITY.md](SECURITY.md) for reporting issues.
 
-- Token thiết bị 32 byte ngẫu nhiên, server chỉ lưu bản băm SHA-256.
-- Tạo PIN và thu hồi thiết bị chỉ từ localhost.
-- HTTP trong LAN **không mã hóa** — chỉ dùng trên Wi-Fi tin cậy, tuyệt đối không port-forward ra Internet. HTTPS cục bộ là mục tiêu v0.5.
+## Architecture
 
-## Lộ trình
+pnpm monorepo, TypeScript strict everywhere:
 
-| Bản | Nội dung |
-| --- | --- |
-| v0.1 | Core Transfer: ghép đôi QR/PIN, file hai chiều, hộp văn bản, PWA |
-| v0.2 | Bộ Shortcuts Share Sheet/Back Tap, clipboard hệ thống, Instant Camera/Screenshot-to-PC |
-| v0.3 | HEIC→JPG, remote control mini (media, âm lượng, khóa máy) |
-| v1.0 | App Windows System Tray (Tauri v2 + Rust) |
+| Package | Role |
+|---|---|
+| `apps/server` | Fastify + WebSocket + multipart + static PWA, port 8765; `PlatformAdapter` for OS actions |
+| `apps/web` | React + Vite + Tailwind PWA: mobile `/`, desktop `/desktop` |
+| `apps/desktop` | Electron Tray app + electron-builder (NSIS/Portable) |
+| `packages/shared` | Shared types (`DeviceInfo`, `TransferItem`, `ClipboardItem`, settings, WS events) |
 
-## Kiểm chứng
+Details: [ARCHITECTURE.md](ARCHITECTURE.md) · Progress: [PROGRESS.md](PROGRESS.md) ·
+Changelog: [CHANGELOG.md](CHANGELOG.md) · Third-party licenses: [NOTICE.md](NOTICE.md)
+
+## Development
 
 ```bash
-pnpm start        # terminal 1
-pnpm test         # terminal 2 — 17 kiểm tra HTTP thật
+pnpm typecheck   # tsc strict, all packages
+pnpm lint        # eslint
+pnpm test        # Vitest + Supertest, then real-HTTP smoke test (spawns the built server)
+pnpm build       # shared + server + web + desktop
 ```
 
-## Giấy phép
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-MIT — xem [LICENSE](LICENSE).
+## License
+
+MIT — see [LICENSE](LICENSE). Third-party components keep their own licenses
+(including libheif-js under LGPL-3.0 via heic-convert) — see [NOTICE.md](NOTICE.md).
