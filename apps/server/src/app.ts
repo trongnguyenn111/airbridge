@@ -11,9 +11,18 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import type { ClipboardSource, DeviceInfo, TransferItem, WsEvent } from "@airbridge/shared";
-import { AIRBRIDGE_PORT, AIRBRIDGE_VERSION } from "@airbridge/shared";
+import type {
+  AirBridgeSettings,
+  ClipboardSource,
+  DeviceInfo,
+  RemoteAction,
+  TransferItem,
+  WsEvent,
+} from "@airbridge/shared";
+import { AIRBRIDGE_PORT, AIRBRIDGE_VERSION, REMOTE_ACTIONS } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
+import { convertHeicFileToJpeg, isHeicFilename } from "./heic.js";
+import { applySettingsPatch, normalizeSettings } from "./settings.js";
 import { createPlatformAdapter, type PlatformAdapter } from "./platform.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 
@@ -89,6 +98,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const port = options.port ?? AIRBRIDGE_PORT;
   const devicesFile = path.join(options.dataDir, "devices.json");
   const clipboardFile = path.join(options.dataDir, "clipboard.json");
+  const settingsFile = path.join(options.dataDir, "settings.json");
   let downloadDir = options.downloadDir;
 
   const app = Fastify({
@@ -111,7 +121,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(multipart, { limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 20 } });
 
   await fsp.mkdir(options.dataDir, { recursive: true });
-  await fsp.mkdir(downloadDir, { recursive: true });
+  let settings: AirBridgeSettings = normalizeSettings(await readJson(settingsFile, {}));
+  if (settings.downloadDir) downloadDir = settings.downloadDir;
+  await fsp.mkdir(downloadDir, { recursive: true }).catch(async () => {
+    // Thư mục đã lưu không tạo được (ổ đĩa rút ra...): quay về mặc định, không crash.
+    downloadDir = options.downloadDir;
+    settings = { ...settings, downloadDir: "" };
+    await fsp.mkdir(downloadDir, { recursive: true });
+  });
 
   let devices: StoredDevice[] = await readJson<StoredDevice[]>(devicesFile, []);
   if (!Array.isArray(devices)) devices = [];
@@ -120,6 +137,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const sockets = new Map<string, Set<SocketLike>>();
 
   const saveDevices = (): Promise<void> => writeJsonAtomic(devicesFile, devices);
+  const saveSettings = (): Promise<void> => writeJsonAtomic(settingsFile, settings);
   const saveClipboard = (): Promise<void> => writeJsonAtomic(clipboardFile, clipboard.list());
 
   function isLocalhost(req: FastifyRequest): boolean {
@@ -335,6 +353,26 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           : { type: "upload", file: item, from: device.name },
         device.id,
       );
+      // HEIC/HEIF -> JPG tự động (giữ cả gốc; lỗi thì giữ gốc + ghi conversionError).
+      if (settings.heicConvert && isHeicFilename(item.name)) {
+        const jpgName = item.name.replace(/\.(heic|heif)$/i, ".jpg");
+        const jpgDest = await uniquePath(downloadDir, jpgName);
+        try {
+          const size = await convertHeicFileToJpeg(dest, jpgDest);
+          const jpgStat = await fsp.stat(jpgDest);
+          const jpgItem: TransferItem = {
+            name: path.basename(jpgDest),
+            size,
+            mtime: jpgStat.mtime.toISOString(),
+            convertedFrom: item.name,
+          };
+          saved.push(jpgItem);
+          broadcast({ type: "upload", file: jpgItem, from: device.name }, device.id);
+        } catch (err) {
+          await fsp.rm(jpgDest, { force: true });
+          item.conversionError = err instanceof Error ? err.message : String(err);
+        }
+      }
     }
     if (saved.length === 0) {
       void reply.code(400).send({ ok: false, error: "Không có file nào được gửi" });
@@ -506,6 +544,89 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     };
   });
 
+  // Instant Camera-to-PC: chụp trên iPhone gửi thẳng lên PC.
+  app.post("/api/camera", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const outcome = await handleUpload(req, reply, device, "camera");
+    if (!outcome) return reply;
+    return { ok: true, data: { files: outcome.files } };
+  });
+
+  // ---- Cài đặt: xem cần auth/localhost, sửa chỉ localhost (chủ máy) ----
+  app.get("/api/settings", async (req, reply) => {
+    if (!authDevice(req) && !isLocalhost(req)) {
+      return reply
+        .code(401)
+        .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
+    }
+    return {
+      ok: true,
+      data: {
+        settings,
+        effectiveDownloadDir: downloadDir,
+        version: AIRBRIDGE_VERSION,
+        platform: adapter.platform,
+        serverName: os.hostname(),
+        devices: devices.length,
+      },
+    };
+  });
+
+  app.put<{ Body: unknown }>("/api/settings", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ sửa cài đặt từ máy chủ" });
+    }
+    const result = applySettingsPatch(settings, req.body);
+    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+    const nextDir = result.settings.downloadDir || options.downloadDir;
+    try {
+      await fsp.mkdir(nextDir, { recursive: true });
+    } catch {
+      return reply.code(400).send({ ok: false, error: "Không tạo được thư mục nhận đã chọn" });
+    }
+    settings = result.settings;
+    downloadDir = nextDir;
+    await saveSettings();
+    broadcast({ type: "settings", settings });
+    return { ok: true, data: { settings, effectiveDownloadDir: downloadDir } };
+  });
+
+  app.post("/api/open-folder", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ mở thư mục từ máy chủ" });
+    }
+    const result = await adapter.openFolder(downloadDir);
+    if (!result.ok) {
+      return reply
+        .code(result.unsupported ? 501 : 500)
+        .send({ ok: false, error: result.error ?? "Không mở được thư mục", unsupported: Boolean(result.unsupported) });
+    }
+    return { ok: true, data: { dir: downloadDir } };
+  });
+
+  // ---- Remote mini: âm lượng/media/khóa máy, công tắc quyền mặc định TẮT ----
+  app.post<{ Body: { action?: string } }>("/api/remote", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const action = req.body?.action;
+    if (!action || !REMOTE_ACTIONS.includes(action as RemoteAction)) {
+      return reply.code(400).send({ ok: false, error: "Hành động điều khiển không hợp lệ" });
+    }
+    if (!settings.remoteEnabled) {
+      return reply
+        .code(403)
+        .send({ ok: false, error: "Điều khiển từ xa đang tắt. Bật trong Cài đặt trên PC." });
+    }
+    const result = await adapter.remote(action as RemoteAction);
+    if (!result.ok) {
+      return reply
+        .code(result.unsupported ? 501 : 500)
+        .send({ ok: false, error: result.error ?? "Điều khiển thất bại", unsupported: Boolean(result.unsupported) });
+    }
+    return { ok: true, data: { action } };
+  });
+
   // ---- API cho iOS Shortcuts: Bearer token, JSON gọn (không bọc data) ----
   app.post("/api/shortcuts/upload", async (req, reply) => {
     const device = requireAuth(req, reply);
@@ -552,6 +673,15 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, url: result.url, openedVia: result.openedVia };
   });
 
+  app.post("/api/shortcuts/camera", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const outcome = await handleUpload(req, reply, device, "camera");
+    if (!outcome) return reply;
+    const first = outcome.files[0];
+    return { ok: true, file: first?.name ?? "", size: first?.size ?? 0, files: outcome.files };
+  });
+
   app.get("/ws", { websocket: true }, (socket, req) => {
     const device = authDevice(req);
     const ws = socket as unknown as SocketLike;
@@ -592,6 +722,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.decorate("airbridge", {
     adapter,
     getDownloadDir: () => downloadDir,
+    getSettings: () => settings,
     setDownloadDir: async (dir: string) => {
       await fsp.mkdir(dir, { recursive: true });
       downloadDir = dir;
@@ -606,6 +737,7 @@ declare module "fastify" {
     airbridge: {
       adapter: PlatformAdapter;
       getDownloadDir: () => string;
+      getSettings: () => AirBridgeSettings;
       setDownloadDir: (dir: string) => Promise<void>;
     };
   }

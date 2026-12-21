@@ -167,6 +167,25 @@ check("PWA /desktop trả 200", desktop.status === 200);
 const manifest = await fetch(BASE + "/manifest.json");
 check("manifest trả 200", manifest.status === 200);
 
+// 9. v0.3: settings, remote mặc định tắt 403, camera, HEIC -> JPG
+const settings = await json("/api/settings", { headers: auth2 });
+check("settings mặc định remote tắt", settings.body.data.settings.remoteEnabled === false);
+const remoteOff = await json("/api/remote", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ action: "volume-up" }),
+});
+check("remote tắt bị 403", remoteOff.status === 403);
+const camForm = new FormData();
+camForm.append("file", new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1])]), "smoke-camera.jpg");
+const cam = await json("/api/camera", { method: "POST", headers: auth2, body: camForm });
+check("instant camera upload", cam.status === 200 && cam.body.data.files[0].name === "smoke-camera.jpg");
+const heicBytes = fs.readFileSync(path.join(ROOT, "apps/server/test/fixtures/sample.heic"));
+const heicForm = new FormData();
+heicForm.append("file", new Blob([heicBytes]), "smoke.heic");
+const heicUp = await json("/api/upload", { method: "POST", headers: auth2, body: heicForm });
+check("HEIC tự chuyển JPG", heicUp.status === 200 && heicUp.body.data.files.some((f) => f.name === "smoke.jpg"));
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

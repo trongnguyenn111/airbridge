@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
-  api, auth, downloadUrl, formatBytes, formatTime, uploadFile, wsUrl,
-  type ClipItem, type FileItem, type Status, type WsEvent,
+  api, auth, downloadUrl, formatBytes, formatTime, uploadCamera, uploadFile, wsUrl,
+  type ClipItem, type FileItem, type RemoteAction, type Status, type WsEvent,
 } from '../api';
 import { useToast } from './Toasts';
 
-type Tab = 'send' | 'files' | 'clip' | 'link';
+type Tab = 'send' | 'files' | 'clip' | 'link' | 'remote';
 interface UploadJob { id: number; name: string; size: number; pct: number; state: 'wait' | 'up' | 'done' | 'error'; error?: string }
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
@@ -13,6 +13,7 @@ const TABS: { id: Tab; icon: string; label: string }[] = [
   { id: 'files', icon: '🗂️', label: 'File trên PC' },
   { id: 'clip', icon: '📋', label: 'Clipboard' },
   { id: 'link', icon: '🌐', label: 'Mở link' },
+  { id: 'remote', icon: '🎛️', label: 'Điều khiển' },
 ];
 
 export default function MobileApp() {
@@ -37,6 +38,8 @@ export default function MobileApp() {
   const jobSeq = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const [remoteError, setRemoteError] = useState('');
 
   const loadFiles = useCallback(async () => {
     try { setFiles(await api.files()); setFilesError(''); }
@@ -239,7 +242,7 @@ export default function MobileApp() {
             </button>
           </div>
 
-          <nav className="glass mt-4 grid grid-cols-4 gap-1 rounded-3xl p-1.5" role="tablist" aria-label="Tính năng">
+          <nav className="glass mt-4 grid grid-cols-5 gap-1 rounded-3xl p-1.5" role="tablist" aria-label="Tính năng">
             {TABS.map((t) => (
               <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
                 className={`flex flex-col items-center gap-0.5 rounded-2xl px-1 py-2.5 text-[11px] font-medium transition sm:text-xs ${
@@ -271,6 +274,21 @@ export default function MobileApp() {
                 <button className="btn-primary flex-1" onClick={() => fileInput.current?.click()}>Chọn file</button>
                 <button className="btn-soft flex-1" onClick={() => photoInput.current?.click()}>Chọn ảnh</button>
               </div>
+              <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  void uploadCamera(file)
+                    .then(() => { toast('📸 Đã chụp gửi lên PC', 'ok'); void loadFiles(); })
+                    .catch((err) => toast(err instanceof Error ? err.message : 'Gửi ảnh thất bại', 'error'));
+                }} />
+              <button className="btn-soft mt-3 w-full" onClick={() => cameraInput.current?.click()}>
+                📸 Chụp gửi thẳng lên PC (Instant Camera)
+              </button>
+              <p className="mt-3 text-xs text-slate-500">
+                Ảnh HEIC được tự chuyển thêm bản JPG trên PC (tắt/bật trong Cài đặt trên PC), file gốc vẫn giữ.
+              </p>
               {jobs.length > 0 && (
                 <ul className="mt-5 space-y-3">
                   {jobs.map((j) => (
@@ -388,6 +406,47 @@ export default function MobileApp() {
                 </div>
                 <button className="btn-primary w-full py-3.5">Mở trên PC 🌐</button>
               </form>
+            </section>
+          )}
+
+          {tab === 'remote' && (
+            <section className="glass mt-4 rounded-[2rem] p-5">
+              <h2 className="text-xl font-bold">Điều khiển PC từ xa</h2>
+              <p className="mt-1.5 text-sm text-slate-400">
+                Âm lượng, media và khóa máy. Tính năng mặc định TẮT — chủ máy bật trong
+                Cài đặt trên trang desktop của PC.
+              </p>
+              {remoteError && (
+                <p role="alert" className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">{remoteError}</p>
+              )}
+              <div className="mt-4 grid grid-cols-3 gap-2.5">
+                {([
+                  ['volume-down', '🔉', 'Giảm âm'],
+                  ['mute', '🔇', 'Tắt tiếng'],
+                  ['volume-up', '🔊', 'Tăng âm'],
+                  ['media-prev', '⏮️', 'Bài trước'],
+                  ['media-play-pause', '⏯️', 'Phát/Dừng'],
+                  ['media-next', '⏭️', 'Bài sau'],
+                ] as [RemoteAction, string, string][]).map(([action, icon, label]) => (
+                  <button key={action} className="btn-soft flex flex-col items-center gap-1 py-3.5"
+                    onClick={() => void (async () => {
+                      try { await api.remote(action); setRemoteError(''); }
+                      catch (e) { setRemoteError(e instanceof Error ? e.message : 'Điều khiển thất bại'); }
+                    })()}>
+                    <span className="text-xl">{icon}</span><span className="text-xs">{label}</span>
+                  </button>
+                ))}
+              </div>
+              <button className="btn-ghost mt-3 w-full !text-red-300 hover:!bg-red-500/15"
+                onClick={() => {
+                  if (!window.confirm('Khóa máy tính ngay?')) return;
+                  void (async () => {
+                    try { await api.remote('lock'); setRemoteError(''); toast('🔒 Đã khóa máy tính', 'ok'); }
+                    catch (e) { setRemoteError(e instanceof Error ? e.message : 'Khóa máy thất bại'); }
+                  })();
+                }}>
+                🔒 Khóa máy tính
+              </button>
             </section>
           )}
         </>

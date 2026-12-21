@@ -26,6 +26,12 @@ export interface Device {
   id?: string; deviceId?: string; deviceName?: string; name?: string;
   createdAt?: string; lastSeenAt?: string; online?: boolean;
 }
+export interface AirBridgeSettings { heicConvert: boolean; remoteEnabled: boolean; downloadDir: string }
+export interface SettingsInfo {
+  settings: AirBridgeSettings; effectiveDownloadDir: string;
+  version?: string; platform?: string; serverName?: string; devices?: number;
+}
+export type RemoteAction = 'volume-up' | 'volume-down' | 'mute' | 'media-play-pause' | 'media-next' | 'media-prev' | 'lock';
 export interface PairingCreate {
   pin: string; expiresAt?: string | number;
   url?: string; pairUrl?: string; pairingUrl?: string; lanUrl?: string;
@@ -35,7 +41,9 @@ export type WsEvent =
   | { type: 'upload'; file?: { name?: string }; from?: string }
   | { type: 'clipboard'; item?: { text?: string; from?: string } }
   | { type: 'open-link'; url?: string; from?: string }
-  | { type: 'revoke'; deviceId?: string };
+  | { type: 'revoke'; deviceId?: string }
+  | { type: 'camera'; file?: { name?: string }; from?: string }
+  | { type: 'settings'; settings?: AirBridgeSettings };
 
 interface Envelope<T> { ok: boolean; data: T; error?: string; message?: string }
 
@@ -74,6 +82,12 @@ export const api = {
   },
   revokeDevice: (id: string) =>
     request<unknown>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  settings: () => request<SettingsInfo>('/api/settings'),
+  updateSettings: (patch: Partial<AirBridgeSettings>) =>
+    request<SettingsInfo>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  remote: (action: RemoteAction) =>
+    request<{ action: RemoteAction }>('/api/remote', { method: 'POST', body: JSON.stringify({ action }) }),
+  openFolder: () => request<{ dir: string }>('/api/open-folder', { method: 'POST', body: '{}' }),
 };
 
 /** Upload 1 file bằng XHR để có progress thật. Field multipart: "file". */
@@ -96,6 +110,19 @@ export function uploadFile(file: File, onProgress: (pct: number) => void): Promi
     form.append('file', file);
     xhr.send(form);
   });
+}
+
+/** Instant Camera-to-PC: gửi ảnh vừa chụp lên PC. */
+export async function uploadCamera(file: File): Promise<void> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch('/api/camera', {
+    method: 'POST',
+    headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
+    body: form,
+  });
+  const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+  if (!res.ok || body?.ok === false) throw new Error(body?.error || `Gửi ảnh thất bại (${res.status})`);
 }
 
 /** Thẻ <a> không gửi được header nên token đi qua query. */

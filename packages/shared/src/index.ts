@@ -74,4 +74,4 @@ export interface ApiResponse<T = unknown> {
 }
 
 export const AIRBRIDGE_PORT = 8765;
-export const AIRBRIDGE_VERSION = "0.2.0";
+export const AIRBRIDGE_VERSION = "0.3.0";

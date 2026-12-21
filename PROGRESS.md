@@ -16,11 +16,12 @@ Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chư
 - [x] Test Vitest+Supertest 15/15 + smoke 23/23 (Linux; iPhone/Windows thật chưa đo)
 
 ## v0.3 Smart Productivity
-- [ ] HEIC→JPG tự động + công tắc + lỗi giữ gốc
-- [ ] Instant Camera-to-PC UI/API/shortcut
-- [ ] Open URL chỉ http/https qua adapter execFile không shell
-- [ ] Remote mini volume/media/lock, công tắc quyền mặc định TẮT, 403 khi tắt
-- [ ] Trang Cài đặt + scripts/allow-firewall.ps1 (chưa đo Windows)
+- [x] HEIC→JPG tự động + công tắc + lỗi giữ gốc (heic-convert ISC, libheif-js LGPL-3.0 ghi NOTICE.md; fixture HEIC thật tự tạo)
+- [x] Instant Camera-to-PC UI/API/shortcut (/api/camera, /api/shortcuts/camera)
+- [x] Open URL chỉ http/https qua adapter execFile không shell (chặn javascript/file/data)
+- [x] Remote mini volume/media/lock, công tắc quyền mặc định TẮT, 403 khi tắt
+- [x] Trang Cài đặt (HEIC, remote, thư mục nhận, trạng thái) + scripts/allow-firewall.ps1 TCP 8765 Private (chưa đo Windows)
+- [x] Test Vitest+Supertest 23/23 + smoke mở rộng (Linux; Windows/iPhone thật chưa đo)
 
 ## v1.0 Electron + Release
 - [ ] apps/desktop Electron Tray, electron-builder NSIS+Portable (.exe chưa kiểm chứng, CI windows build)

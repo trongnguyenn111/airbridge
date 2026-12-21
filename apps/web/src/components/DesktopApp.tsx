@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, formatTime, type ClipItem, type Device, type PairingCreate } from '../api';
+import { api, formatTime, type ClipItem, type Device, type PairingCreate, type SettingsInfo } from '../api';
 import { useToast } from './Toasts';
 
 function pairUrl(data: PairingCreate): string {
@@ -20,6 +20,27 @@ export default function DesktopApp() {
   const [now, setNow] = useState(Date.now());
   const [clipText, setClipText] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
+  const [settingsInfo, setSettingsInfo] = useState<SettingsInfo | null>(null);
+  const [downloadDirInput, setDownloadDirInput] = useState('');
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const info = await api.settings();
+      setSettingsInfo(info);
+      setDownloadDirInput(info.settings.downloadDir);
+    } catch { /* trang không phải localhost */ }
+  }, []);
+
+  async function patchSettings(patch: Partial<SettingsInfo['settings']>, okMsg: string) {
+    try {
+      const info = await api.updateSettings(patch);
+      setSettingsInfo((prev) => (prev ? { ...prev, ...info } : info));
+      toast(okMsg, 'ok');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Không lưu được cài đặt', 'error');
+      void loadSettings();
+    }
+  }
 
   const loadClip = useCallback(async () => {
     try { setClipItems((await api.clipboard()).items ?? []); } catch { /* giữ lịch sử cũ */ }
@@ -34,6 +55,7 @@ export default function DesktopApp() {
     api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
     void loadDevices();
     void loadClip();
+    void loadSettings();
     const poll = setInterval(() => { void loadDevices(); void loadClip(); }, 8000);
     // WebSocket localhost: nhận sự kiện mở link / file mới / ghép đôi từ iPhone.
     let ws: WebSocket | null = null;
@@ -46,6 +68,7 @@ export default function DesktopApp() {
           const msg = JSON.parse(String(ev.data)) as { type?: string; url?: string; from?: string; file?: { name?: string }; device?: { name?: string } };
           if (msg.type === 'open-link' && msg.url) { window.open(msg.url, '_blank', 'noopener'); toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok'); }
           else if (msg.type === 'upload') toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          else if (msg.type === 'camera') toast(`📸 Ảnh chụp mới: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
           else if (msg.type === 'pairing') { toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok'); void loadDevices(); }
           else if (msg.type === 'clipboard') { toast('📋 Có văn bản mới từ iPhone (đã ghi vào clipboard PC)', 'ok'); void loadClip(); }
         } catch { /* bỏ qua */ }
@@ -55,7 +78,7 @@ export default function DesktopApp() {
     connect();
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => { closed = true; clearInterval(poll); clearInterval(tick); clearTimeout(retry); ws?.close(); };
-  }, [loadDevices, loadClip]);
+  }, [loadDevices, loadClip, loadSettings]);
 
   async function createPin() {
     setCreating(true);
@@ -226,6 +249,57 @@ export default function DesktopApp() {
           </p>
         </section>
       </div>
+
+      <section className="glass mt-5 rounded-[2rem] p-6">
+        <h2 className="text-xl font-bold">⚙️ Cài đặt</h2>
+        {!settingsInfo ? (
+          <p className="mt-3 text-sm text-slate-400">Đang tải cài đặt… (trang Cài đặt chỉ dùng trên chính máy tính)</p>
+        ) : (
+          <div className="mt-4 space-y-5">
+            <label className="flex items-start justify-between gap-4">
+              <span>
+                <span className="block font-medium">Tự chuyển HEIC → JPG khi nhận ảnh</span>
+                <span className="block text-sm text-slate-400">Giữ cả file gốc; chuyển lỗi thì chỉ giữ gốc, không mất file.</span>
+              </span>
+              <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                checked={settingsInfo.settings.heicConvert}
+                onChange={(e) => void patchSettings({ heicConvert: e.target.checked }, e.target.checked ? 'Đã bật chuyển HEIC → JPG' : 'Đã tắt chuyển HEIC → JPG')} />
+            </label>
+            <label className="flex items-start justify-between gap-4">
+              <span>
+                <span className="block font-medium">Cho phép điều khiển từ xa (âm lượng / media / khóa máy)</span>
+                <span className="block text-sm text-slate-400">Mặc định TẮT. Chỉ bật khi bạn tin các thiết bị đã ghép đôi.</span>
+              </span>
+              <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                checked={settingsInfo.settings.remoteEnabled}
+                onChange={(e) => void patchSettings({ remoteEnabled: e.target.checked }, e.target.checked ? 'Đã bật điều khiển từ xa' : 'Đã tắt điều khiển từ xa')} />
+            </label>
+            <div>
+              <label htmlFor="download-dir" className="mb-1.5 block font-medium">Thư mục nhận file</label>
+              <p className="mb-2 text-sm text-slate-400">
+                Đang nhận tại: <span className="break-all text-slate-200">{settingsInfo.effectiveDownloadDir}</span>
+                {' '}(để trống = mặc định Downloads/AirBridge)
+              </p>
+              <div className="flex flex-wrap gap-2.5">
+                <input id="download-dir" className="field min-w-0 flex-1" placeholder="Ví dụ: D:\AirBridge"
+                  value={downloadDirInput} onChange={(e) => setDownloadDirInput(e.target.value)} />
+                <button className="btn-primary" onClick={() => void patchSettings({ downloadDir: downloadDirInput.trim() }, 'Đã đổi thư mục nhận file')}>
+                  Lưu thư mục
+                </button>
+                <button className="btn-soft" onClick={() => void (async () => {
+                  try { await api.openFolder(); }
+                  catch (e) { toast(e instanceof Error ? e.message : 'Không mở được thư mục', 'error'); }
+                })()}>Mở thư mục nhận</button>
+              </div>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-500">
+              Trạng thái: AirBridge {settingsInfo.version ? `v${settingsInfo.version}` : ''} ·
+              nền tảng {settingsInfo.platform ?? '—'} · máy {settingsInfo.serverName ?? '—'} ·
+              {' '}{settingsInfo.devices ?? 0} thiết bị đã ghép đôi.
+            </p>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
