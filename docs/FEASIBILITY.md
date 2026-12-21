@@ -1,4 +1,5 @@
 > Cập nhật 21/12/2026: master prompt mới chốt **Electron** cho app desktop Windows (thay hướng Tauri trong tài liệu khả thi này). Nội dung dưới giữ nguyên làm hồ sơ phân tích v0.1.
+> **Đã lỗi thời ở một số điểm** (giữ làm hồ sơ, đừng đọc như trạng thái hiện tại): tải file PC → iPhone đã có (`GET /api/files/:filename` + Range), HEIC→JPG tự động đã có, remote mini + trang Cài đặt đã có, app desktop là Electron Tray (không phải Tauri), thu hồi token theo thiết bị đã có. Trạng thái thật hiện tại: `README.md`, `PROGRESS.md`, `VERDICT.md`.
 
 # AirBridge — Đánh giá khả quan (Feasibility)
 

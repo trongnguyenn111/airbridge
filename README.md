@@ -66,12 +66,20 @@ shows status, and quits. The app starts the AirBridge server itself on port 8765
 
 ## Security model
 
-- Pairing PIN creation and device revoke/settings changes are **localhost-only**.
+- Pairing PIN creation and device revoke/settings changes are **localhost-only**;
+  requests from other websites (cross-origin `Origin`, or a foreign `Host` name
+  rebinding to 127.0.0.1) are rejected with 403. A paired device can also
+  unpair itself from the PWA.
 - Device tokens are random 32-byte values; only SHA-256 hashes are stored in
   `data/devices.json` (atomic writes). Revoking a device closes its WebSocket immediately.
 - Remote control is **off by default** and must be enabled by the PC owner.
 - OS commands run via `execFile` with fixed argument lists — user input is never
-  interpolated into a shell. Open-URL accepts http/https only.
+  interpolated into a shell. Open-URL accepts http/https only (URLs containing
+  passwords are rejected).
+- Uploads reserve their destination file exclusively, so concurrent uploads
+  never overwrite each other and a pre-existing symlink cannot redirect a
+  write outside the receive folder; symlinks in the receive folder are not
+  listed or downloadable.
 - ⚠️ Traffic is plain HTTP on your LAN (not encrypted). Use only on a trusted home
   Wi-Fi; never port-forward port 8765 to the Internet. Local HTTPS is a future goal.
 - See [SECURITY.md](SECURITY.md) for reporting issues.
@@ -95,7 +103,7 @@ Changelog: [CHANGELOG.md](CHANGELOG.md) · Third-party licenses: [NOTICE.md](NOT
 ```bash
 pnpm typecheck   # tsc strict, all packages
 pnpm lint        # eslint
-pnpm test        # Vitest + Supertest, then real-HTTP smoke test (spawns the built server)
+pnpm test        # builds shared+server+web, Vitest + Supertest, then real-HTTP smoke test
 pnpm build       # shared + server + web + desktop
 ```
 

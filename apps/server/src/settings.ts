@@ -14,7 +14,11 @@ export function normalizeSettings(raw: unknown): AirBridgeSettings {
     heicConvert: typeof obj.heicConvert === "boolean" ? obj.heicConvert : DEFAULT_SETTINGS.heicConvert,
     remoteEnabled:
       typeof obj.remoteEnabled === "boolean" ? obj.remoteEnabled : DEFAULT_SETTINGS.remoteEnabled,
-    downloadDir: typeof obj.downloadDir === "string" ? obj.downloadDir : "",
+    // Chỉ nhận đường dẫn tuyệt đối từ file cài đặt; tương đối coi như chưa đặt.
+    downloadDir:
+      typeof obj.downloadDir === "string" && path.isAbsolute(obj.downloadDir.trim())
+        ? obj.downloadDir.trim()
+        : "",
   };
 }
 

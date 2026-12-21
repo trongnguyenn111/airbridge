@@ -66,14 +66,25 @@ export default function DesktopApp() {
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data)) as { type?: string; url?: string; from?: string; file?: { name?: string }; device?: { name?: string } };
-          if (msg.type === 'open-link' && msg.url) { window.open(msg.url, '_blank', 'noopener'); toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok'); }
+          if (msg.type === 'open-link' && msg.url) {
+            const opened = window.open(msg.url, '_blank', 'noopener');
+            if (opened) toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok');
+            else toast(`Trình duyệt chặn cửa sổ mới — hãy cho phép popup cho trang này, hoặc mở tay: ${msg.url}`, 'error');
+          }
           else if (msg.type === 'upload') toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
           else if (msg.type === 'camera') toast(`📸 Ảnh chụp mới: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
           else if (msg.type === 'pairing') { toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok'); void loadDevices(); }
           else if (msg.type === 'clipboard') { toast('📋 Có văn bản mới từ iPhone (đã ghi vào clipboard PC)', 'ok'); void loadClip(); }
         } catch { /* bỏ qua */ }
       };
-      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 3000); };
+      ws.onclose = (e) => {
+        // 4401: trang không phải localhost nên không có quyền desktop; đừng nối lại vô hạn.
+        if (e.code === 4401) {
+          toast('Trang desktop chỉ hoạt động trên chính máy tính chạy AirBridge (localhost)', 'error');
+          return;
+        }
+        if (!closed) retry = setTimeout(connect, 3000);
+      };
     };
     connect();
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -241,11 +252,11 @@ export default function DesktopApp() {
           <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-300">
             <li>Ghép đôi iPhone bằng QR/PIN ở khung trên, rồi trong PWA tab Clipboard bấm “Copy Device Token”.</li>
             <li>Mở app <strong>Phím tắt</strong> trên iPhone, tạo phím tắt theo hướng dẫn từng bước trong <strong>shortcuts/README.md</strong> (Share Sheet gửi ảnh, Back Tap clipboard 2 chiều).</li>
-            <li>Điền địa chỉ server là IP LAN của máy này, cổng 8765, kèm header Authorization: Bearer + token.</li>
+            <li>Điền địa chỉ server{settingsInfo?.lanUrl ? <> là <strong className="break-all">{settingsInfo.lanUrl}</strong></> : ' là IP LAN của máy này, cổng 8765'}, kèm header Authorization: Bearer + token.</li>
           </ol>
           <p className="mt-3 text-xs leading-relaxed text-slate-500">
             Shortcuts gọi API gọn: POST /api/shortcuts/upload, GET/POST /api/shortcuts/clipboard,
-            POST /api/shortcuts/open-url. Chưa đo trên iPhone thật.
+            POST /api/shortcuts/open-url, POST /api/shortcuts/camera. Chưa đo trên iPhone thật.
           </p>
         </section>
       </div>

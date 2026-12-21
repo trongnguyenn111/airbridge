@@ -19,8 +19,8 @@ export const auth = {
   },
 };
 
-export interface Status { paired: boolean; deviceName?: string; serverName?: string }
-export interface FileItem { name: string; size: number; mtime: string | number }
+export interface Status { paired: boolean; deviceName?: string; serverName?: string; lanUrl?: string }
+export interface FileItem { name: string; size: number; mtime: string | number; convertedFrom?: string; conversionError?: string }
 export interface ClipItem { text: string; at: string | number; from?: string }
 export interface Device {
   id?: string; deviceId?: string; deviceName?: string; name?: string;
@@ -29,7 +29,7 @@ export interface Device {
 export interface AirBridgeSettings { heicConvert: boolean; remoteEnabled: boolean; downloadDir: string }
 export interface SettingsInfo {
   settings: AirBridgeSettings; effectiveDownloadDir: string;
-  version?: string; platform?: string; serverName?: string; devices?: number;
+  version?: string; platform?: string; serverName?: string; devices?: number; lanUrl?: string;
 }
 export type RemoteAction = 'volume-up' | 'volume-down' | 'mute' | 'media-play-pause' | 'media-next' | 'media-prev' | 'lock';
 export interface PairingCreate {
@@ -62,6 +62,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  unpair: () => request<unknown>('/api/pairing/unpair', { method: 'POST', body: '{}' }),
   pair: (pin: string, deviceName: string) =>
     request<{ token: string; deviceId: string }>('/api/pairing/verify', {
       method: 'POST', body: JSON.stringify({ pin, deviceName }),
@@ -91,7 +92,7 @@ export const api = {
 };
 
 /** Upload 1 file bằng XHR để có progress thật. Field multipart: "file". */
-export function uploadFile(file: File, onProgress: (pct: number) => void): Promise<void> {
+export function uploadFile(file: File, onProgress: (pct: number) => void): Promise<FileItem[]> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/upload');
@@ -100,9 +101,9 @@ export function uploadFile(file: File, onProgress: (pct: number) => void): Promi
       if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
     };
     xhr.onload = () => {
-      let body: Envelope<unknown> | null = null;
-      try { body = JSON.parse(xhr.responseText) as Envelope<unknown>; } catch { /* không phải JSON */ }
-      if (xhr.status >= 200 && xhr.status < 300 && body?.ok !== false) { onProgress(100); resolve(); }
+      let body: Envelope<{ files?: FileItem[] }> | null = null;
+      try { body = JSON.parse(xhr.responseText) as Envelope<{ files?: FileItem[] }>; } catch { /* không phải JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300 && body?.ok !== false) { onProgress(100); resolve(body?.data?.files ?? []); }
       else reject(new Error(body?.error || body?.message || `Tải lên thất bại (${xhr.status})`));
     };
     xhr.onerror = () => reject(new Error('Mất kết nối tới máy tính'));
@@ -113,7 +114,7 @@ export function uploadFile(file: File, onProgress: (pct: number) => void): Promi
 }
 
 /** Instant Camera-to-PC: gửi ảnh vừa chụp lên PC. */
-export async function uploadCamera(file: File): Promise<void> {
+export async function uploadCamera(file: File): Promise<FileItem[]> {
   const form = new FormData();
   form.append('file', file);
   const res = await fetch('/api/camera', {
@@ -121,8 +122,9 @@ export async function uploadCamera(file: File): Promise<void> {
     headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
     body: form,
   });
-  const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+  const body = (await res.json().catch(() => null)) as Envelope<{ files?: FileItem[] }> | null;
   if (!res.ok || body?.ok === false) throw new Error(body?.error || `Gửi ảnh thất bại (${res.status})`);
+  return body?.data?.files ?? [];
 }
 
 /** Thẻ <a> không gửi được header nên token đi qua query. */

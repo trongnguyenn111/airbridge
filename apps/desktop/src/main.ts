@@ -8,7 +8,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const PORT = Number(process.env.AIRBRIDGE_PORT ?? 8765);
+const parsedPort = Number(process.env.AIRBRIDGE_PORT ?? 8765);
+const PORT =
+  Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8765;
 const DESKTOP_URL = `http://localhost:${PORT}/desktop`;
 
 let tray: Tray | null = null;
@@ -69,7 +71,7 @@ function startServer(paths: RuntimePaths): void {
   });
 }
 
-async function fetchStatus(paths: RuntimePaths): Promise<void> {
+async function fetchStatus(paths: RuntimePaths, attempt = 0): Promise<void> {
   try {
     const res = await fetch(`http://127.0.0.1:${PORT}/api/settings`);
     if (!res.ok) throw new Error(String(res.status));
@@ -81,6 +83,10 @@ async function fetchStatus(paths: RuntimePaths): Promise<void> {
     if (data.effectiveDownloadDir) paths.downloadDir = data.effectiveDownloadDir;
   } catch {
     statusLabel = "Trạng thái: server chưa phản hồi";
+    // Server vừa khởi động có thể chưa kịp nghe cổng: thử lại vài lần.
+    if (attempt < 5) {
+      setTimeout(() => void fetchStatus(paths, attempt + 1), 1000);
+    }
   }
   refreshMenu(paths);
 }
@@ -128,6 +134,9 @@ const headless =
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.on("second-instance", () => {
+    void shell.openExternal(DESKTOP_URL);
+  });
   app.whenReady().then(
     () => {
       const paths = resolvePaths();
@@ -147,6 +156,8 @@ if (!app.requestSingleInstanceLock()) {
         );
       }
       void fetchStatus(paths);
+      // Cập nhật trạng thái/thư mục nhận định kỳ (vd đổi trong Cài đặt).
+      setInterval(() => void fetchStatus(paths, 99), 15_000);
     },
     (err: unknown) => {
       console.error("AirBridge Desktop không khởi động được:", err);

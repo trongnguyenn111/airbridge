@@ -24,7 +24,7 @@ export default function MobileApp() {
   const [tab, setTab] = useState<Tab>('send');
 
   const [pin, setPin] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
-  const [deviceName, setDeviceName] = useState(auth.deviceName ?? 'iPhone của Trọng');
+  const [deviceName, setDeviceName] = useState(auth.deviceName ?? 'iPhone');
   const [pairing, setPairing] = useState(false);
   const [pairError, setPairError] = useState('');
 
@@ -237,7 +237,16 @@ export default function MobileApp() {
               <strong className="block truncate">{status?.deviceName || auth.deviceName || 'Thiết bị này'}</strong>
               <span className="text-xs text-slate-400">đã ghép đôi{status?.serverName ? ` với ${status.serverName}` : ''}</span>
             </p>
-            <button className="btn-ghost shrink-0" onClick={() => { auth.clear(); setPaired(false); setStatus(null); }}>
+            <button className="btn-ghost shrink-0" onClick={() => void (async () => {
+              if (!window.confirm('Huỷ ghép đôi thiết bị này? Token sẽ mất hiệu lực ngay, muốn dùng lại phải ghép đôi bằng PIN mới.')) return;
+              try {
+                await api.unpair();
+                toast('Đã huỷ ghép đôi', 'ok');
+              } catch {
+                toast('Không báo được cho PC — đã xoá token trên máy này; hãy thu hồi thiết bị trên trang desktop của PC', 'error');
+              }
+              auth.clear(); setPaired(false); setStatus(null);
+            })()}>
               Huỷ ghép đôi
             </button>
           </div>
@@ -280,7 +289,11 @@ export default function MobileApp() {
                   e.target.value = '';
                   if (!file) return;
                   void uploadCamera(file)
-                    .then(() => { toast('📸 Đã chụp gửi lên PC', 'ok'); void loadFiles(); })
+                    .then((savedFiles) => {
+                      const convError = savedFiles.find((f) => f.conversionError);
+                      toast(convError ? `📸 Đã gửi ảnh gốc, chuyển JPG lỗi: ${convError.conversionError}` : '📸 Đã chụp gửi lên PC', convError ? 'error' : 'ok');
+                      void loadFiles();
+                    })
                     .catch((err) => toast(err instanceof Error ? err.message : 'Gửi ảnh thất bại', 'error'));
                 }} />
               <button className="btn-soft mt-3 w-full" onClick={() => cameraInput.current?.click()}>
@@ -380,8 +393,9 @@ export default function MobileApp() {
               <div className="mt-6 rounded-2xl border border-sky-400/30 bg-sky-400/10 px-4 py-4 text-sm leading-relaxed text-sky-50">
                 <h3 className="font-semibold">📱 iOS Shortcuts Setup (Phím tắt)</h3>
                 <p className="mt-1.5 text-sky-100/90">
-                  Tạo 3 phím tắt trong app Phím tắt để gửi ảnh từ Share Sheet, chạm mặt lưng (Back Tap)
-                  gửi clipboard lên PC và lấy clipboard PC về iPhone. Hướng dẫn từng bước: thư mục
+                  Tạo 5 phím tắt trong app Phím tắt: gửi ảnh/file từ Share Sheet, chạm mặt lưng (Back Tap)
+                  gửi clipboard lên PC, lấy clipboard PC về iPhone, mở link trên PC và chụp gửi thẳng lên PC.
+                  Hướng dẫn từng bước: thư mục
                   <strong> shortcuts/README.md</strong> trong repo AirBridge.
                 </p>
                 <p className="mt-2 break-all text-xs text-sky-100/80">Địa chỉ server: {location.origin}</p>
@@ -452,7 +466,7 @@ export default function MobileApp() {
         </>
       )}
 
-      <footer className="mt-6 text-center text-xs text-slate-500">AirBridge MVP · Chỉ hoạt động trong mạng LAN của bạn</footer>
+      <footer className="mt-6 text-center text-xs text-slate-500">AirBridge · Chỉ hoạt động trong mạng LAN của bạn</footer>
     </div>
   );
 }

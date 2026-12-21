@@ -78,11 +78,12 @@ export class WindowsAdapter implements PlatformAdapter {
 
   async readClipboard(): Promise<ClipboardReadResult> {
     try {
+      // Ép UTF-8 ở stdout để dấu tiếng Việt không hỏng theo codepage mặc định.
       const { stdout } = await run("powershell.exe", [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-Clipboard -Raw",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw",
       ]);
       return { ok: true, text: stdout.replace(/\r\n$/, "") };
     } catch (err) {
@@ -92,7 +93,19 @@ export class WindowsAdapter implements PlatformAdapter {
 
   async writeClipboard(text: string): Promise<PlatformResult> {
     try {
-      await run("clip.exe", [], { input: text });
+      // Script cố định, nội dung đi qua stdin dạng UTF-8 (clip.exe dễ hỏng dấu
+      // tiếng Việt theo codepage). Chưa đo trên Windows thật.
+      await run(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
+            "$t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t",
+        ],
+        { input: text },
+      );
       return { ok: true };
     } catch (err) {
       return { ok: false, error: `Không ghi được clipboard Windows: ${err instanceof Error ? err.message : String(err)}` };

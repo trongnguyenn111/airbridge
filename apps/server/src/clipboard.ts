@@ -16,9 +16,22 @@ export class ClipboardHistory {
   private items: ClipboardItem[] = [];
   private lastWrittenHash: string | null = null;
 
-  constructor(initial: ClipboardItem[] = []) {
-    this.items = initial
-      .filter((i) => typeof i?.text === "string" && i.text.length > 0)
+  constructor(initial: unknown = []) {
+    // Dữ liệu trên đĩa có thể hỏng/sửa tay: chỉ nhận mục đúng hình dạng.
+    this.items = (Array.isArray(initial) ? initial : [])
+      .filter(
+        (i): i is ClipboardItem =>
+          typeof i === "object" &&
+          i !== null &&
+          typeof (i as ClipboardItem).text === "string" &&
+          (i as ClipboardItem).text.length > 0,
+      )
+      .map((i) => ({
+        text: i.text.slice(0, MAX_CLIPBOARD_CHARS),
+        at: typeof i.at === "string" ? i.at : new Date(0).toISOString(),
+        from: typeof i.from === "string" ? i.from : "Máy tính",
+        ...(i.source ? { source: i.source } : {}),
+      }))
       .slice(0, MAX_CLIPBOARD_ITEMS);
   }
 

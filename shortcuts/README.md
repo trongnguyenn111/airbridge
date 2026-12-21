@@ -16,8 +16,9 @@ gửi ảnh/file từ **Share Sheet** (bảng chia sẻ), chạm mặt lưng (**
 3. Trong PWA AirBridge trên iPhone → tab **Clipboard** → mục **iOS Shortcuts Setup**
    → bấm **Copy Device Token cho Shortcuts**. Token là của riêng thiết bị này, đừng chia sẻ.
 4. Ghi lại **địa chỉ server**, ví dụ `http://192.168.1.10:8765`
-   (`192.168.1.10` chỉ là ví dụ — thay bằng IP LAN thật của PC; xem trên trang `/desktop`
-   hoặc chạy `ipconfig` trên Windows, lấy dòng IPv4 Address).
+   (`192.168.1.10` chỉ là ví dụ — địa chỉ LAN thật hiện ở mục **iOS Shortcuts
+   Setup** trên trang `/desktop` của PC, hoặc chạy `ipconfig` trên Windows,
+   lấy dòng IPv4 Address).
 
 Mọi phím tắt đều gửi header:
 

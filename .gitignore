@@ -17,3 +17,7 @@ deploy-server/
 **/devices.json
 **/settings.json
 **/clipboard.json
+**/*.tmp-*
+*.pem
+*.key
+credentials*.json

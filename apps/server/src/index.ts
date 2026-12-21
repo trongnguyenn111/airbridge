@@ -6,7 +6,11 @@ import { AIRBRIDGE_PORT } from "@airbridge/shared";
 import { createApp, lanIp } from "./app.js";
 import { createPlatformAdapter } from "./platform.js";
 
-const PORT = Number(process.env.AIRBRIDGE_PORT ?? AIRBRIDGE_PORT);
+const parsedPort = Number(process.env.AIRBRIDGE_PORT ?? AIRBRIDGE_PORT);
+const PORT =
+  Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+    ? parsedPort
+    : AIRBRIDGE_PORT;
 const HOST = process.env.AIRBRIDGE_HOST ?? "0.0.0.0";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const DATA_DIR = process.env.AIRBRIDGE_DATA_DIR ?? path.join(ROOT, "data");

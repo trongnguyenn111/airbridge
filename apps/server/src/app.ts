@@ -48,13 +48,42 @@ interface SocketLike {
   on: (event: "close", listener: () => void) => void;
 }
 
+/** Ưu tiên IP LAN riêng (192.168 > 10 > 172.16/12), tránh link-local/VPN lạ khi máy nhiều card mạng. */
+export function pickLanIp(addresses: string[]): string {
+  const rank = (ip: string): number => {
+    if (ip.startsWith("192.168.")) return 0;
+    if (ip.startsWith("10.")) return 1;
+    const m = /^172\.(\d+)\./.exec(ip);
+    if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return 2;
+    if (ip.startsWith("169.254.")) return 4; // link-local: gần như không dùng được
+    return 3;
+  };
+  const sorted = [...addresses].sort((a, b) => rank(a) - rank(b));
+  return sorted[0] ?? "127.0.0.1";
+}
+
 export function lanIp(): string {
+  const addresses: string[] = [];
   for (const ifaces of Object.values(os.networkInterfaces())) {
     for (const iface of ifaces ?? []) {
-      if (iface.family === "IPv4" && !iface.internal) return iface.address;
+      if (iface.family === "IPv4" && !iface.internal) addresses.push(iface.address);
     }
   }
-  return "127.0.0.1";
+  return pickLanIp(addresses);
+}
+
+/** Mọi địa chỉ IP của chính máy này (để kiểm tra Host chống DNS rebinding). */
+function localAddresses(): Set<string> {
+  const set = new Set<string>(["127.0.0.1", "::1", "localhost"]);
+  for (const ifaces of Object.values(os.networkInterfaces())) {
+    for (const iface of ifaces ?? []) set.add(iface.address.toLowerCase());
+  }
+  const hostname = os.hostname().toLowerCase();
+  if (hostname) {
+    set.add(hostname);
+    set.add(`${hostname}.local`);
+  }
+  return set;
 }
 
 function hashToken(token: string): string {
@@ -62,12 +91,16 @@ function hashToken(token: string): string {
 }
 
 export function isLocalhostIp(ip: string): boolean {
-  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+  const normalized = ip.toLowerCase().replace(/^::ffff:/, "");
+  return normalized === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized);
 }
 
-/** Chỉ http/https; chặn javascript:/file:/data: và mọi scheme khác. */
+/** Chỉ http/https; chặn javascript:/file:/data:, URL chứa mật khẩu và ký tự điều khiển. */
 export function parseHttpUrl(raw: unknown): URL | null {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) return null;
+  // URL parser tự nuốt tab/xuống dòng — chặn thẳng để địa chỉ hiển thị = địa chỉ mở.
+  // eslint-disable-next-line no-control-regex -- kiểm tra ký tự điều khiển trong URL
+  if (/[\s\u0000-\u001f\u007f]/.test(raw)) return null;
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -75,21 +108,67 @@ export function parseHttpUrl(raw: unknown): URL | null {
     return null;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (!parsed.hostname) return null;
+  // https://user:pass@host dễ gây nhầm lẫn/lộ mật khẩu; link thường không cần.
+  if (parsed.username || parsed.password) return null;
   return parsed;
 }
 
-export async function uniquePath(dir: string, filename: string): Promise<string> {
-  // eslint-disable-next-line no-control-regex -- lọc ký tự điều khiển khỏi tên file
-  const safe = path.basename(filename).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") || "file";
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const MAX_FILENAME_BYTES = 200;
+
+/** Làm sạch tên file nhận từ thiết bị: bỏ đường dẫn, ký tự cấm Windows, tên dành riêng, cắt độ dài. */
+export function sanitizeFilename(filename: string): string {
+  const safe = path
+    .basename(filename)
+    // eslint-disable-next-line no-control-regex -- lọc ký tự điều khiển khỏi tên file
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, "_")
+    .replace(/[. ]+$/g, ""); // Windows tự cắt chấm/khoảng trắng cuối tên
+  let name = safe === "" || safe === "." || safe === ".." ? "file" : safe;
+  if (WINDOWS_RESERVED.test(name)) name = `_${name}`;
+  if (Buffer.byteLength(name, "utf8") > MAX_FILENAME_BYTES) {
+    const ext = path.extname(name);
+    const extBytes = Buffer.byteLength(ext, "utf8");
+    let base = name.slice(0, name.length - ext.length);
+    while (base.length > 0 && Buffer.byteLength(base, "utf8") + extBytes > MAX_FILENAME_BYTES) {
+      base = base.slice(0, -1);
+    }
+    name = `${base || "file"}${ext}`;
+  }
+  return name;
+}
+
+/**
+ * Giữ chỗ file đích bằng cờ "wx" (tạo độc quyền): chống trùng tên khi upload
+ * song song và chống symlink có sẵn trỏ ra ngoài thư mục nhận (kể cả symlink gãy).
+ */
+export async function reserveUniquePath(
+  dir: string,
+  filename: string,
+): Promise<{ filePath: string; handle: fsp.FileHandle }> {
+  const safe = sanitizeFilename(filename);
   const ext = path.extname(safe);
   const base = safe.slice(0, safe.length - ext.length) || "file";
-  let candidate = path.join(dir, safe);
-  let i = 1;
-  while (fs.existsSync(candidate)) {
-    candidate = path.join(dir, `${base} (${i})${ext}`);
-    i += 1;
+  for (let i = 0; ; i += 1) {
+    const candidate = path.join(dir, i === 0 ? safe : `${base} (${i})${ext}`);
+    try {
+      const handle = await fsp.open(candidate, "wx");
+      return { filePath: candidate, handle };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
   }
-  return candidate;
+}
+
+/** filePath có nằm trong dir không (đã resolve; đúng cả khi dir là gốc "/"). */
+export function isPathInside(dir: string, filePath: string): boolean {
+  const relative = path.relative(path.resolve(dir), path.resolve(filePath));
+  return (
+    relative !== "" &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
 }
 
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
@@ -120,18 +199,79 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(websocket);
   await app.register(multipart, { limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 20 } });
 
+  // Chống trang web lạ gọi vào AirBridge trên máy này (CSRF / DNS rebinding):
+  // - Origin (trình duyệt luôn gửi khi POST/WebSocket) phải cùng Host.
+  // - Request từ localhost (được hưởng quyền chủ máy) phải mang Host là địa chỉ
+  //   của chính máy này, không phải tên miền lạ trỏ về 127.0.0.1.
+  // Shortcuts/app native không gửi Origin nên không bị ảnh hưởng.
+  const ownHosts = localAddresses();
+  app.addHook("onRequest", async (req, reply) => {
+    const pathname = req.url.split("?")[0] ?? "";
+    if (!pathname.startsWith("/api/") && pathname !== "/ws") return;
+    const host = (req.headers.host ?? "").toLowerCase();
+    const origin = req.headers.origin;
+    if (origin) {
+      let originHost = "";
+      try {
+        originHost = new URL(origin).host.toLowerCase();
+      } catch {
+        originHost = "";
+      }
+      if (!originHost || originHost !== host) {
+        return reply.code(403).send({ ok: false, error: "Nguồn yêu cầu không hợp lệ" });
+      }
+    }
+    if (isLocalhostIp(req.ip)) {
+      const hostname = host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+      if (!ownHosts.has(hostname)) {
+        return reply.code(403).send({ ok: false, error: "Tên máy chủ không hợp lệ" });
+      }
+    }
+  });
+
+  // Lỗi không lộ đường dẫn/thông tin nội bộ ra client; chi tiết chỉ vào log máy chủ.
+  app.setErrorHandler((err, req, reply) => {
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 500) req.log.error(err);
+    const messages: Record<number, string> = {
+      400: "Yêu cầu không hợp lệ",
+      401: "Chưa xác thực",
+      403: "Không có quyền",
+      404: "Không thấy đường dẫn",
+      413: "Nội dung gửi quá lớn",
+      415: "Định dạng nội dung không được hỗ trợ",
+      429: "Quá nhiều yêu cầu",
+    };
+    void reply
+      .code(status >= 400 && status < 600 ? status : 500)
+      .send({ ok: false, error: messages[status] ?? "Lỗi máy chủ nội bộ" });
+  });
+
   await fsp.mkdir(options.dataDir, { recursive: true });
   let settings: AirBridgeSettings = normalizeSettings(await readJson(settingsFile, {}));
-  if (settings.downloadDir) downloadDir = settings.downloadDir;
+  downloadDir = path.resolve(settings.downloadDir || options.downloadDir);
   await fsp.mkdir(downloadDir, { recursive: true }).catch(async () => {
     // Thư mục đã lưu không tạo được (ổ đĩa rút ra...): quay về mặc định, không crash.
-    downloadDir = options.downloadDir;
+    downloadDir = path.resolve(options.downloadDir);
     settings = { ...settings, downloadDir: "" };
     await fsp.mkdir(downloadDir, { recursive: true });
   });
 
-  let devices: StoredDevice[] = await readJson<StoredDevice[]>(devicesFile, []);
-  if (!Array.isArray(devices)) devices = [];
+  // Lọc bỏ bản ghi thiết bị hỏng/sửa tay để một dòng lỗi không làm sập xác thực.
+  const rawDevices: unknown = await readJson(devicesFile, []);
+  let devices: StoredDevice[] = (Array.isArray(rawDevices) ? rawDevices : []).filter(
+    (d): d is StoredDevice =>
+      typeof d === "object" &&
+      d !== null &&
+      typeof (d as StoredDevice).id === "string" &&
+      typeof (d as StoredDevice).name === "string" &&
+      typeof (d as StoredDevice).tokenHash === "string" &&
+      /^[0-9a-f]{64}$/.test((d as StoredDevice).tokenHash),
+  );
+  for (const d of devices) {
+    if (typeof d.createdAt !== "string") d.createdAt = new Date(0).toISOString();
+    if (typeof d.lastSeenAt !== "string") d.lastSeenAt = d.createdAt;
+  }
   const clipboard = new ClipboardHistory(await readJson(clipboardFile, []));
   let pairing: { pin: string; expiresAt: number; attempts: number } | null = null;
   const sockets = new Map<string, Set<SocketLike>>();
@@ -147,10 +287,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   function authDevice(req: FastifyRequest): StoredDevice | null {
     const header = req.headers.authorization;
     const query = req.query as { token?: string } | undefined;
-    const allowQuery = req.url.startsWith("/ws") || /^\/api\/files\//.test(req.url);
+    // Token qua query chỉ cho WebSocket và tải file (thẻ <a> không gửi được header).
+    const pathname = req.url.split("?")[0] ?? "";
+    const allowQuery = pathname === "/ws" || pathname.startsWith("/api/files/");
     const token =
       header?.startsWith("Bearer ") ? header.slice(7) : allowQuery ? query?.token : undefined;
-    if (!token) return null;
+    if (!token || token.length > 128) return null;
     const hash = hashToken(token);
     const device = devices.find(
       (d) =>
@@ -182,6 +324,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         } catch {
           /* socket đã đóng */
         }
+      }
+    }
+  }
+
+  /** Sự kiện chỉ dành cho trang desktop trên PC (vd mở link dự phòng). */
+  function broadcastToDesktop(event: WsEvent): void {
+    const payload = JSON.stringify(event);
+    for (const socket of sockets.get("__desktop__") ?? []) {
+      try {
+        socket.send(payload);
+      } catch {
+        /* socket đã đóng */
       }
     }
   }
@@ -230,11 +384,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     "/api/pairing/verify",
     async (req, reply) => {
       const { pin, deviceName } = req.body ?? {};
+      if (deviceName !== undefined && typeof deviceName !== "string") {
+        return reply.code(400).send({ ok: false, error: "Tên thiết bị không hợp lệ" });
+      }
       if (!pairing || Date.now() > pairing.expiresAt) {
         pairing = null;
         return reply.code(410).send({ ok: false, error: "PIN đã hết hạn, tạo PIN mới trên PC" });
       }
-      if (!pin || pin !== pairing.pin) {
+      const pinOk =
+        typeof pin === "string" &&
+        /^\d{6}$/.test(pin) &&
+        crypto.timingSafeEqual(Buffer.from(pin), Buffer.from(pairing.pin));
+      if (!pinOk) {
         pairing.attempts += 1;
         if (pairing.attempts >= 5) {
           pairing = null;
@@ -243,9 +404,6 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             .send({ ok: false, error: "Sai PIN quá 5 lần, PIN đã bị hủy. Tạo PIN mới trên PC" });
         }
         return reply.code(401).send({ ok: false, error: "PIN không đúng" });
-      }
-      if (deviceName !== undefined && typeof deviceName !== "string") {
-        return reply.code(400).send({ ok: false, error: "Tên thiết bị không hợp lệ" });
       }
       pairing = null; // PIN dùng một lần
       const token = crypto.randomBytes(32).toString("hex");
@@ -263,6 +421,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     },
   );
 
+  // Thiết bị tự hủy ghép đôi của chính mình (token mất hiệu lực ngay).
+  app.post("/api/pairing/unpair", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    devices = devices.filter((d) => d.id !== device.id);
+    await saveDevices();
+    for (const socket of sockets.get(device.id) ?? []) {
+      try {
+        socket.close(4401, "unpaired");
+      } catch {
+        /* đã đóng */
+      }
+    }
+    sockets.delete(device.id);
+    return { ok: true, data: { unpaired: device.id } };
+  });
+
   app.get("/api/status", async (req, reply) => {
     // Trang desktop localhost xem trạng thái không cần token.
     if (isLocalhost(req) && !authDevice(req)) {
@@ -275,6 +450,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           version: AIRBRIDGE_VERSION,
           platform: adapter.platform,
           devices: devices.length,
+          lanUrl: `http://${lanIp()}:${port}`,
         },
       };
     }
@@ -289,6 +465,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         downloadDir,
         version: AIRBRIDGE_VERSION,
         platform: adapter.platform,
+        lanUrl: `http://${lanIp()}:${port}`,
       },
     };
   });
@@ -330,49 +507,72 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     kind: "upload" | "camera",
   ): Promise<UploadOutcome | null> {
     const saved: TransferItem[] = [];
-    for await (const part of req.files()) {
-      const dest = await uniquePath(downloadDir, part.filename);
-      await pipeline(part.file, fs.createWriteStream(dest));
-      if (part.file.truncated) {
-        await fsp.rm(dest, { force: true });
-        void reply
-          .code(413)
-          .send({ ok: false, error: `File ${part.filename} vượt giới hạn dung lượng` });
-        return null;
-      }
-      const stat = await fsp.stat(dest);
-      const item: TransferItem = {
-        name: path.basename(dest),
-        size: stat.size,
-        mtime: stat.mtime.toISOString(),
-      };
-      saved.push(item);
-      broadcast(
-        kind === "camera"
-          ? { type: "camera", file: item, from: device.name }
-          : { type: "upload", file: item, from: device.name },
-        device.id,
-      );
-      // HEIC/HEIF -> JPG tự động (giữ cả gốc; lỗi thì giữ gốc + ghi conversionError).
-      if (settings.heicConvert && isHeicFilename(item.name)) {
-        const jpgName = item.name.replace(/\.(heic|heif)$/i, ".jpg");
-        const jpgDest = await uniquePath(downloadDir, jpgName);
+    try {
+      for await (const part of req.files()) {
+        if (!part.filename) continue; // ô chọn file để trống
+        const { filePath: dest, handle } = await reserveUniquePath(downloadDir, part.filename);
         try {
-          const size = await convertHeicFileToJpeg(dest, jpgDest);
-          const jpgStat = await fsp.stat(jpgDest);
-          const jpgItem: TransferItem = {
-            name: path.basename(jpgDest),
-            size,
-            mtime: jpgStat.mtime.toISOString(),
-            convertedFrom: item.name,
-          };
-          saved.push(jpgItem);
-          broadcast({ type: "upload", file: jpgItem, from: device.name }, device.id);
+          await pipeline(part.file, handle.createWriteStream());
         } catch (err) {
-          await fsp.rm(jpgDest, { force: true });
-          item.conversionError = err instanceof Error ? err.message : String(err);
+          // Mất kết nối giữa chừng / lỗi đĩa: xóa file dở, không để lại file hỏng.
+          await handle.close().catch(() => undefined);
+          await fsp.rm(dest, { force: true });
+          throw err;
+        }
+        if (part.file.truncated) {
+          await fsp.rm(dest, { force: true });
+          void reply
+            .code(413)
+            .send({ ok: false, error: `File ${part.filename} vượt giới hạn dung lượng` });
+          return null;
+        }
+        const stat = await fsp.stat(dest);
+        const item: TransferItem = {
+          name: path.basename(dest),
+          size: stat.size,
+          mtime: stat.mtime.toISOString(),
+        };
+        saved.push(item);
+        broadcast(
+          kind === "camera"
+            ? { type: "camera", file: item, from: device.name }
+            : { type: "upload", file: item, from: device.name },
+          device.id,
+        );
+        // HEIC/HEIF -> JPG tự động (giữ cả gốc; lỗi thì giữ gốc + ghi conversionError).
+        if (settings.heicConvert && isHeicFilename(item.name)) {
+          const jpgName = item.name.replace(/\.(heic|heif)$/i, ".jpg");
+          const reserved = await reserveUniquePath(downloadDir, jpgName);
+          await reserved.handle.close();
+          try {
+            const size = await convertHeicFileToJpeg(dest, reserved.filePath);
+            const jpgStat = await fsp.stat(reserved.filePath);
+            const jpgItem: TransferItem = {
+              name: path.basename(reserved.filePath),
+              size,
+              mtime: jpgStat.mtime.toISOString(),
+              convertedFrom: item.name,
+            };
+            saved.push(jpgItem);
+            broadcast({ type: "upload", file: jpgItem, from: device.name }, device.id);
+          } catch (err) {
+            await fsp.rm(reserved.filePath, { force: true });
+            item.conversionError = err instanceof Error ? err.message : String(err);
+          }
         }
       }
+    } catch (err) {
+      if (reply.sent) return null;
+      const code = (err as { code?: string }).code ?? "";
+      if (code === "FST_REQ_FILE_TOO_LARGE") {
+        void reply.code(413).send({ ok: false, error: "File vượt giới hạn dung lượng" });
+      } else if (code === "FST_FILES_LIMIT" || code === "FST_PARTS_LIMIT") {
+        void reply.code(400).send({ ok: false, error: "Gửi quá nhiều file trong một lần (tối đa 20)" });
+      } else {
+        req.log.error(err);
+        void reply.code(500).send({ ok: false, error: "Không lưu được file lên máy tính" });
+      }
+      return null;
     }
     if (saved.length === 0) {
       void reply.code(400).send({ ok: false, error: "Không có file nào được gửi" });
@@ -394,7 +594,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const names = await fsp.readdir(downloadDir).catch(() => [] as string[]);
     const items: TransferItem[] = [];
     for (const name of names) {
-      const stat = await fsp.stat(path.join(downloadDir, name)).catch(() => null);
+      // lstat: không liệt kê symlink (có thể trỏ ra ngoài thư mục nhận).
+      const stat = await fsp.lstat(path.join(downloadDir, name)).catch(() => null);
       if (stat?.isFile()) items.push({ name, size: stat.size, mtime: stat.mtime.toISOString() });
     }
     items.sort((a, b) => b.mtime.localeCompare(a.mtime));
@@ -405,11 +606,19 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (!requireAuth(req, reply)) return reply;
     const safe = path.basename(req.params.filename);
     const filePath = path.join(downloadDir, safe);
-    if (!filePath.startsWith(downloadDir + path.sep)) {
+    if (!isPathInside(downloadDir, filePath)) {
       return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
     }
-    const stat = await fsp.stat(filePath).catch(() => null);
+    // lstat + realpath: symlink trong thư mục nhận không được trỏ ra ngoài.
+    const stat = await fsp.lstat(filePath).catch(() => null);
     if (!stat?.isFile()) return reply.code(404).send({ ok: false, error: "Không thấy file" });
+    const [realDir, realFile] = await Promise.all([
+      fsp.realpath(downloadDir).catch(() => downloadDir),
+      fsp.realpath(filePath).catch(() => filePath),
+    ]);
+    if (!isPathInside(realDir, realFile)) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file" });
+    }
     const range = req.headers.range;
     void reply.header(
       "Content-Disposition",
@@ -417,17 +626,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     );
     void reply.header("Accept-Ranges", "bytes");
     if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (!match) return reply.code(416).send({ ok: false, error: "Range không hợp lệ" });
-      const start = match[1] ? Number(match[1]) : Math.max(0, stat.size - Number(match[2] || 0));
-      const end =
-        match[1] && match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
-      if (start > end || start >= stat.size)
-        return reply.code(416).send({ ok: false, error: "Range ngoài file" });
-      void reply.code(206);
-      void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
-      void reply.header("Content-Length", String(end - start + 1));
-      return reply.send(fs.createReadStream(filePath, { start, end }));
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      // Range sai định dạng/nhiều đoạn: bỏ qua, trả toàn bộ file (RFC 9110).
+      if (match && (match[1] || match[2])) {
+        const start = match[1] ? Number(match[1]) : Math.max(0, stat.size - Number(match[2]));
+        const end =
+          match[1] && match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+        if (start > end || start >= stat.size) {
+          void reply.header("Content-Range", `bytes */${stat.size}`);
+          return reply.code(416).send({ ok: false, error: "Range ngoài file" });
+        }
+        void reply.code(206);
+        void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+        void reply.header("Content-Length", String(end - start + 1));
+        return reply.send(fs.createReadStream(filePath, { start, end }));
+      }
     }
     void reply.header("Content-Length", String(stat.size));
     return reply.send(fs.createReadStream(filePath));
@@ -521,8 +734,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const url = parsed.toString();
     const opened = await adapter.openUrl(url);
     if (opened.ok) return { url, openedVia: "system" };
-    // Adapter không mở được (vd Linux/CI không có xdg-open): phát cho trang desktop mở.
-    broadcast({ type: "open-link", url, from });
+    // Adapter không mở được (vd Linux/CI không có xdg-open): chỉ phát cho trang
+    // desktop trên PC mở, không phát cho các thiết bị khác.
+    broadcastToDesktop({ type: "open-link", url, from });
     return { url, openedVia: "desktop" };
   }
 
@@ -569,6 +783,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         platform: adapter.platform,
         serverName: os.hostname(),
         devices: devices.length,
+        lanUrl: `http://${lanIp()}:${port}`,
       },
     };
   });
@@ -579,7 +794,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const result = applySettingsPatch(settings, req.body);
     if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-    const nextDir = result.settings.downloadDir || options.downloadDir;
+    const nextDir = path.resolve(result.settings.downloadDir || options.downloadDir);
     try {
       await fsp.mkdir(nextDir, { recursive: true });
     } catch {
@@ -703,20 +918,22 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     ws.on("close", () => set.delete(ws));
   });
 
-  if (options.webDist && fs.existsSync(options.webDist)) {
+  const hasWebDist = Boolean(options.webDist && fs.existsSync(options.webDist));
+  if (hasWebDist && options.webDist) {
     await app.register(fastifyStatic, { root: options.webDist, prefix: "/" });
-    app.setNotFoundHandler(async (req, reply) => {
-      if (req.url.startsWith("/api/") || req.url.startsWith("/ws")) {
-        return reply.code(404).send({ ok: false, error: "Không thấy đường dẫn" });
-      }
-      return reply.sendFile("index.html");
-    });
   } else {
     app.get("/", async () => ({
       ok: true,
       data: { name: "AirBridge API", note: "Chưa build web. Chạy pnpm --filter @airbridge/web build" },
     }));
   }
+  app.setNotFoundHandler(async (req, reply) => {
+    const pathname = req.url.split("?")[0] ?? "";
+    if (pathname.startsWith("/api/") || pathname === "/ws" || !hasWebDist) {
+      return reply.code(404).send({ ok: false, error: "Không thấy đường dẫn" });
+    }
+    return reply.sendFile("index.html");
+  });
 
   // Cho phép tầng trên (settings v0.3) đổi thư mục nhận an toàn.
   app.decorate("airbridge", {
@@ -724,8 +941,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     getDownloadDir: () => downloadDir,
     getSettings: () => settings,
     setDownloadDir: async (dir: string) => {
-      await fsp.mkdir(dir, { recursive: true });
-      downloadDir = dir;
+      const resolved = path.resolve(dir);
+      await fsp.mkdir(resolved, { recursive: true });
+      downloadDir = resolved;
     },
   });
 

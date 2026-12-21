@@ -66,12 +66,17 @@ App tự khởi động server AirBridge cổng 8765.
 
 ## Bảo mật
 
-- Tạo PIN, thu hồi thiết bị, sửa Cài đặt: **chỉ localhost** (chính máy PC).
+- Tạo PIN, thu hồi thiết bị, sửa Cài đặt: **chỉ localhost** (chính máy PC);
+  yêu cầu từ trang web lạ (Origin khác, hoặc tên miền lạ trỏ về 127.0.0.1 kiểu
+  DNS rebinding) bị chặn 403. Thiết bị đã ghép đôi tự huỷ ghép đôi được trong PWA.
 - Token thiết bị ngẫu nhiên 32 byte, chỉ lưu băm SHA-256 trong `data/devices.json`
   (ghi atomic). Thu hồi là ngắt WebSocket ngay.
 - Điều khiển từ xa **mặc định TẮT**, chủ máy tự bật.
 - Lệnh hệ điều hành chạy bằng `execFile` args cố định — không nội suy input vào shell.
-  Mở link chỉ nhận http/https.
+  Mở link chỉ nhận http/https (link chứa mật khẩu bị chặn).
+- Upload giữ chỗ file đích độc quyền: gửi song song không ghi đè nhau, symlink
+  có sẵn không lái được file ra ngoài thư mục nhận; symlink trong thư mục nhận
+  không được liệt kê/tải xuống.
 - ⚠️ HTTP trong LAN **không mã hóa**. Chỉ dùng Wi-Fi nhà tin cậy, tuyệt đối không
   port-forward cổng 8765 ra Internet. HTTPS cục bộ là mục tiêu tương lai.
 - Báo lỗi bảo mật: [SECURITY.md](SECURITY.md).
@@ -95,7 +100,7 @@ Thay đổi: [CHANGELOG.md](CHANGELOG.md) · Giấy phép thư viện: [NOTICE.m
 ```bash
 pnpm typecheck   # tsc strict mọi gói
 pnpm lint        # eslint
-pnpm test        # Vitest + Supertest + smoke HTTP thật
+pnpm test        # build shared+server+web, Vitest + Supertest + smoke HTTP thật
 pnpm build       # shared + server + web + desktop
 ```
 

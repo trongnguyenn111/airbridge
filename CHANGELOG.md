@@ -5,6 +5,11 @@ trên Windows/iPhone thật đều ghi rõ.
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-22
+
+Rà soát toàn diện đối chiếu tài liệu với code + kiểm tra bảo mật; mọi mục dưới
+đây đo trên Linux, Windows/iPhone/.exe thật vẫn **chưa đo**.
+
 ### Fixed
 - Đóng gói `.exe`: server trong `extraResources` chuyển sang bản standalone tạo
   bằng `pnpm --filter @airbridge/server deploy --prod --legacy deploy-server`
@@ -12,6 +17,47 @@ trên Windows/iPhone thật đều ghi rõ.
   làm server đóng gói lỗi `ERR_MODULE_NOT_FOUND @airbridge/shared`; bản deploy
   chạy standalone trả `/api/health` + `/desktop` 200 trên Linux. `.exe` trên
   Windows thật vẫn **chưa đo**).
+- **Symlink thoát thư mục nhận**: symlink trong thư mục nhận trước đây tải
+  được file ở ngoài thư mục, và upload trùng tên symlink gãy ghi xuyên ra
+  ngoài. Nay upload giữ chỗ file đích độc quyền (`wx`), symlink không được
+  liệt kê/tải xuống, upload song song cùng tên không ghi đè nhau, lỗi giữa
+  chừng xóa file dở.
+- **CSRF/DNS rebinding**: trang web lạ gọi vào `localhost:8765` (Origin khác,
+  hoặc tên miền lạ trỏ về 127.0.0.1) trước đây đọc được cài đặt/tạo được PIN
+  nhờ quyền localhost. Nay bị chặn 403; Shortcuts (không gửi Origin) không
+  bị ảnh hưởng.
+- Tên file quá dài trước đây trả 500 kèm đường dẫn tuyệt đối của máy chủ;
+  nay làm sạch tên (tên dành riêng Windows `CON`/`NUL`…, chấm cuối, giới hạn
+  200 byte) và lỗi 500 không lộ thông tin nội bộ.
+- Dữ liệu state hỏng (`clipboard.json` sai hình dạng, thiết bị thiếu
+  `tokenHash`, `downloadDir` tương đối trong settings) trước đây làm sập
+  server/500; nay lọc bỏ khi khởi động. Ghi JSON atomic thêm fsync, xếp hàng
+  theo file, quyền 0600 trên POSIX.
+- Range sai định dạng/nhiều đoạn trả toàn bộ file thay vì 416; 416 kèm
+  `Content-Range: bytes */<size>`. Thư mục nhận là gốc `/` tải file được.
+- Open-URL chặn thêm link chứa mật khẩu và ký tự điều khiển; sự kiện mở link
+  dự phòng chỉ gửi tới trang desktop, không phát cho thiết bị khác.
+- PIN sai định dạng tính là lần thử sai; token qua query chỉ còn dùng cho
+  WebSocket + tải file.
+- Clipboard Windows chuyển từ `clip.exe` sang PowerShell
+  `Get-Clipboard`/`Set-Clipboard` ép UTF-8 (tránh hỏng dấu tiếng Việt theo
+  codepage; **chưa đo Windows thật**).
+- UI: bỏ tên thiết bị mặc định hardcode, lỗi chuyển HEIC hiện rõ trong thông
+  báo, popup mở link bị chặn thì báo thay vì nói đã mở, trang desktop hiện
+  địa chỉ LAN cho Shortcuts Setup, service worker không cache URL chứa
+  `?pair=`/`?token=`, manifest/apple-touch-icon thêm PNG 256.
+- `pnpm test` tự build shared+server+web trước (clone mới chạy thẳng được);
+  CI chạy typecheck → lint → test → build trên ubuntu+windows, quyền tối
+  thiểu + timeout; release kiểm tra tag khớp `version` trong package.json.
+  GitHub Actions thật **chưa đo** (chưa push).
+
+### Added
+- Thiết bị tự huỷ ghép đôi: `POST /api/pairing/unpair` + nút trong PWA
+  (token mất hiệu lực ngay).
+- `lanUrl` trong `/api/status` + `/api/settings`; chọn IP LAN ưu tiên
+  192.168/10/172.16-31 khi máy nhiều card mạng.
+- 14 test hồi quy mới (`apps/server/test/v101.test.ts`): tổng Vitest 37/37,
+  smoke HTTP thật 27/27 (Linux).
 
 ## [1.0.0] — 2026-12-21
 

@@ -9,7 +9,9 @@ AirBridge phát hành theo giấy phép MIT (xem `LICENSE`). Các thư viện b�
 | qrcode | Tạo mã QR ghép đôi | MIT |
 | react, react-dom | Giao diện PWA | MIT |
 | vite, @vitejs/plugin-react, tailwindcss, @tailwindcss/vite | Build web | MIT |
-| typescript, eslint, typescript-eslint | Typecheck/lint | Apache-2.0 / MIT |
+| typescript | Typecheck/build | Apache-2.0 |
+| eslint, @eslint/js, typescript-eslint, globals | Lint | MIT |
+| tsx (chỉ dev) | Chạy server khi phát triển | MIT |
 | heic-convert | Chuyển HEIC/HEIF → JPG/PNG | ISC |
 | libheif-js (qua heic-convert) | Giải mã HEIF (WebAssembly) | LGPL-3.0 |
 | jpeg-js (qua heic-convert) | Mã hóa JPEG | BSD-3-Clause |

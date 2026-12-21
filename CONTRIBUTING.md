@@ -19,7 +19,7 @@ All four must pass (CI runs them on Ubuntu + Windows):
 ```bash
 pnpm typecheck
 pnpm lint
-pnpm test           # Vitest + Supertest, then the real-HTTP smoke test
+pnpm test           # builds shared+server+web, Vitest + Supertest, real-HTTP smoke
 pnpm build
 ```
 
@@ -31,10 +31,13 @@ pnpm build
 - **OS commands** go through `PlatformAdapter` (`apps/server/src/platform.ts`)
   using `execFile` with fixed argument lists. Never interpolate user input into a shell.
 - **Security invariants:** PIN creation / device revoke / settings changes are
-  localhost-only; device tokens are stored only as SHA-256 hashes; remote control
-  stays off by default; open-URL accepts http/https only; uploads stream to disk
-  with duplicate-name and path-traversal protection; JSON state writes are atomic
-  (tmp + rename).
+  localhost-only and reject cross-origin/foreign-Host browser requests;
+  device tokens are stored only as SHA-256 hashes; remote control stays off
+  by default; open-URL accepts http/https only; uploads reserve their
+  destination exclusively (no symlink escape, no concurrent overwrite);
+  downloads never follow symlinks out of the receive folder; JSON state
+  writes are atomic (tmp + fsync + rename) and corrupt state must not crash
+  startup.
 - **Tests:** add Vitest/Supertest coverage for new API behavior. Test doubles for
   `PlatformAdapter` live in `apps/server/test/helpers.ts` and must never ship in
   the main flow.
@@ -56,6 +59,7 @@ pnpm build
 
 ## Commits & releases
 
-Milestones are tagged `v0.1.0`, `v0.2.0`, `v0.3.0`, `v1.0.0`, … Pushing a `v*`
-tag triggers the Windows release workflow (NSIS + Portable `.exe`).
+Milestones are tagged `v0.1.0`, `v0.2.0`, `v0.3.0`, `v1.0.0`, `v1.0.1`, …
+Pushing a `v*` tag triggers the Windows release workflow (NSIS + Portable
+`.exe`); the tag must match the `version` in the root `package.json`.
 Update `CHANGELOG.md` and `PROGRESS.md` with user-visible changes.

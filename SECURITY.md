@@ -14,8 +14,11 @@ We aim to acknowledge reports within a few days.
   file contents and device tokens. **Never port-forward port 8765 to the
   Internet** and do not use AirBridge on public/guest Wi-Fi.
 - Pairing uses a 6-digit PIN that expires after 60 seconds, works once, and is
-  destroyed after 5 wrong attempts. Creating a PIN, revoking devices, and
-  changing settings are restricted to **localhost** (the PC itself).
+  destroyed after 5 wrong attempts (malformed PINs count as attempts).
+  Creating a PIN, revoking devices, and changing settings are restricted to
+  **localhost** (the PC itself). Cross-origin browser requests and requests
+  whose `Host` is not one of this machine's own addresses (DNS rebinding)
+  are rejected with 403, so a website you visit cannot drive AirBridge.
 - Each paired device gets a random 32-byte token; only its SHA-256 hash is
   stored (`data/devices.json`, atomic writes). Revoking a device immediately
   closes its WebSocket (code 4401) and invalidates its token.
@@ -25,7 +28,18 @@ We aim to acknowledge reports within a few days.
   never interpolated into a shell. Open-URL accepts http/https only
   (`javascript:`, `file:`, `data:` etc. are rejected with 400).
 - Uploads stream to disk with duplicate-name handling and path-traversal
-  protection; downloads are confined to the receive folder.
+  protection; the destination file is reserved exclusively (`wx`), so a
+  pre-existing symlink (even a dangling one) cannot redirect a write outside
+  the receive folder, and concurrent same-name uploads never overwrite each
+  other. Downloads are confined to the receive folder and symlinks inside it
+  are neither listed nor downloadable. Filenames are sanitized for Windows
+  (reserved names like `CON`, trailing dots, length cap).
+- State files (`data/devices.json`, `settings.json`, `clipboard.json`) are
+  written atomically (tmp + fsync + rename, mode 0600 on POSIX); corrupt or
+  hand-edited state is filtered on startup instead of crashing the server.
+- A paired device can unpair itself (`POST /api/pairing/unpair`); its token
+  stops working immediately. Token-in-query is accepted only for the
+  WebSocket and file downloads, not for other APIs.
 - Windows Firewall should allow TCP 8765 on the **Private** profile only
   (see `scripts/allow-firewall.ps1`).
 

@@ -28,22 +28,23 @@ iPhone (PWA / Shortcuts) ──HTTP + WebSocket (LAN, cổng 8765)──► Serv
 4. Mọi API còn lại cần `Authorization: Bearer <token>`; thiết bị lạ nhận `401`.
 5. `DELETE /api/devices/:id` (chỉ localhost) thu hồi token và ngắt WebSocket của thiết bị đó ngay lập tức.
 
-Giới hạn thật: HTTP trong LAN không mã hóa. Chỉ dùng trên Wi-Fi nhà tin cậy, không mở port-forward ra Internet. HTTPS cục bộ là mục tiêu v0.5.
+Giới hạn thật: HTTP trong LAN không mã hóa. Chỉ dùng trên Wi-Fi nhà tin cậy, không mở port-forward ra Internet. HTTPS cục bộ là mục tiêu tương lai (chưa làm).
+Yêu cầu từ trang web lạ bị chặn: `Origin` phải cùng `Host`, và request localhost phải mang `Host` là địa chỉ của chính máy này (chống CSRF/DNS rebinding).
 
 ## Truyền file
 
-- Upload: `@fastify/multipart` stream thẳng xuống đĩa (`pipeline`), không nạp file vào RAM; chống trùng tên bằng hậu tố `(1)`, `(2)`; chống path traversal bằng `path.basename` + kiểm tra thư mục đích.
-- Download: `GET /api/files/:filename` hỗ trợ `Range` (tải tiếp đoạn) và `Content-Disposition`.
-- Thư mục nhận mặc định `~/Downloads/AirBridge`, đổi bằng biến môi trường `AIRBRIDGE_DOWNLOAD_DIR`.
+- Upload: `@fastify/multipart` stream thẳng xuống đĩa (`pipeline`), không nạp file vào RAM; giữ chỗ file đích độc quyền (`wx`) chống trùng tên `(1)`, `(2)` khi gửi song song và chống symlink lái file ra ngoài; tên file được làm sạch cho Windows (tên dành riêng, chấm cuối, giới hạn độ dài).
+- Download: `GET /api/files/:filename` hỗ trợ `Range` (tải tiếp đoạn; range sai định dạng thì trả toàn bộ file, ngoài file trả 416) và `Content-Disposition`; symlink trong thư mục nhận không liệt kê/tải được.
+- Thư mục nhận mặc định `~/Downloads/AirBridge`, đổi trong trang Cài đặt (chỉ localhost) hoặc biến môi trường `AIRBRIDGE_DOWNLOAD_DIR`.
 
 ## Clipboard và link
 
-- Safari iOS khóa clipboard hệ thống trên HTTP LAN (không phải secure context), nên v0.1 có **hộp gửi văn bản** trong PWA + lịch sử 50 mục; clipboard hệ thống hai chiều qua iOS Shortcuts ở v0.2 (xem `docs/SHORTCUTS.md`).
+- Safari iOS khóa clipboard hệ thống trên HTTP LAN (không phải secure context), nên PWA có **hộp gửi văn bản** + lịch sử 50 mục; clipboard hệ thống hai chiều qua iOS Shortcuts (xem `shortcuts/README.md`).
 - `POST /api/open-link` phát sự kiện WebSocket cho trang desktop mở link; mở trực tiếp trên Windows qua PlatformAdapter (rundll32, execFile không shell); adapter không mở được thì phát sự kiện cho trang desktop.
 
 ## Sự kiện WebSocket `/ws`
 
-`pairing` (thiết bị mới ghép), `upload` (file mới), `clipboard` (văn bản mới), `open-link`, `revoke` (bị thu hồi).
+`pairing` (thiết bị mới ghép), `upload` (file mới), `camera` (ảnh chụp gửi thẳng), `clipboard` (văn bản mới), `open-link` (chỉ gửi tới trang desktop), `settings` (cài đặt đổi), `revoke` (bị thu hồi).
 
 ## Lộ trình
 
@@ -55,7 +56,7 @@ Giới hạn thật: HTTP trong LAN không mã hóa. Chỉ dùng trên Wi-Fi nh�
 ## PlatformAdapter (v0.2+)
 
 Mọi thao tác hệ điều hành đi qua `apps/server/src/platform.ts`: clipboard đọc/ghi
-(Windows: `Get-Clipboard`/`clip.exe`), mở URL (`rundll32 url.dll,FileProtocolHandler`),
+(Windows: PowerShell `Get-Clipboard`/`Set-Clipboard` ép UTF-8, nội dung qua stdin), mở URL (`rundll32 url.dll,FileProtocolHandler`),
 mở thư mục (`explorer.exe`), âm lượng/media (PowerShell `keybd_event` script cố định),
 khóa máy (`rundll32 user32.dll,LockWorkStation`), mDNS (stub trả `unsupported` rõ ràng —
 chưa có thư viện MIT đã kiểm chứng). Mọi lệnh dùng `execFile` với args cố định,
