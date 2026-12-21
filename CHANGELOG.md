@@ -3,6 +3,16 @@
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Mốc nào chưa đo
 trên Windows/iPhone thật đều ghi rõ.
 
+## [Unreleased]
+
+### Fixed
+- Đóng gói `.exe`: server trong `extraResources` chuyển sang bản standalone tạo
+  bằng `pnpm --filter @airbridge/server deploy --prod --legacy deploy-server`
+  (kiểm chứng độc lập: copy thẳng `apps/server/node_modules` dạng symlink pnpm
+  làm server đóng gói lỗi `ERR_MODULE_NOT_FOUND @airbridge/shared`; bản deploy
+  chạy standalone trả `/api/health` + `/desktop` 200 trên Linux. `.exe` trên
+  Windows thật vẫn **chưa đo**).
+
 ## [1.0.0] — 2026-12-21
 
 ### Added

@@ -27,6 +27,11 @@ jobs:
           pnpm lint
           pnpm build
           pnpm test
+      - name: Tạo bản server standalone cho đóng gói (pnpm deploy)
+        # node_modules trong workspace là symlink trỏ ra ngoài apps/server;
+        # copy thẳng vào extraResources sẽ gãy module khi đóng gói.
+        # pnpm deploy tạo deploy-server/ tự chứa (gồm @airbridge/shared).
+        run: pnpm --filter @airbridge/server deploy --prod --legacy deploy-server
       - name: Đóng gói Electron NSIS + Portable (.exe)
         run: pnpm --filter @airbridge/desktop dist:win
       - name: Tải artifact .exe

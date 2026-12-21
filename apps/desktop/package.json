@@ -6,12 +6,13 @@
     },
     "extraResources": [
       {
-        "from": "../server/dist",
-        "to": "airbridge/server/dist"
-      },
-      {
-        "from": "../server/node_modules",
-        "to": "airbridge/server/node_modules"
+        "from": "../../deploy-server",
+        "to": "airbridge/server",
+        "filter": [
+          "dist/**",
+          "node_modules/**",
+          "package.json"
+        ]
       },
       {
         "from": "../web/dist",
