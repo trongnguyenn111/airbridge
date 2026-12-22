@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="apps/web/public/icons/icon.png" width="160" alt="Biểu tượng AirBridge">
+<img src="docs/logo.png" width="320" alt="Biểu tượng AirBridge">
 
 # AirBridge
 
@@ -15,9 +15,9 @@
 [![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
 [![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-<img src="docs/demo/desktop-demo.jpg" width="860" alt="Trang máy tính AirBridge trên màn hình nền đen: ghép đôi QR/PIN, thiết bị đã ghép, clipboard hai chiều">
+<img src="docs/demo/desktop-demo.jpg" width="860" alt="Giao diện máy tính AirBridge nền đen: ghép đôi QR/PIN, thiết bị đã ghép, clipboard hai chiều">
 
-<sub>Giao diện thật AirBridge dựng trên khung màn hình nền đen — ảnh minh họa, không phải ảnh chụp máy thật. Giao diện điện thoại: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
+<sub>Ảnh chụp giao diện thật AirBridge trên nền đen. Giao diện điện thoại: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
 
 </div>
 

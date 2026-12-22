@@ -6,19 +6,15 @@
 
 html { color-scheme: dark; }
 body {
-  @apply bg-[#0b1020] text-slate-100 antialiased;
+  @apply bg-black text-slate-100 antialiased;
   font-family: var(--font-sans);
   min-height: 100dvh;
 }
 
-/* Nền aurora + kính mờ (Dark Glassmorphism) */
+/* Nền đen + kính mờ (Dark Glassmorphism) */
 .aurora {
   position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: -1;
-  background:
-    radial-gradient(60rem 40rem at 15% -10%, rgba(56, 189, 248, .28), transparent 60%),
-    radial-gradient(50rem 36rem at 90% 0%, rgba(232, 121, 249, .20), transparent 60%),
-    radial-gradient(46rem 40rem at 50% 115%, rgba(129, 140, 248, .24), transparent 60%),
-    #0b1020;
+  background: #000;
 }
 .glass {
   background: linear-gradient(150deg, rgba(255,255,255,.10), rgba(255,255,255,.04));
