@@ -165,6 +165,9 @@ export async function reserveUniquePath(
   const base = safe.slice(0, safe.length - ext.length) || "file";
   for (let i = 0; ; i += 1) {
     const candidate = path.join(dir, i === 0 ? safe : `${base} (${i})${ext}`);
+    // Windows: open "wx" vẫn đi xuyên symlink gãy và tạo file ở đích ngoài
+    // thư mục nhận. lstat thấy bất kỳ mục nào (kể cả symlink) thì bỏ qua tên.
+    if (await fsp.lstat(candidate).catch(() => null)) continue;
     try {
       const handle = await fsp.open(candidate, "wx");
       return { filePath: candidate, handle };
