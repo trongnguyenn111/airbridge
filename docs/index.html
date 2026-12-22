@@ -35,11 +35,16 @@ ul.feat{padding-left:20px}ul.feat li{margin:6px 0}
 img.demo{width:100%;border-radius:16px;border:1px solid var(--line)}
 footer{text-align:center;color:var(--muted);font-size:14px;margin-top:36px}
 a{color:var(--accent)}
+.topbar{position:sticky;top:0;z-index:50;padding:10px 0;transition:padding .35s ease,background .35s ease}
+.topbar.shrunk{background:rgba(0,0,0,.88);backdrop-filter:blur(14px);padding:6px 0}
+.btn.primary{background:#fff;color:#000}.step b.num{background:#fff;color:#000}
+a{color:#fff}.langs button.on{border-color:#fff;background:rgba(255,255,255,.14)}
 </style>
+<link rel="stylesheet" href="scroll.css">
 </head>
 <body>
 <div class="wrap">
-  <div class="langs">
+  <div class="langs topbar">
     <button data-lang="en">English</button><button data-lang="vi" class="on">Tiếng Việt</button><button data-lang="zh">中文</button>
   </div>
 
@@ -78,6 +83,27 @@ a{color:var(--accent)}
     <p class="note" data-i="httpsNote"></p>
   </div>
 
+  <section class="showcase" style="padding-left:0;padding-right:0" aria-label="AirBridge highlights">
+    <div class="count-row blur-in">
+      <div class="count-box"><b data-count="66">0</b><span data-i="c1"></span></div>
+      <div class="count-box"><b data-count="30">0</b><span data-i="c2"></span></div>
+      <div class="count-box"><b data-count="60">0</b><span data-i="c3"></span></div>
+    </div>
+    <div class="stack-wrap">
+      <article class="stack-card blur-in"><h3 data-i="f1t"></h3><p data-i="f1"></p></article>
+      <article class="stack-card blur-in"><h3 data-i="f2t"></h3><p data-i="f2"></p></article>
+      <article class="stack-card blur-in"><h3 data-i="f3t"></h3><p data-i="f3"></p></article>
+      <article class="stack-card blur-in"><h3 data-i="f4t"></h3><p data-i="f4"></p></article>
+    </div>
+    <div class="tilt-gallery">
+      <figure class="mask-reveal"><img src="demo/desktop-demo.jpg" alt="AirBridge desktop" loading="lazy"><figcaption data-i="g1"></figcaption></figure>
+      <figure class="mask-reveal"><img src="demo/mobile-demo.png" alt="AirBridge mobile" loading="lazy"><figcaption data-i="g2"></figcaption></figure>
+    </div>
+    <div class="snap-story blur-in">
+      <article><b>01</b><p data-i="st1"></p></article><article><b>02</b><p data-i="st2"></p></article>
+      <article><b>03</b><p data-i="st3"></p></article><article><b>04</b><p data-i="st4"></p></article>
+    </div>
+  </section>
   <div class="card warn">
     <h2 data-i="warnTitle"></h2>
     <p data-i="warnBody" style="margin:0"></p>
@@ -116,7 +142,7 @@ featTitle:"AirBridge làm được gì",
 feat:["Gửi ảnh/video/file gốc iPhone ↔ PC qua Wi-Fi nhà, không nén, file nhiều GB stream thẳng xuống Downloads/AirBridge","Clipboard hai chiều + lịch sử, tìm kiếm không dấu; copy trên iPhone, dán Ctrl+V trên PC","Ghép đôi QR + PIN 6 số dùng một lần, token riêng từng máy (chỉ lưu băm SHA-256), thu hồi tức thì","Tự chuyển HEIC sang JPG, xem trước ảnh/văn bản, tải nối lại khi rớt mạng","Không jailbreak, không cài app trên iPhone (PWA qua Safari), mã nguồn mở MIT"],
 demoNote:"Ảnh chụp giao diện thật AirBridge trên nền đen.",
 foot:"AirBridge — mã nguồn mở MIT",security:"Bảo mật",
-errIp:"Địa chỉ IP chưa đúng dạng, ví dụ 192.168.1.10",errPin:"Mã PIN phải gồm đúng 6 chữ số",copied:"Đã sao chép ✓"},
+c1:"test tự động đạt",c2:"smoke test đạt",c3:"giây PIN ghép đôi sống",f1t:"File gốc, không nén",f1:"Ảnh, video, file nhiều GB stream thẳng qua Wi-Fi nhà xuống Downloads/AirBridge.",f2t:"Clipboard hai chiều",f2:"Copy trên iPhone, dán Ctrl+V trên PC, lịch sử tìm không dấu.",f3t:"Ghép đôi an toàn",f3:"QR + PIN 6 số dùng một lần, token từng máy chỉ lưu băm SHA-256.",f4t:"Không jailbreak",f4:"PWA qua Safari, không cài app trên iPhone, mã nguồn mở MIT.",g1:"Giao diện desktop thật",g2:"Giao diện điện thoại thật",st1:"Mở AirBridge trên PC.",st2:"Quét QR bằng iPhone cùng Wi-Fi.",st3:"Gửi file, dán clipboard.",st4:"Thu hồi thiết bị bất cứ lúc nào.",errIp:"Địa chỉ IP chưa đúng dạng, ví dụ 192.168.1.10",errPin:"Mã PIN phải gồm đúng 6 chữ số",copied:"Đã sao chép ✓"},
 en:{tag:"An open-source bridge that runs entirely on your home network between a non-jailbroken iPhone and your Windows PC — no middleman server, no cloud account.",
 dlSetup:"⬇ Download AirBridge Setup (.exe)",dlPortable:"Portable build (.exe)",gh:"GitHub",
 dlNote:"Windows x64 · v1.0.1 built automatically on GitHub (windows-latest CI), not yet verified on a real Windows machine.",
@@ -134,7 +160,7 @@ featTitle:"What AirBridge does",
 feat:["Send original photos/videos/files iPhone ↔ PC over home Wi-Fi, no compression, multi-GB files stream straight to Downloads/AirBridge","Two-way clipboard with history and accent-insensitive search; copy on iPhone, paste with Ctrl+V on PC","QR + single-use 6-digit PIN pairing, per-device token (only its SHA-256 hash is stored), instant revoke","Automatic HEIC → JPG conversion, image/text preview, resumable downloads after network drops","No jailbreak, no iPhone app install (PWA via Safari), MIT open source"],
 demoNote:"Screenshot of the real AirBridge interface on black.",
 foot:"AirBridge — MIT open source",security:"Security",
-errIp:"IP address looks wrong, e.g. 192.168.1.10",errPin:"PIN must be exactly 6 digits",copied:"Copied ✓"},
+c1:"automated tests passing",c2:"smoke tests passing",c3:"seconds pairing PIN lives",f1t:"Original files, no compression",f1:"Photos, videos and multi-GB files stream over home Wi-Fi to Downloads/AirBridge.",f2t:"Two-way clipboard",f2:"Copy on iPhone, paste with Ctrl+V on PC, accent-insensitive history search.",f3t:"Safe pairing",f3:"QR + single-use 6-digit PIN, per-device token stored only as SHA-256 hash.",f4t:"No jailbreak",f4:"PWA via Safari, no iPhone app install, MIT open source.",g1:"Real desktop interface",g2:"Real phone interface",st1:"Open AirBridge on the PC.",st2:"Scan the QR with iPhone on same Wi-Fi.",st3:"Send files, paste clipboard.",st4:"Revoke a device anytime.",errIp:"IP address looks wrong, e.g. 192.168.1.10",errPin:"PIN must be exactly 6 digits",copied:"Copied ✓"},
 zh:{tag:"一个完全运行在家庭网络中的开源桥梁，连接未越狱的 iPhone 与你的 Windows 电脑——无中转服务器，无云账号。",
 dlSetup:"⬇ 下载 AirBridge 安装版 (.exe)",dlPortable:"便携版 (.exe)",gh:"GitHub",
 dlNote:"Windows x64 · v1.0.1 由 GitHub 自动构建（windows-latest CI），尚未在真实 Windows 电脑上验证。",
@@ -152,7 +178,7 @@ featTitle:"AirBridge 能做什么",
 feat:["通过家庭 Wi-Fi 在 iPhone ↔ 电脑间发送原始照片/视频/文件，不压缩，多 GB 文件直达 Downloads/AirBridge","双向剪贴板 + 历史记录，支持无声调搜索；iPhone 复制，电脑 Ctrl+V 粘贴","二维码 + 一次性 6 位 PIN 配对，每台设备独立令牌（仅保存 SHA-256 哈希），即时撤销","自动 HEIC 转 JPG，图片/文本预览，断网后断点续传","无需越狱，iPhone 无需装 App（Safari PWA），MIT 开源"],
 demoNote:"黑色背景上的 AirBridge 真实界面截图。",
 foot:"AirBridge — MIT 开源",security:"安全",
-errIp:"IP 地址格式不正确，例如 192.168.1.10",errPin:"PIN 必须为 6 位数字",copied:"已复制 ✓"}
+c1:"项自动测试通过",c2:"项冒烟测试通过",c3:"秒配对 PIN 有效期",f1t:"原始文件，不压缩",f1:"照片、视频和多 GB 文件经家庭 Wi-Fi 直达 Downloads/AirBridge。",f2t:"双向剪贴板",f2:"iPhone 复制，电脑 Ctrl+V 粘贴，历史支持无声调搜索。",f3t:"安全配对",f3:"二维码 + 一次性 6 位 PIN，每台设备令牌仅保存 SHA-256 哈希。",f4t:"无需越狱",f4:"Safari PWA，iPhone 无需装 App，MIT 开源。",g1:"真实桌面界面",g2:"真实手机界面",st1:"在电脑打开 AirBridge。",st2:"iPhone 同一 Wi-Fi 扫码。",st3:"发送文件，粘贴剪贴板。",st4:"随时撤销设备。",errIp:"IP 地址格式不正确，例如 192.168.1.10",errPin:"PIN 必须为 6 位数字",copied:"已复制 ✓"}
 };
 let lang="vi";
 const $=s=>document.querySelector(s);
@@ -179,5 +205,6 @@ $("#copyBtn").addEventListener("click",async()=>{const u=build();if(!u)return;
  $("#copyBtn").textContent=T[lang].copied;setTimeout(()=>$("#copyBtn").textContent=T[lang].copyBtn,1600)});
 apply("vi");
 </script>
+<script src="scroll.js" defer></script>
 </body>
 </html>
