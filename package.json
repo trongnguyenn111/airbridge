@@ -19,7 +19,7 @@
     "lint": "eslint .",
     "start": "pnpm --filter @airbridge/server start",
     "test": "pnpm --filter @airbridge/shared build && pnpm --filter @airbridge/server build && pnpm --filter @airbridge/web build && pnpm --filter @airbridge/server test && node scripts/smoke-test.mjs",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm --filter @airbridge/shared build && pnpm -r typecheck"
   },
   "version": "1.0.1",
   "type": "module"
