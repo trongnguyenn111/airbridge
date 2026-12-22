@@ -15,9 +15,9 @@
 [![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
 [![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-<img src="docs/demo/hero-demo.png" width="860" alt="Young user with iPhone and PC using AirBridge pairing UI on a black background">
+<img src="docs/demo/desktop-demo.jpg" width="860" alt="AirBridge desktop page on a monitor against a black background: QR/PIN pairing, paired devices, two-way clipboard">
 
-<sub>Hero artwork with the real AirBridge desktop/mobile UI composited in — illustrative, not a photo of a physical PC. Mobile PWA: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
+<sub>Real AirBridge desktop UI shown on a monitor mockup against black — illustrative, not a photo of a physical PC. Mobile PWA: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
 
 </div>
 

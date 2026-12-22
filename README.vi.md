@@ -15,9 +15,9 @@
 [![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
 [![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-<img src="docs/demo/hero-demo.png" width="860" alt="Người trẻ dùng iPhone và PC với giao diện ghép đôi AirBridge trên nền đen">
+<img src="docs/demo/desktop-demo.jpg" width="860" alt="Trang máy tính AirBridge trên màn hình nền đen: ghép đôi QR/PIN, thiết bị đã ghép, clipboard hai chiều">
 
-<sub>Ảnh minh họa ghép giao diện thật AirBridge (máy tính + điện thoại) — không phải ảnh chụp máy thật. Giao diện điện thoại: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
+<sub>Giao diện thật AirBridge dựng trên khung màn hình nền đen — ảnh minh họa, không phải ảnh chụp máy thật. Giao diện điện thoại: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
 
 </div>
 

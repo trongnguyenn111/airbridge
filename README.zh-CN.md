@@ -15,9 +15,9 @@
 [![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
 [![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-<img src="docs/demo/hero-demo.png" width="860" alt="年轻用户在黑色背景下用 iPhone 和电脑使用 AirBridge 配对界面">
+<img src="docs/demo/desktop-demo.jpg" width="860" alt="黑色背景显示器上的 AirBridge 电脑端页面：二维码/PIN 配对、已配对设备、双向剪贴板">
 
-<sub>主视觉图合成真实 AirBridge 电脑/手机界面——为示意图，并非实机照片。手机端 PWA：<a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>。</sub>
+<sub>真实 AirBridge 电脑界面置于黑色背景显示器模型中——为示意图，并非实机照片。手机端 PWA：<a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>。</sub>
 
 </div>
 
