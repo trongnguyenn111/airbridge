@@ -45,6 +45,10 @@ body {
   @apply inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium
          text-slate-300 transition hover:bg-white/10 hover:text-white active:scale-[.98] disabled:opacity-50;
 }
+.kbd {
+  @apply inline-flex items-center rounded-md border border-white/20 bg-white/10 px-1.5 py-0.5
+         font-mono text-[11px] font-medium text-slate-200 shadow-inner;
+}
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
 .toast-in { animation: toast-in .25s ease-out; }
 @keyframes pulse-dot { 50% { opacity: .35; } }

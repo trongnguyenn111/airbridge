@@ -10,24 +10,37 @@ gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
 
 ## Tính năng
 
-- 🔐 **Ghép đôi QR + PIN 6 số** (hết hạn 60 giây, dùng một lần), token riêng từng máy
-  chỉ lưu băm SHA-256, thu hồi tức thì (WebSocket đóng mã 4401)
+- 🔐 **Ghép đôi QR + PIN 6 số** (hết hạn 60 giây kèm thanh đếm ngược trực quan, hướng dẫn
+  + nút tạo PIN mới khi hết hạn, quy trình 3 bước ngắn tiếng Việt, dùng một lần), token riêng
+  từng máy chỉ lưu băm SHA-256, thu hồi tức thì (WebSocket đóng mã 4401)
 - 📤 **Gửi file gốc iPhone → PC** stream thẳng xuống `Downloads/AirBridge`, không nạp
-  vào RAM, không nén ảnh; chống trùng tên + path traversal
-- 📥 **Tải file PC → iPhone** hỗ trợ Range (tải tiếp đoạn)
+  vào RAM, không nén ảnh; hàng đợi nhiều file có tốc độ (`MB/s`), thời gian còn lại (ETA),
+  hủy từng file/tất cả (server tự dọn file dở), chống trùng tên + path traversal
+- 📥 **Tải file PC → iPhone** hỗ trợ Range (tải tiếp đoạn), hiện tốc độ/ETA và nút hủy,
+  giữ thêm liên kết tải trực tiếp cho file rất lớn trên Safari
+- 👁️ **Xem trước file ngay trong PWA**: bấm vào file ảnh bitmap (`.jpg/.png/.gif/.webp/...`)
+  mở lightbox xem ảnh, bấm file văn bản (`.txt/.md/.json/.log`) xem trước tối đa 64 KB qua
+  endpoint tải hiện có với header `Authorization: Bearer` (không lộ token vào URL/log) + `Range`;
+  đóng bằng nút Đóng, `Esc` hoặc chạm nền tối; file khác giữ nút tải
+- 🕒 **Lịch sử truyền gần đây** lưu `localStorage` phía trình duyệt (tối đa 100 mục: tên file,
+  hướng gửi/nhận, kích thước, thời gian, trạng thái xong/hủy/lỗi) kèm nút **Xóa lịch sử**;
+  không lưu nội dung file hay clipboard
 - 🖼️ **HEIC → JPG tự động** khi upload (giữ cả gốc; lỗi chuyển đổi thì giữ gốc + báo lỗi,
   không bao giờ mất file), có công tắc trong Cài đặt
 - 📸 **Instant Camera-to-PC**: chụp trong PWA hoặc bằng Phím tắt, ảnh về thẳng PC
 - 📋 **Clipboard hai chiều**: chữ từ iPhone ghi thẳng vào clipboard Windows, kéo ngược
-  clipboard PC về iPhone; lịch sử 50 mục, chống lặp/echo
+  clipboard PC về iPhone; lịch sử 50 mục, chống lặp/echo, nút dán nhanh, toast kèm nút Copy
+  và tìm kiếm tiếng Việt không dấu
 - 🔗 **Mở link trên PC**: chỉ http/https (chặn `javascript:`/`file:`/`data:`),
   mở bằng `execFile` args cố định, không qua shell
 - 🎛️ **Điều khiển từ xa mini**: âm lượng, media, khóa máy — **mặc định TẮT**,
   chủ máy bật trong Cài đặt (API trả 403 khi đang tắt)
 - 📱 **PWA + iOS Shortcuts**: gửi từ Share Sheet, Back Tap clipboard 2 chiều,
-  mở link, chụp gửi PC ([hướng dẫn từng bước](shortcuts/README.md))
-- 🖥️ **Trang desktop** `/desktop`: QR/PIN, quản lý thiết bị, clipboard,
-  Cài đặt (HEIC, điều khiển từ xa, thư mục nhận, trạng thái)
+  mở link, chụp gửi PC ([hướng dẫn từng bước](shortcuts/README.md));
+  WebSocket tự nối lại với exponential backoff + jitter
+- 🖥️ **Trang desktop** `/desktop`: ghép đôi QR/PIN (đếm ngược 60s, phóng to QR, 3 bước ngắn),
+  quản lý thiết bị, clipboard, lịch sử truyền gần đây, Cài đặt (HEIC, điều khiển từ xa,
+  thư mục nhận, trạng thái) và phím tắt desktop (`/` hoặc `Ctrl+K` tìm clipboard, `Esc` đóng lightbox/modal)
 - 🪟 **App Electron Tray cho Windows**, đóng gói NSIS + Portable `.exe`
   bằng GitHub Actions trên `windows-latest`
 
@@ -60,9 +73,10 @@ Menu Tray: mở giao diện máy tính, mở thư mục nhận, xem trạng thá
 App tự khởi động server AirBridge cổng 8765.
 
 > ⚠️ Nói thẳng: bản `.exe` **chưa kiểm chứng trên Windows thật**, luồng iPhone
-> **chưa kiểm chứng trên iPhone thật**. Mọi thứ mới đo trên Linux + CI
+> **chưa kiểm chứng trên iPhone thật**, và GitHub Actions CI/Release chưa chạy đo thật
+> (không khẳng định 100%). Mọi kiểm thử tự động hiện mới chạy trên Linux
 > (Vitest/Supertest + smoke HTTP thật). Chi tiết mục nào đã/chưa đo:
-> [VERDICT.md](VERDICT.md), [PROGRESS.md](PROGRESS.md).
+> [VERDICT.md](VERDICT.md), [PROGRESS.md](PROGRESS.md), [docs/DEMO.md](docs/DEMO.md).
 
 ## Bảo mật
 

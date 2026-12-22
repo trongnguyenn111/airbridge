@@ -1,4 +1,11 @@
 // Lớp gọi API AirBridge (cùng origin, cổng 8765). Mọi response dạng { ok, data }.
+import {
+  decodeTextPreviewBytes,
+  getPreviewImageMime,
+  parseContentRangeTotal,
+  TEXT_PREVIEW_MAX_BYTES,
+  type DecodedTextPreview,
+} from './preview';
 import { TransferMeter, formatBytesValue, type TransferMetrics } from './transfer';
 
 const TOKEN_KEY = 'airbridge_token';
@@ -36,16 +43,16 @@ export interface SettingsInfo {
 }
 export type RemoteAction = 'volume-up' | 'volume-down' | 'mute' | 'media-play-pause' | 'media-next' | 'media-prev' | 'lock';
 export interface PairingCreate {
-  pin: string; expiresAt?: string | number;
+  pin: string; expiresAt?: string | number; ttlMs?: number;
   url?: string; pairUrl?: string; pairingUrl?: string; lanUrl?: string;
 }
 export type WsEvent =
   | { type: 'pairing'; device?: { name?: string } }
-  | { type: 'upload'; file?: { name?: string }; from?: string }
+  | { type: 'upload'; file?: { name?: string; size?: number }; from?: string }
   | { type: 'clipboard'; item?: { text?: string; from?: string; at?: string; source?: ClipboardSource } }
   | { type: 'open-link'; url?: string; from?: string }
   | { type: 'revoke'; deviceId?: string }
-  | { type: 'camera'; file?: { name?: string }; from?: string }
+  | { type: 'camera'; file?: { name?: string; size?: number }; from?: string }
   | { type: 'settings'; settings?: AirBridgeSettings };
 
 interface Envelope<T> { ok: boolean; data: T; error?: string; message?: string }
@@ -247,6 +254,94 @@ export async function downloadFileWithProgress(
   const blob = new Blob(chunks, { type: contentType });
   onProgress(meter.finish());
   triggerBlobDownload(blob, name);
+}
+
+/**
+ * Tải ảnh xem trước qua endpoint /api/files/:filename kèm header Authorization: Bearer
+ * (KHÔNG đưa token vào URL/log) rồi tạo Object URL trong bộ nhớ. Người gọi phải tự revokeObjectURL.
+ */
+export async function fetchImagePreviewUrl(name: string, signal?: AbortSignal): Promise<string> {
+  const res = await fetch(`/api/files/${encodeURIComponent(name)}`, {
+    headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
+    signal,
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+    throw new Error(body?.error || body?.message || `Không mở được ảnh (${res.status})`);
+  }
+  const rawBlob = await res.blob();
+  const mime = getPreviewImageMime(name);
+  const typedBlob = mime ? new Blob([rawBlob], { type: mime }) : rawBlob;
+  return URL.createObjectURL(typedBlob);
+}
+
+/**
+ * Đọc tối đa ~64KB đầu của file văn bản qua endpoint /api/files/:filename kèm header Authorization: Bearer
+ * và header Range (KHÔNG đưa token vào URL/log, không tải cả file lớn vào RAM).
+ */
+export async function fetchTextPreview(
+  name: string,
+  expectedSize: number,
+  signal?: AbortSignal,
+): Promise<DecodedTextPreview> {
+  const headers: Record<string, string> = {};
+  if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
+  if (expectedSize > 0) {
+    headers.Range = `bytes=0-${TEXT_PREVIEW_MAX_BYTES - 1}`;
+  }
+
+  const res = await fetch(`/api/files/${encodeURIComponent(name)}`, { headers, signal });
+  if (res.status === 416) {
+    const totalFromRange = parseContentRangeTotal(res.headers.get('Content-Range'));
+    if (totalFromRange === 0) {
+      return decodeTextPreviewBytes(new Uint8Array(0), 0);
+    }
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+    throw new Error(body?.error || body?.message || `Không đọc được file (${res.status})`);
+  }
+
+  const rangeTotal = parseContentRangeTotal(res.headers.get('Content-Range'));
+  const contentLen = Number(res.headers.get('Content-Length') ?? NaN);
+  const totalHint =
+    rangeTotal ?? (Number.isFinite(contentLen) && contentLen >= 0 ? contentLen : expectedSize);
+
+  const maxRead = TEXT_PREVIEW_MAX_BYTES + 1;
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return decodeTextPreviewBytes(buf, totalHint, TEXT_PREVIEW_MAX_BYTES);
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    while (received < maxRead) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = maxRead - received;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        received += remaining;
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+      chunks.push(value);
+      received += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(received);
+  let offset = 0;
+  for (const c of chunks) {
+    combined.set(c, offset);
+    offset += c.byteLength;
+  }
+  return decodeTextPreviewBytes(combined, totalHint, TEXT_PREVIEW_MAX_BYTES);
 }
 
 /** Instant Camera-to-PC: gửi ảnh vừa chụp lên PC. */

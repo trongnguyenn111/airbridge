@@ -4,9 +4,16 @@ import {
   api, desktopWsUrl, formatTime,
   type ClipItem, type Device, type PairingCreate, type SettingsInfo, type WsEvent,
 } from '../api';
+import {
+  appendTransferHistory, clearTransferHistory, loadTransferHistory, TRANSFER_HISTORY_KEY,
+  type TransferHistoryEntry,
+} from '../history';
+import { DEFAULT_PIN_TTL_MS, getPairingCountdown } from '../pairing';
+import { matchDesktopShortcut } from '../shortcuts';
 import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import { useToast } from './Toasts';
+import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge from './WsStatusBadge';
 
 function pairUrl(data: PairingCreate): string {
@@ -20,10 +27,13 @@ export default function DesktopApp() {
   const [serverName, setServerName] = useState('');
   const [pairing, setPairing] = useState<PairingCreate | null>(null);
   const [qr, setQr] = useState('');
+  const [qrLightboxOpen, setQrLightboxOpen] = useState(false);
+  const [lastPairedDevice, setLastPairedDevice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [devicesError, setDevicesError] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [transferHistory, setTransferHistory] = useState<TransferHistoryEntry[]>(() => loadTransferHistory());
   const [clipText, setClipText] = useState('');
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
@@ -33,6 +43,15 @@ export default function DesktopApp() {
 
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
+  const clipSearchRef = useRef<HTMLInputElement>(null);
+  const qrCloseBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handleClearHistory = useCallback(() => {
+    if (!window.confirm('Xóa toàn bộ lịch sử truyền gần đây trên trình duyệt này?')) return;
+    clearTransferHistory();
+    setTransferHistory([]);
+    toast('Đã xóa lịch sử truyền', 'ok');
+  }, [toast]);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -124,11 +143,24 @@ export default function DesktopApp() {
           if (opened) toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok');
           else toast(`Trình duyệt chặn cửa sổ mới — hãy cho phép popup cho trang này, hoặc mở tay: ${msg.url}`, 'error');
         } else if (msg.type === 'upload') {
-          toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          const name = msg.file?.name ?? '';
+          toast(`📥 Nhận file: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          if (name) {
+            setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done' }));
+          }
         } else if (msg.type === 'camera') {
-          toast(`📸 Ảnh chụp mới: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          const name = msg.file?.name ?? '';
+          toast(`📸 Ảnh chụp mới: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          if (name) {
+            setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done' }));
+          }
         } else if (msg.type === 'pairing') {
-          toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok');
+          const deviceLabel = msg.device?.name ?? 'thiết bị mới';
+          toast(`📱 Đã ghép đôi: ${deviceLabel}`, 'ok');
+          setLastPairedDevice(deviceLabel);
+          setPairing(null);
+          setQr('');
+          setQrLightboxOpen(false);
           void loadDevices();
         } else if (msg.type === 'clipboard') {
           const text = msg.item?.text ?? '';
@@ -149,7 +181,7 @@ export default function DesktopApp() {
     });
     wsRef.current = handle;
 
-    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const tick = setInterval(() => setNow(Date.now()), 500);
     return () => {
       clearInterval(poll);
       clearInterval(tick);
@@ -158,10 +190,52 @@ export default function DesktopApp() {
     };
   }, [loadDevices, loadClip, loadSettings, copyText, toast]);
 
+  // Đồng bộ lịch sử truyền nếu tab khác cùng origin cập nhật/xóa.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TRANSFER_HISTORY_KEY || e.key === null) {
+        setTransferHistory(loadTransferHistory());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Phím tắt desktop: "/" hoặc Ctrl+K focus ô tìm clipboard, Esc đóng lightbox/modal.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = matchDesktopShortcut(e, { hasOpenModal: qrLightboxOpen });
+      if (action === 'close-modal') {
+        e.preventDefault();
+        setQrLightboxOpen(false);
+      } else if (action === 'focus-clipboard-search') {
+        e.preventDefault();
+        clipSearchRef.current?.focus();
+        clipSearchRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qrLightboxOpen]);
+
+  // Khóa cuộn nền và focus nút đóng khi mở lightbox QR.
+  useEffect(() => {
+    if (!qrLightboxOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    qrCloseBtnRef.current?.focus();
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [qrLightboxOpen]);
+
   async function createPin() {
     setCreating(true);
     try {
       const data = await api.createPairing();
+      setNow(Date.now());
+      setLastPairedDevice(null);
+      setQrLightboxOpen(false);
       setPairing(data);
       setQr(await QRCode.toDataURL(pairUrl(data), {
         width: 560, margin: 2, color: { dark: '#0b1020', light: '#ffffff' },
@@ -189,11 +263,32 @@ export default function DesktopApp() {
     [clipItems, clipQuery],
   );
 
-  const expiresIn = pairing?.expiresAt
-    ? Math.max(0, Math.round((new Date(pairing.expiresAt).getTime() - now) / 1000))
-    : null;
+  const countdown = useMemo(
+    () => getPairingCountdown(pairing?.expiresAt, now, pairing?.ttlMs ?? DEFAULT_PIN_TTL_MS),
+    [pairing?.expiresAt, pairing?.ttlMs, now],
+  );
+  const isPinExpired = Boolean(countdown?.isExpired);
+  const isPinActive = Boolean(pairing && countdown && !countdown.isExpired);
+
+  // Tự đóng lightbox QR nếu PIN vừa hết hạn.
+  useEffect(() => {
+    if (isPinExpired && qrLightboxOpen) setQrLightboxOpen(false);
+  }, [isPinExpired, qrLightboxOpen]);
+
   const qrIsLocalhost = pairing && !pairing.pairUrl && !pairing.url && !pairing.lanUrl
     && ['localhost', '127.0.0.1'].includes(location.hostname);
+
+  const pairingStatusBadge = isPinActive
+    ? { label: '🟡 Đang chờ iPhone quét QR / nhập PIN', cls: 'border-amber-400/35 bg-amber-500/15 text-amber-100' }
+    : isPinExpired
+      ? { label: '🔴 Mã PIN đã hết hạn', cls: 'border-red-400/35 bg-red-500/15 text-red-100' }
+      : lastPairedDevice
+        ? { label: `🟢 Vừa ghép đôi: ${lastPairedDevice}`, cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
+        : (devices?.length ?? 0) > 0
+          ? { label: `🟢 Đã ghép đôi ${devices?.length} thiết bị`, cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
+          : { label: '⚪ Chưa có thiết bị ghép đôi', cls: 'border-white/15 bg-white/8 text-slate-300' };
+
+  const activeStep = isPinActive ? 2 : lastPairedDevice ? 3 : 1;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-8">
@@ -213,26 +308,130 @@ export default function DesktopApp() {
 
       <div className="mt-5 grid gap-5 md:grid-cols-2">
         <section className="glass rounded-[2rem] p-6">
-          <h2 className="text-xl font-bold">Ghép đôi iPhone</h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-            Tạo mã PIN, rồi trên iPhone quét mã QR (cùng mạng Wi-Fi) hoặc mở địa chỉ AirBridge và nhập PIN.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold">Ghép đôi iPhone</h2>
+            <span className={`rounded-full border px-3 py-1 text-xs font-medium ${pairingStatusBadge.cls}`}>
+              {pairingStatusBadge.label}
+            </span>
+          </div>
+
+          <ol className="mt-3 space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-xs leading-relaxed text-slate-300">
+            <li className={`flex items-start gap-2.5 ${activeStep === 1 ? 'text-slate-100' : ''}`}>
+              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-bold ${
+                activeStep > 1 ? 'bg-emerald-500/25 text-emerald-200' : 'bg-sky-500/25 text-sky-200'
+              }`}>1</span>
+              <span>Bấm <strong>Tạo mã PIN ghép đôi</strong> (PC và iPhone dùng chung Wi-Fi nhà).</span>
+            </li>
+            <li className={`flex items-start gap-2.5 ${activeStep === 2 ? 'text-slate-100' : ''}`}>
+              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-bold ${
+                activeStep > 2 ? 'bg-emerald-500/25 text-emerald-200' : activeStep === 2 ? 'bg-amber-500/30 text-amber-100' : 'bg-white/10 text-slate-400'
+              }`}>2</span>
+              <span>Mở <strong>Camera iPhone</strong> quét mã QR (hoặc mở địa chỉ LAN rồi nhập 6 số PIN).</span>
+            </li>
+            <li className={`flex items-start gap-2.5 ${activeStep === 3 ? 'text-slate-100' : ''}`}>
+              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-bold ${
+                activeStep === 3 ? 'bg-emerald-500/25 text-emerald-200' : 'bg-white/10 text-slate-400'
+              }`}>3</span>
+              <span>Bấm <strong>Ghép đôi</strong> trên iPhone — hoàn tất để gửi file &amp; clipboard hai chiều.</span>
+            </li>
+          </ol>
+
+          {lastPairedDevice && !pairing && (
+            <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
+              ✅ Đã ghép đôi thành công với <strong>{lastPairedDevice}</strong>! Mã PIN cũ đã tự hủy sau 1 lần dùng.
+            </div>
+          )}
 
           {!pairing ? (
-            <button className="btn-primary mt-6 w-full py-4 text-base" disabled={creating} onClick={() => void createPin()}>
-              {creating ? 'Đang tạo…' : '🔗 Tạo mã PIN ghép đôi'}
+            <button className="btn-primary mt-5 w-full py-4 text-base" disabled={creating} onClick={() => void createPin()}>
+              {creating ? 'Đang tạo…' : lastPairedDevice ? '🔗 Tạo mã PIN ghép thêm thiết bị' : '🔗 Tạo mã PIN ghép đôi'}
             </button>
           ) : (
-            <div className="mt-6 flex flex-col items-center text-center">
-              {qr && <img src={qr} alt={`Mã QR ghép đôi, PIN ${pairing.pin}`}
-                className="w-56 max-w-full rounded-3xl bg-white p-2 shadow-2xl" />}
-              <p className="mt-5 text-sm text-slate-400">Mã PIN</p>
-              <p className="text-5xl font-extrabold tracking-[.3em]">{pairing.pin}</p>
-              {expiresIn !== null && (
-                <p className={`mt-2 text-sm ${expiresIn === 0 ? 'text-red-300' : 'text-slate-400'}`}>
-                  {expiresIn === 0 ? 'Mã đã hết hạn — tạo mã mới nhé' : `Hết hạn sau ${expiresIn} giây`}
-                </p>
+            <div className="mt-5 flex flex-col items-center text-center">
+              {qr && (
+                <div className="relative">
+                  {isPinExpired ? (
+                    <div className="relative">
+                      <img
+                        src={qr}
+                        alt="Mã QR đã hết hạn"
+                        className="w-56 max-w-full rounded-3xl bg-white p-2 opacity-35 grayscale shadow-2xl"
+                      />
+                      <span className="absolute inset-0 flex items-center justify-center">
+                        <span className="rounded-xl border border-red-400/50 bg-slate-950/85 px-3.5 py-1.5 text-sm font-bold text-red-200 shadow-lg">
+                          ⏰ PIN đã hết hạn
+                        </span>
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setQrLightboxOpen(true)}
+                      title="Bấm để phóng to mã QR (Esc để đóng)"
+                      className="group relative rounded-3xl focus:outline-none focus:ring-4 focus:ring-sky-400/40"
+                    >
+                      <img
+                        src={qr}
+                        alt={`Mã QR ghép đôi, PIN ${pairing.pin}`}
+                        className="w-56 max-w-full rounded-3xl bg-white p-2 shadow-2xl transition group-hover:scale-[1.02]"
+                      />
+                      <span className="mt-1.5 block text-[11px] text-slate-400 group-hover:text-sky-300">
+                        🔍 Bấm vào QR để phóng to
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
+
+              <p className="mt-4 text-sm text-slate-400">Mã PIN (dùng một lần)</p>
+              <p className={`text-5xl font-extrabold tracking-[.3em] ${isPinExpired ? 'text-slate-500 line-through' : ''}`}>
+                {pairing.pin}
+              </p>
+
+              {countdown && (
+                <div className="mt-3 w-full max-w-xs">
+                  {countdown.isExpired ? (
+                    <div role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3.5 text-left text-xs leading-relaxed text-red-100">
+                      <p className="font-semibold text-red-200">
+                        ⏰ Mã PIN đã hết hiệu lực (sau {countdown.totalSec} giây).
+                      </p>
+                      <p className="mt-1 text-red-100/90">
+                        Vì bảo mật, mỗi mã chỉ sống ngắn và dùng 1 lần. Hãy bấm nút bên dưới để tạo PIN/QR mới rồi quét lại trên iPhone.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-primary mt-3 w-full py-2.5 text-sm"
+                        disabled={creating}
+                        onClick={() => void createPin()}
+                      >
+                        {creating ? 'Đang tạo…' : '↻ Tạo mã PIN mới'}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-xs font-medium">
+                        <span className={countdown.isUrgent ? 'text-amber-300' : 'text-sky-200'}>
+                          ⏱️ Còn hiệu lực: {countdown.formatted}
+                        </span>
+                        <span className={countdown.isUrgent ? 'text-amber-200' : 'text-slate-400'}>
+                          {countdown.remainingSec} giây
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            countdown.isUrgent
+                              ? 'bg-amber-400'
+                              : 'bg-gradient-to-r from-emerald-400 to-sky-400'
+                          }`}
+                          style={{ width: `${countdown.progressPct}%` }}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               <p className="mt-3 max-w-full break-all text-xs text-slate-500">{pairUrl(pairing)}</p>
               {qrIsLocalhost && (
                 <p className="mt-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
@@ -240,9 +439,11 @@ export default function DesktopApp() {
                   Hãy nhập PIN tay trên iPhone, hoặc mở trang này bằng địa chỉ IP LAN của máy tính.
                 </p>
               )}
-              <button className="btn-soft mt-5" disabled={creating} onClick={() => void createPin()}>
-                {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
-              </button>
+              {!isPinExpired && (
+                <button className="btn-soft mt-4" disabled={creating} onClick={() => void createPin()}>
+                  {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -321,14 +522,16 @@ export default function DesktopApp() {
           </div>
           <div className="relative mt-2">
             <input
+              ref={clipSearchRef}
               type="search"
               aria-label="Tìm trong lịch sử clipboard"
-              className="field !py-2 !pr-9 text-sm"
+              title="Tìm trong lịch sử clipboard (phím tắt: / hoặc Ctrl+K)"
+              className="field !py-2 !pr-24 text-sm"
               placeholder="🔍 Tìm trong lịch sử clipboard…"
               value={clipQuery}
               onChange={(e) => setClipQuery(e.target.value)}
             />
-            {clipQuery && (
+            {clipQuery ? (
               <button
                 type="button"
                 aria-label="Xóa từ khóa tìm kiếm"
@@ -337,6 +540,15 @@ export default function DesktopApp() {
               >
                 ✕
               </button>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 text-[11px] text-slate-500"
+              >
+                <kbd className="kbd">/</kbd>
+                <span>hoặc</span>
+                <kbd className="kbd">Ctrl+K</kbd>
+              </span>
             )}
           </div>
 
@@ -426,6 +638,66 @@ export default function DesktopApp() {
           </div>
         )}
       </section>
+
+      <TransferHistorySection
+        entries={transferHistory}
+        onClear={handleClearHistory}
+        subtitle="Ghi nhận các file truyền trên trình duyệt này (tối đa 100 mục, chỉ lưu metadata)."
+        className="mt-5"
+      />
+
+      <footer className="glass mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs text-slate-400">
+        <span>⌨️ <strong className="text-slate-200">Phím tắt:</strong></span>
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span>
+            <kbd className="kbd">/</kbd> hoặc <kbd className="kbd">Ctrl</kbd>+<kbd className="kbd">K</kbd> tìm lịch sử clipboard
+          </span>
+          <span>
+            <kbd className="kbd">Esc</kbd> đóng hộp thoại / lightbox
+          </span>
+        </span>
+      </footer>
+
+      {qrLightboxOpen && pairing && qr && !isPinExpired && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="qr-lightbox-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQrLightboxOpen(false);
+          }}
+        >
+          <div className="glass flex w-full max-w-md flex-col items-center rounded-3xl p-6 text-center shadow-2xl">
+            <div className="flex w-full items-center justify-between gap-2">
+              <h3 id="qr-lightbox-title" className="text-base font-bold">Mã QR ghép đôi</h3>
+              <button
+                ref={qrCloseBtnRef}
+                type="button"
+                onClick={() => setQrLightboxOpen(false)}
+                aria-label="Đóng mã QR phóng to"
+                className="rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-white/20"
+              >
+                ✕ Đóng
+              </button>
+            </div>
+            <img
+              src={qr}
+              alt={`Mã QR ghép đôi phóng to, PIN ${pairing.pin}`}
+              className="mt-4 w-72 max-w-full rounded-3xl bg-white p-3 shadow-2xl"
+            />
+            <p className="mt-4 text-4xl font-extrabold tracking-[.3em]">{pairing.pin}</p>
+            {countdown && (
+              <p className={`mt-2 text-sm font-medium ${countdown.isUrgent ? 'text-amber-300' : 'text-sky-200'}`}>
+                ⏱️ Còn hiệu lực: {countdown.formatted} ({countdown.remainingSec} giây)
+              </p>
+            )}
+            <p className="mt-3 text-[11px] text-slate-400">
+              Nhấn <kbd className="kbd">Esc</kbd> hoặc chạm nền tối để đóng
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

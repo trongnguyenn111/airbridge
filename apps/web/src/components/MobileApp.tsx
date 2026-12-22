@@ -4,9 +4,18 @@ import {
   TransferCancelledError, uploadCamera, uploadFile, wsUrl,
   type ClipItem, type FileItem, type RemoteAction, type Status, type WsEvent,
 } from '../api';
+import {
+  appendTransferHistory, clearTransferHistory, loadTransferHistory, TRANSFER_HISTORY_KEY,
+  type TransferDirection, type TransferHistoryEntry, type TransferStatus,
+} from '../history';
+import { isExpiredPinError } from '../pairing';
+import { getPreviewKind } from '../preview';
+import { matchDesktopShortcut } from '../shortcuts';
 import { formatEta, formatSpeed, matchesClipSearch, type TransferMetrics } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
+import FilePreviewModal from './FilePreviewModal';
 import { useToast } from './Toasts';
+import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 
 type Tab = 'send' | 'files' | 'clip' | 'link' | 'remote';
@@ -62,7 +71,9 @@ export default function MobileApp() {
   const [dragOver, setDragOver] = useState(false);
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const [filesError, setFilesError] = useState('');
+  const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [downloads, setDownloads] = useState<Record<string, DownloadJob>>({});
+  const [transferHistory, setTransferHistory] = useState<TransferHistoryEntry[]>(() => loadTransferHistory());
   const [clipText, setClipText] = useState('');
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
@@ -76,13 +87,30 @@ export default function MobileApp() {
   const activeUploadAbortRef = useRef<{ jobId: number; controller: AbortController } | null>(null);
   const downloadAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
+  const pendingFocusClipSearchRef = useRef(false);
 
+  const pinInputRef = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
+  const clipSearchRef = useRef<HTMLInputElement>(null);
 
   const retryWaitSec = useRetryCountdown(wsStatus.state === 'reconnecting' ? wsStatus.nextRetryAt : null);
+
+  const recordTransfer = useCallback(
+    (fileName: string, direction: TransferDirection, size: number, txStatus: TransferStatus) => {
+      setTransferHistory(appendTransferHistory({ fileName, direction, size, status: txStatus }));
+    },
+    [],
+  );
+
+  const handleClearHistory = useCallback(() => {
+    if (!window.confirm('Xóa toàn bộ lịch sử truyền gần đây trên trình duyệt này?')) return;
+    clearTransferHistory();
+    setTransferHistory([]);
+    toast('Đã xóa lịch sử truyền', 'ok');
+  }, [toast]);
 
   const loadFiles = useCallback(async () => {
     try { setFiles(await api.files()); setFilesError(''); }
@@ -108,6 +136,47 @@ export default function MobileApp() {
       toast(ok ? 'Đã copy vào clipboard' : 'Safari chặn copy tự động — nhấn giữ đoạn chữ để copy tay', ok ? 'ok' : 'error');
     }
   }, [toast]);
+
+  // Đồng bộ lịch sử truyền nếu tab khác cùng origin cập nhật/xóa.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TRANSFER_HISTORY_KEY || e.key === null) {
+        setTransferHistory(loadTransferHistory());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Phím tắt khi mở PWA trên máy tính: "/" hoặc Ctrl+K focus ô tìm clipboard, Esc đóng lightbox.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = matchDesktopShortcut(e, { hasOpenModal: Boolean(previewFile) });
+      if (action === 'close-modal') {
+        e.preventDefault();
+        setPreviewFile(null);
+      } else if (action === 'focus-clipboard-search' && paired) {
+        e.preventDefault();
+        if (tab === 'clip') {
+          clipSearchRef.current?.focus();
+          clipSearchRef.current?.select();
+        } else {
+          pendingFocusClipSearchRef.current = true;
+          setTab('clip');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [paired, previewFile, tab]);
+
+  useEffect(() => {
+    if (tab === 'clip' && pendingFocusClipSearchRef.current) {
+      pendingFocusClipSearchRef.current = false;
+      clipSearchRef.current?.focus();
+      clipSearchRef.current?.select();
+    }
+  }, [tab]);
 
   // Kiểm tra phiên ghép đôi khi mở app.
   useEffect(() => {
@@ -192,7 +261,7 @@ export default function MobileApp() {
     try {
       const { token, deviceId } = await api.pair(pin, deviceName.trim());
       auth.save(token, deviceId, deviceName.trim());
-      history.replaceState(null, '', location.pathname); // xoá ?pair= khỏi thanh địa chỉ
+      window.history.replaceState(null, '', location.pathname); // xoá ?pair= khỏi thanh địa chỉ
       setStatus(await api.status().catch(() => ({ paired: true, deviceName: deviceName.trim() })));
       setPaired(true);
       toast('Ghép đôi thành công 🎉', 'ok');
@@ -260,6 +329,7 @@ export default function MobileApp() {
           } else {
             toast(`Đã gửi ${file.name} lên PC`, 'ok');
           }
+          recordTransfer(file.name, 'upload', file.size, 'done');
         } catch (err) {
           if (err instanceof TransferCancelledError) {
             setJobs((prev) =>
@@ -269,6 +339,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
+            recordTransfer(file.name, 'upload', file.size, 'cancelled');
             toast(`Đã hủy gửi ${file.name} (server dọn file dở)`, 'info');
           } else {
             const message = err instanceof Error ? err.message : 'Tải lên thất bại';
@@ -279,6 +350,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
+            recordTransfer(file.name, 'upload', file.size, 'error');
             toast(`Gửi ${file.name} thất bại: ${message}`, 'error');
           }
         } finally {
@@ -291,7 +363,7 @@ export default function MobileApp() {
       queueRunningRef.current = false;
       void loadFiles();
     }
-  }, [loadFiles, toast, updateJobProgress]);
+  }, [loadFiles, recordTransfer, toast, updateJobProgress]);
 
   function sendFiles(list: FileList | File[]) {
     const chosen = [...list];
@@ -321,7 +393,11 @@ export default function MobileApp() {
       return;
     }
     const idx = pendingQueueRef.current.indexOf(jobId);
-    if (idx >= 0) pendingQueueRef.current.splice(idx, 1);
+    if (idx >= 0) {
+      pendingQueueRef.current.splice(idx, 1);
+      const queuedFile = jobFilesRef.current.get(jobId);
+      if (queuedFile) recordTransfer(queuedFile.name, 'upload', queuedFile.size, 'cancelled');
+    }
     setJobs((prev) =>
       prev.map((x) =>
         x.id === jobId && x.state === 'queued'
@@ -333,6 +409,10 @@ export default function MobileApp() {
 
   function cancelAllUploads() {
     const queuedIds = new Set(pendingQueueRef.current.splice(0, pendingQueueRef.current.length));
+    for (const id of queuedIds) {
+      const queuedFile = jobFilesRef.current.get(id);
+      if (queuedFile) recordTransfer(queuedFile.name, 'upload', queuedFile.size, 'cancelled');
+    }
     setJobs((prev) =>
       prev.map((x) =>
         queuedIds.has(x.id) ? { ...x, state: 'cancelled', speedBps: 0, etaSec: null } : x,
@@ -405,6 +485,7 @@ export default function MobileApp() {
           state: 'done',
         },
       }));
+      recordTransfer(f.name, 'download', f.size, 'done');
       toast(`Đã tải xong ${f.name}`, 'ok');
     } catch (err) {
       if (err instanceof TransferCancelledError) {
@@ -419,6 +500,7 @@ export default function MobileApp() {
             state: 'cancelled',
           },
         }));
+        recordTransfer(f.name, 'download', f.size, 'cancelled');
         toast(`Đã hủy tải ${f.name}`, 'info');
       } else {
         const message = err instanceof Error ? err.message : 'Tải xuống thất bại';
@@ -434,6 +516,7 @@ export default function MobileApp() {
             error: message,
           },
         }));
+        recordTransfer(f.name, 'download', f.size, 'error');
         toast(`Tải ${f.name} thất bại: ${message}`, 'error');
       }
     } finally {
@@ -548,17 +631,44 @@ export default function MobileApp() {
 
       {paired === false && (
         <section className="glass mt-5 rounded-[2rem] p-6">
-          <div className="text-4xl">🔗</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-4xl">🔗</div>
+            <span
+              className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                pin.length === 6
+                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100'
+                  : 'border-white/15 bg-white/8 text-slate-300'
+              }`}
+            >
+              {pin.length === 6 ? '🟢 Đã có PIN 6 số — bấm Ghép đôi' : '⚪ Chưa ghép đôi với PC'}
+            </span>
+          </div>
           <h2 className="mt-3 text-2xl font-bold">Ghép đôi với máy tính</h2>
-          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
             {pin
-              ? 'Mã PIN đã được điền sẵn từ mã QR. Kiểm tra tên thiết bị rồi bấm Ghép đôi.'
-              : 'Mở AirBridge trên Windows (trang /desktop), bấm tạo PIN rồi nhập mã 6 số vào đây — hoặc quét QR trên màn hình PC. Hai thiết bị phải cùng mạng Wi-Fi.'}
+              ? 'Mã PIN đã được điền sẵn từ mã QR. Kiểm tra tên thiết bị rồi bấm Ghép đôi trước khi PIN hết hạn (60 giây).'
+              : 'Chỉ mất 3 bước ngắn để kết nối iPhone với PC qua Wi-Fi nhà — không cần tài khoản:'}
           </p>
+
+          <ol className="mt-4 space-y-2 rounded-2xl border border-white/10 bg-white/5 p-4 text-xs leading-relaxed text-slate-200">
+            <li className="flex items-start gap-2.5">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/25 font-bold text-sky-200">1</span>
+              <span>Trên PC mở trang <strong>/desktop</strong> rồi bấm <strong>Tạo mã PIN ghép đôi</strong> (cùng mạng Wi-Fi nhà).</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/25 font-bold text-sky-200">2</span>
+              <span>Quét <strong>mã QR</strong> bằng Camera iPhone, hoặc nhập 6 số PIN vào ô bên dưới.</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/25 font-bold text-sky-200">3</span>
+              <span>Bấm <strong>Ghép đôi</strong> (mã PIN có hiệu lực 60 giây và dùng một lần) — sẵn sàng gửi file &amp; clipboard.</span>
+            </li>
+          </ol>
+
           <form onSubmit={onPair} className="mt-5 space-y-4">
             <div>
-              <label htmlFor="pin" className="mb-1.5 block text-sm font-medium text-slate-300">Mã PIN</label>
-              <input id="pin" className="field text-center text-3xl font-bold tracking-[.45em]"
+              <label htmlFor="pin" className="mb-1.5 block text-sm font-medium text-slate-300">Mã PIN (6 chữ số)</label>
+              <input ref={pinInputRef} id="pin" className="field text-center text-3xl font-bold tracking-[.45em]"
                 inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
                 placeholder="••••••" value={pin} required
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} />
@@ -568,7 +678,27 @@ export default function MobileApp() {
               <input id="device-name" className="field" maxLength={40} required
                 value={deviceName} onChange={(e) => setDeviceName(e.target.value)} />
             </div>
-            {pairError && <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">{pairError}</p>}
+            {pairError && (
+              <div role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+                <p>{pairError}</p>
+                {isExpiredPinError(pairError) && (
+                  <div className="mt-2.5 space-y-2 border-t border-red-400/25 pt-2.5 text-xs text-amber-100">
+                    <p>👉 Quay lại trang <strong>/desktop</strong> trên PC, bấm <strong>Tạo mã PIN mới</strong> rồi quét lại QR hoặc nhập mã mới.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPin('');
+                        setPairError('');
+                        pinInputRef.current?.focus();
+                      }}
+                      className="rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-1.5 font-semibold text-amber-50 transition hover:bg-amber-400/25"
+                    >
+                      Xóa mã cũ để nhập PIN mới
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button className="btn-primary w-full py-3.5 text-base" disabled={pairing || pin.length !== 6}>
               {pairing ? 'Đang ghép đôi…' : 'Ghép đôi'}
             </button>
@@ -638,10 +768,14 @@ export default function MobileApp() {
                   void uploadCamera(file)
                     .then((savedFiles) => {
                       const convError = savedFiles.find((f) => f.conversionError);
+                      recordTransfer(file.name, 'upload', file.size, 'done');
                       toast(convError ? `📸 Đã gửi ảnh gốc, chuyển JPG lỗi: ${convError.conversionError}` : '📸 Đã chụp gửi lên PC', convError ? 'error' : 'ok');
                       void loadFiles();
                     })
-                    .catch((err) => toast(err instanceof Error ? err.message : 'Gửi ảnh thất bại', 'error'));
+                    .catch((err) => {
+                      recordTransfer(file.name, 'upload', file.size, 'error');
+                      toast(err instanceof Error ? err.message : 'Gửi ảnh thất bại', 'error');
+                    });
                 }} />
               <button className="btn-soft mt-3 w-full" onClick={() => cameraInput.current?.click()}>
                 📸 Chụp gửi thẳng lên PC (Instant Camera)
@@ -771,7 +905,12 @@ export default function MobileApp() {
           {tab === 'files' && (
             <section className="glass mt-4 rounded-[2rem] p-5">
               <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold">File trên PC</h2>
+                <div>
+                  <h2 className="text-xl font-bold">File trên PC</h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Bấm vào ảnh hoặc file văn bản (.txt/.md/.json/.log) để xem trước nhanh.
+                  </p>
+                </div>
                 <button className="btn-soft !px-3 !py-1.5 text-sm" onClick={() => void loadFiles()}>↻ Làm mới</button>
               </div>
               {filesError && <p className="mt-3 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">{filesError}</p>}
@@ -782,14 +921,39 @@ export default function MobileApp() {
                   const dl = downloads[f.name];
                   const isDownloading = dl?.state === 'downloading';
                   const isVeryLarge = f.size > LARGE_BLOB_WARN_BYTES;
+                  const previewKind = getPreviewKind(f.name);
+                  const canPreview = previewKind !== 'none';
+                  const fileIcon = previewKind === 'image' ? '🖼️' : previewKind === 'text' ? '📝' : '📄';
                   return (
                     <li key={f.name} className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <span className="text-2xl">📄</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{f.name}</span>
-                          <span className="block text-xs text-slate-400">{formatBytes(f.size)} · {formatTime(f.mtime)}</span>
-                        </span>
+                        {canPreview ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile(f)}
+                            title={previewKind === 'image' ? 'Bấm để mở lightbox xem ảnh' : 'Bấm để xem trước văn bản (tối đa 64 KB)'}
+                            className="group flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left transition hover:text-sky-200 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+                          >
+                            <span className="text-2xl">{fileIcon}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium group-hover:underline">{f.name}</span>
+                              <span className="block text-xs text-slate-400">
+                                {formatBytes(f.size)} · {formatTime(f.mtime)} ·{' '}
+                                <span className="text-sky-300/90">
+                                  {previewKind === 'image' ? 'Xem ảnh' : 'Xem trước'}
+                                </span>
+                              </span>
+                            </span>
+                          </button>
+                        ) : (
+                          <>
+                            <span className="text-2xl">{fileIcon}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium">{f.name}</span>
+                              <span className="block text-xs text-slate-400">{formatBytes(f.size)} · {formatTime(f.mtime)}</span>
+                            </span>
+                          </>
+                        )}
                         <div className="flex shrink-0 items-center gap-1.5">
                           {isDownloading ? (
                             <button
@@ -899,14 +1063,16 @@ export default function MobileApp() {
               </div>
               <div className="relative mt-2.5">
                 <input
+                  ref={clipSearchRef}
                   type="search"
                   aria-label="Tìm trong lịch sử clipboard"
-                  className="field !py-2.5 !pr-9 text-sm"
+                  title="Tìm trong lịch sử clipboard (phím tắt máy tính: / hoặc Ctrl+K)"
+                  className="field !py-2.5 !pr-14 text-sm"
                   placeholder="🔍 Tìm trong lịch sử clipboard…"
                   value={clipQuery}
                   onChange={(e) => setClipQuery(e.target.value)}
                 />
-                {clipQuery && (
+                {clipQuery ? (
                   <button
                     type="button"
                     aria-label="Xóa từ khóa tìm kiếm"
@@ -915,6 +1081,10 @@ export default function MobileApp() {
                   >
                     ✕
                   </button>
+                ) : (
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 items-center gap-1 text-[11px] text-slate-500 sm:inline-flex">
+                    <kbd className="kbd">/</kbd>
+                  </span>
                 )}
               </div>
 
@@ -1008,10 +1178,35 @@ export default function MobileApp() {
               </button>
             </section>
           )}
+          {(tab === 'send' || tab === 'files') && (
+            <TransferHistorySection
+              entries={transferHistory}
+              onClear={handleClearHistory}
+              subtitle="Lưu trên trình duyệt này sau mỗi lần gửi/nhận file."
+              className="mt-4"
+            />
+          )}
         </>
       )}
 
-      <footer className="mt-6 text-center text-xs text-slate-500">AirBridge · Chỉ hoạt động trong mạng LAN của bạn</footer>
+      <FilePreviewModal
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
+        onDownload={(f) => {
+          setPreviewFile(null);
+          void startDownload(f);
+        }}
+        onCopyText={(t) => void copyText(t)}
+      />
+
+      <footer className="mt-6 space-y-1 text-center text-xs text-slate-500">
+        <p>AirBridge · Chỉ hoạt động trong mạng LAN của bạn</p>
+        {paired && (
+          <p className="hidden sm:block">
+            ⌨️ Phím tắt: <kbd className="kbd">/</kbd> hoặc <kbd className="kbd">Ctrl</kbd>+<kbd className="kbd">K</kbd> tìm clipboard · <kbd className="kbd">Esc</kbd> đóng xem trước
+          </p>
+        )}
+      </footer>
     </div>
   );
 }

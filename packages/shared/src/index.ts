@@ -8,6 +8,7 @@ export interface DeviceInfo {
 export interface PairingSession {
   pin: string;
   expiresAt: number;
+  ttlMs?: number;
   pairUrl: string;
 }
 

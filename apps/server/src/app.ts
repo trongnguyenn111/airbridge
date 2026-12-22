@@ -445,7 +445,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     pairing = { pin, expiresAt: Date.now() + pinTtlMs, attempts: 0 };
     const pairUrl = `http://${lanIp()}:${port}/?pair=${pin}`;
     const qrDataUrl = await QRCode.toDataURL(pairUrl, { width: 320, margin: 1 });
-    return { ok: true, data: { pin, expiresAt: pairing.expiresAt, pairUrl, qrDataUrl } };
+    return {
+      ok: true,
+      data: { pin, expiresAt: pairing.expiresAt, ttlMs: pinTtlMs, pairUrl, qrDataUrl },
+    };
   });
 
   app.post<{ Body: { pin?: string; deviceName?: string } }>(
@@ -894,6 +897,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       "Content-Disposition",
       `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
     );
+    void reply.header("X-Content-Type-Options", "nosniff");
     void reply.header("Accept-Ranges", "bytes");
     if (range) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());

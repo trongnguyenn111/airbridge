@@ -5,9 +5,10 @@ trên Windows/iPhone thật đều ghi rõ.
 
 ## [Unreleased]
 
-Cải tiến trải nghiệm truyền file, clipboard, độ ổn định kết nối và tài liệu demo;
-mọi kiểm thử tự động mới chạy trên Linux (Vitest 47/47, smoke HTTP thật 29/29),
-Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo**.
+Cải tiến trải nghiệm truyền file, xem trước file, lịch sử truyền, UX ghép đôi,
+phím tắt desktop, clipboard, độ ổn định kết nối và tài liệu demo; mọi kiểm thử
+tự động mới chạy trên Linux (Vitest 55/55, smoke HTTP thật 29/29),
+Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo** (không khẳng định 100%).
 
 ### Added
 - **Truyền file nâng cao trên PWA**: hiển thị tốc độ truyền (`MB/s` theo cửa sổ trượt)
@@ -29,10 +30,30 @@ Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo**.
   redaction chặt (không bao giờ log token, PIN, header Authorization hay query `?token=`/`?pair=`).
 - **Tài liệu demo**: thêm [`docs/DEMO.md`](docs/DEMO.md) gồm kịch bản quay video demo
   2 phút và checklist kiểm thử Windows/iPhone/`.exe` thật còn nợ.
+- **Xem trước file trong PWA**: bấm vào ảnh bitmap (`.jpg`/`.jpeg`/`.png`/`.gif`/`.webp`/`.bmp`/`.avif`/`.ico`)
+  trong danh sách *File trên PC* mở lightbox (`FilePreviewModal`), hoặc bấm file văn bản
+  (`.txt`/`.md`/`.json`/`.log`) xem trước tối đa 64 KB (có định dạng JSON tuỳ chọn và nút Copy).
+  Tải dữ liệu qua endpoint `/api/files/:filename` hiện có bằng header `Authorization: Bearer`
+  (không đưa token vào URL/log) + `Range` + `X-Content-Type-Options: nosniff`; đóng bằng nút Đóng,
+  phím `Esc` hoặc chạm nền tối; file khác (kể cả `.svg`/`.heic`/video/zip) giữ nút tải.
+- **Lịch sử truyền gần đây (`localStorage`)**: component dùng chung `TransferHistorySection`
+  hiển thị lịch sử gần đây trên PWA và `/desktop`, giới hạn 100 mục, kèm nút **Xóa lịch sử**;
+  chỉ lưu metadata (`fileName`, hướng gửi/nhận, kích thước, thời gian, trạng thái xong/hủy/lỗi),
+  tuyệt đối không lưu nội dung file hay clipboard.
+- **UX ghép đôi rõ hơn cho người mới**: hiển thị quy trình 3 bước ngắn tiếng Việt và nhãn trạng
+  thái ghép đôi trực tiếp trên cả `/desktop` và PWA; đồng hồ + thanh đếm ngược thời gian PIN còn
+  hiệu lực (`POST /api/pairing/create` trả thêm `ttlMs`), hết hạn làm mờ QR kèm hướng dẫn và nút
+  **Tạo mã PIN mới**, ghép đôi xong tự hủy PIN cũ trên UI; hỗ trợ bấm phóng to mã QR thành lightbox.
+- **Phím tắt desktop**: `/` (không cướp phím khi đang gõ trong ô nhập) hoặc `Ctrl+K` (`Cmd+K`)
+  focus ô tìm lịch sử clipboard, `Esc` đóng lightbox/modal; hiển thị rõ ghi chú phím tắt trong
+  giao diện (tooltip, nhãn `<kbd>` và thanh ghi chú).
 - **Test mới**: thêm 10 test Vitest (`apps/server/test/v102.test.ts`: hủy upload giữa
   chừng/cắt cụt boundary/upload lại cùng tên, ẩn file đang dở, log lỗi có cấu trúc
-  không lộ token/PIN, tìm kiếm clipboard, broadcast đúng chiều, tốc độ/ETA/backoff)
-  và 2 mục smoke HTTP thật (`scripts/smoke-test.mjs`) → tổng Vitest 47/47, smoke 29/29.
+  không lộ token/PIN, tìm kiếm clipboard, broadcast đúng chiều, tốc độ/ETA/backoff),
+  8 test Vitest (`apps/server/test/v103.test.ts`: preview Bearer + Range 64KB + `nosniff`
+  không lộ token, `ttlMs`, phân loại & giải mã xem trước, lịch sử truyền 100 mục chỉ metadata,
+  đếm ngược PIN, phím tắt desktop) và 2 mục smoke HTTP thật (`scripts/smoke-test.mjs`) →
+  tổng Vitest 55/55, smoke 29/29.
 
 ### Fixed
 - Trang `/desktop` gửi clipboard không còn tự nhận lại sự kiện WebSocket `clipboard`

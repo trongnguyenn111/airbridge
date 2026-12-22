@@ -10,24 +10,38 @@ to the PC, and (only if you enable it) control volume/media or lock the PC from 
 
 ## Features
 
-- 🔐 **QR + PIN pairing** — 6-digit PIN, 60-second expiry, single use; per-device token
+- 🔐 **QR + PIN pairing** — 6-digit PIN, 60-second expiry with live countdown bar and
+  expired-PIN guidance/retry CTA, 3-step onboarding flow, single use; per-device token
   (`crypto.randomBytes(32)`), only its SHA-256 hash is stored; instant revoke (WebSocket close 4401)
 - 📤 **Original files iPhone → PC** — streamed to `Downloads/AirBridge`, never loaded fully
-  into RAM, no recompression; duplicate-name and path-traversal protection
-- 📥 **Files PC → iPhone** — HTTP Range support for resumable downloads
+  into RAM, no recompression; multi-file queue with live speed (`MB/s`), ETA, per-file/all
+  cancel (server cleans up partial files), duplicate-name and path-traversal protection
+- 📥 **Files PC → iPhone** — HTTP Range support for resumable downloads, tracked progress/speed/ETA
+  with cancel plus a direct-download fallback link for very large files on Safari
+- 👁️ **In-app file preview** — tap raster images (`.jpg/.png/.gif/.webp/...`) in the PWA file list
+  to open a lightbox, or text files (`.txt/.md/.json/.log`) to preview up to 64 KB via the existing
+  download endpoint using `Authorization: Bearer` headers (no token in URL/logs) + `Range`;
+  close via button, `Esc`, or backdrop tap; other files keep download actions
+- 🕒 **Client-side transfer history** — stored locally in `localStorage` (up to 100 entries:
+  filename, upload/download direction, size, timestamp, done/cancelled/error status) with a
+  Clear history button; never stores file or clipboard contents
 - 🖼️ **HEIC → JPG automatically** on upload (original kept; on conversion error the
   original is kept and the error is reported — no file is ever lost)
 - 📸 **Instant Camera-to-PC** — shoot in the PWA or via an iOS Shortcut, photo lands on the PC
 - 📋 **Two-way clipboard** — text from iPhone is written to the Windows clipboard;
-  PC clipboard can be pulled back; 50-item history with dedup/echo suppression
+  PC clipboard can be pulled back; 50-item history with dedup/echo suppression, quick paste,
+  incoming toast with Copy button, and accent-insensitive Vietnamese search
 - 🔗 **Open link on PC** — http/https only (`javascript:`/`file:`/`data:` are rejected),
   opened via `execFile` with fixed arguments, never through a shell
 - 🎛️ **Mini remote** — volume, media keys, lock workstation. **Off by default**;
   the PC owner enables it in Settings (API returns 403 while off)
 - 📱 **PWA + iOS Shortcuts** — Share Sheet upload, Back Tap clipboard both ways,
-  open-url and camera shortcuts ([step-by-step guide](shortcuts/README.md))
-- 🖥️ **Desktop page** at `/desktop` — QR/PIN pairing, device management, clipboard,
-  Settings (HEIC toggle, remote toggle, receive folder, status)
+  open-url and camera shortcuts ([step-by-step guide](shortcuts/README.md));
+  WebSocket auto-reconnect with exponential backoff + jitter
+- 🖥️ **Desktop page** at `/desktop` — QR/PIN pairing (clickable QR zoom lightbox,
+  live countdown, 3-step guide), device management, clipboard, recent transfer history,
+  Settings (HEIC toggle, remote toggle, receive folder, status), and keyboard shortcuts
+  (`/` or `Ctrl+K` to focus clipboard search, `Esc` to close lightbox/modal)
 - 🪟 **Electron Tray app** for Windows with NSIS installer + Portable `.exe`
   (built by GitHub Actions on `windows-latest`)
 
@@ -60,9 +74,11 @@ the GitHub Release. The Tray menu opens the desktop UI, opens the receive folder
 shows status, and quits. The app starts the AirBridge server itself on port 8765.
 
 > ⚠️ Honest status: the `.exe` build is **not yet verified on a real Windows machine**,
-> and the iPhone flow is **not yet verified on a real iPhone**. Everything is tested
-> on Linux + CI (Vitest/Supertest + real-HTTP smoke test). See [VERDICT.md](VERDICT.md)
-> and [PROGRESS.md](PROGRESS.md) for exactly what has and has not been measured.
+> the iPhone flow is **not yet verified on a real iPhone**, and GitHub Actions CI/Release
+> is not yet measured on live runners (not claiming 100%). Automated checks currently run
+> on Linux only (Vitest/Supertest + real-HTTP smoke test). See [VERDICT.md](VERDICT.md),
+> [PROGRESS.md](PROGRESS.md), and [docs/DEMO.md](docs/DEMO.md) for exactly what has and
+> has not been measured.
 
 ## Security model
 
