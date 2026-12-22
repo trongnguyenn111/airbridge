@@ -1,12 +1,24 @@
 # AirBridge 🌉
 
+**English** | [Tiếng Việt](README.vi.md) | [中文](README.zh-CN.md)
+
 **Connect a non-jailbroken iPhone to a Windows PC over your home LAN — no cloud server, no account.**
 
 Pair once with a QR code + 6-digit PIN, then stream original files both ways, sync the
 clipboard, open links on the PC, auto-convert HEIC photos to JPG, shoot photos straight
 to the PC, and (only if you enable it) control volume/media or lock the PC from your phone.
 
-> Tiếng Việt: xem [README.vi.md](README.vi.md) · Shortcuts guide: [shortcuts/README.md](shortcuts/README.md)
+> Shortcuts guide: [shortcuts/README.md](shortcuts/README.md)
+
+## Try it in 3 minutes 🚀
+
+1. **On the PC:** install Node.js ≥ 20 + pnpm 10, run `pnpm install --frozen-lockfile && pnpm build && pnpm start`.
+2. **Pair:** open `http://localhost:8765/desktop` → **Create pairing PIN** → scan the QR code with your iPhone (same home Wi-Fi).
+3. **Send a test:** pick one photo on the iPhone and send it to the PC, then copy a line of text and paste it on the PC with `Ctrl+V`.
+4. **Use it like an app:** on the iPhone tap **Share → Add to Home Screen**.
+
+Stuck on a step? See **FAQ** at the end of this page. Want to record an intro video?
+Ready-made script: [docs/TIKTOK.md](docs/TIKTOK.md) (Vietnamese) · demo script: [docs/DEMO.md](docs/DEMO.md).
 
 ## Features
 
@@ -134,3 +146,11 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT — see [LICENSE](LICENSE). Third-party components keep their own licenses
 (including libheif-js under LGPL-3.0 via heic-convert) — see [NOTICE.md](NOTICE.md).
+
+## FAQ
+
+- **Do I need a jailbreak / cloud account?** No. Stock iPhone, runs on your home Wi-Fi (LAN), no relay server.
+- **iPhone can't see the PC?** Check both are on the same Wi-Fi, turn off VPN, allow Windows Firewall TCP 8765 on the *Private* profile; public/office Wi-Fi often blocks devices from seeing each other (AP isolation).
+- **HEIC photos won't open on the PC?** AirBridge automatically creates a JPG copy (original kept); toggle it in Settings.
+- **Is it safe?** QR + 60-second PIN pairing, per-device token, instant revoke; but LAN HTTP is not encrypted — use only on trusted home Wi-Fi, never expose the port to the Internet.
+- **Is it 100% finished?** Not claiming that: the `.exe`/real Windows and real iPhone flows are not yet fully verified, see [VERDICT.md](VERDICT.md).

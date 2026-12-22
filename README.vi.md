@@ -1,12 +1,14 @@
 # AirBridge 🌉
 
+[English](README.md) | **Tiếng Việt** | [中文](README.zh-CN.md)
+
 **Kết nối iPhone (không jailbreak) với Windows qua mạng LAN — không server trung gian, không tài khoản đám mây.**
 
 Quét QR ghép đôi một lần, sau đó gửi ảnh/file gốc từ iPhone lên PC, tải file từ PC xuống
 iPhone, đồng bộ clipboard hai chiều, mở link trên PC, tự chuyển HEIC sang JPG, chụp ảnh
 gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
 
-> English: [README.md](README.md) · Hướng dẫn Phím tắt: [shortcuts/README.md](shortcuts/README.md)
+> Hướng dẫn Phím tắt: [shortcuts/README.md](shortcuts/README.md)
 
 
 ## Dùng thử trong 3 phút 🚀
