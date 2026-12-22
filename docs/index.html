@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AirBridge — iPhone ↔ Windows qua Wi-Fi nhà</title>
+<link rel="icon" href="logo.png" type="image/png">
+<link rel="apple-touch-icon" href="logo.png">
 <meta name="description" content="AirBridge: cầu nối mã nguồn mở giữa iPhone không jailbreak và máy Windows qua mạng LAN. Quét QR ghép đôi, gửi file gốc, clipboard hai chiều.">
 <style>
 :root{--bg:#0b1020;--card:rgba(255,255,255,.06);--line:rgba(255,255,255,.14);--text:#eef2ff;--muted:#a9b4d4;--accent:#4da3ff;--accent2:#7c5cff;--warn:#ffb84d}
@@ -11,7 +13,7 @@
 .wrap{max-width:920px;margin:0 auto;padding:24px 18px 64px}
 .langs{text-align:right}.langs button{background:var(--card);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:6px 14px;margin-left:6px;cursor:pointer;font-size:14px}
 .langs button.on{color:#fff;border-color:var(--accent);background:rgba(77,163,255,.18)}
-.hero{text-align:center;padding:36px 0 8px}.hero h1{font-size:52px;margin:8px 0 4px;letter-spacing:-1px}
+.hero{text-align:center;padding:36px 0 8px}.hero img.logo{width:180px;height:180px;border-radius:36px;display:block;margin:0 auto}.hero h1{font-size:52px;margin:8px 0 4px;letter-spacing:-1px}
 .tag{font-size:19px;color:var(--muted);max-width:640px;margin:0 auto}
 .btns{margin:26px 0 6px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
 .btn{display:inline-block;padding:13px 24px;border-radius:14px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--text);background:var(--card)}
@@ -42,6 +44,7 @@ a{color:var(--accent)}
   </div>
 
   <div class="hero">
+    <img class="logo" src="logo.png" alt="AirBridge logo">
     <h1>AirBridge</h1>
     <p class="tag" data-i="tag"></p>
     <div class="btns">
@@ -83,7 +86,7 @@ a{color:var(--accent)}
   <div class="card">
     <h2 data-i="featTitle"></h2>
     <ul class="feat" id="feat"></ul>
-    <img class="demo" src="demo/desktop-demo.png" alt="AirBridge desktop page">
+    <img class="demo" src="demo/hero-demo.png" alt="AirBridge hero: young user with iPhone and PC">
     <p class="note" data-i="demoNote"></p>
   </div>
 
@@ -111,7 +114,7 @@ warnTitle:"⚠ An toàn mạng nhà",
 warnBody:"AirBridge chạy HTTP thường trong mạng LAN (chưa mã hóa). Chỉ dùng trên Wi-Fi nhà đáng tin, tuyệt đối không mở cổng 8765 ra Internet, và chỉ ghép đôi với PC của chính bạn. PIN hết hạn sau 60 giây; thiết bị đã ghép thu hồi được bất cứ lúc nào trên trang desktop.",
 featTitle:"AirBridge làm được gì",
 feat:["Gửi ảnh/video/file gốc iPhone ↔ PC qua Wi-Fi nhà, không nén, file nhiều GB stream thẳng xuống Downloads/AirBridge","Clipboard hai chiều + lịch sử, tìm kiếm không dấu; copy trên iPhone, dán Ctrl+V trên PC","Ghép đôi QR + PIN 6 số dùng một lần, token riêng từng máy (chỉ lưu băm SHA-256), thu hồi tức thì","Tự chuyển HEIC sang JPG, xem trước ảnh/văn bản, tải nối lại khi rớt mạng","Không jailbreak, không cài app trên iPhone (PWA qua Safari), mã nguồn mở MIT"],
-demoNote:"Ảnh trang desktop render tự động từ giao diện thật — không phải ảnh chụp máy thật.",
+demoNote:"Ảnh minh họa ghép giao diện thật AirBridge — không phải ảnh chụp máy thật.",
 foot:"AirBridge — mã nguồn mở MIT",security:"Bảo mật",
 errIp:"Địa chỉ IP chưa đúng dạng, ví dụ 192.168.1.10",errPin:"Mã PIN phải gồm đúng 6 chữ số",copied:"Đã sao chép ✓"},
 en:{tag:"An open-source bridge that runs entirely on your home network between a non-jailbroken iPhone and your Windows PC — no middleman server, no cloud account.",
@@ -129,7 +132,7 @@ warnTitle:"⚠ Home-network safety",
 warnBody:"AirBridge uses plain HTTP on the LAN (not encrypted). Only use it on a trusted home Wi-Fi, never expose port 8765 to the Internet, and only pair with your own PC. The PIN expires after 60 seconds; paired devices can be revoked anytime on the desktop page.",
 featTitle:"What AirBridge does",
 feat:["Send original photos/videos/files iPhone ↔ PC over home Wi-Fi, no compression, multi-GB files stream straight to Downloads/AirBridge","Two-way clipboard with history and accent-insensitive search; copy on iPhone, paste with Ctrl+V on PC","QR + single-use 6-digit PIN pairing, per-device token (only its SHA-256 hash is stored), instant revoke","Automatic HEIC → JPG conversion, image/text preview, resumable downloads after network drops","No jailbreak, no iPhone app install (PWA via Safari), MIT open source"],
-demoNote:"Desktop page rendered automatically from the real UI — not a photo of a real machine.",
+demoNote:"Illustrative hero with the real AirBridge UI composited in — not a photo of a real machine.",
 foot:"AirBridge — MIT open source",security:"Security",
 errIp:"IP address looks wrong, e.g. 192.168.1.10",errPin:"PIN must be exactly 6 digits",copied:"Copied ✓"},
 zh:{tag:"一个完全运行在家庭网络中的开源桥梁，连接未越狱的 iPhone 与你的 Windows 电脑——无中转服务器，无云账号。",
@@ -147,7 +150,7 @@ warnTitle:"⚠ 家庭网络安全",
 warnBody:"AirBridge 在局域网内使用普通 HTTP（未加密）。仅在可信的家庭 Wi-Fi 上使用，切勿将 8765 端口暴露到互联网，且只与自己的电脑配对。PIN 60 秒后过期；已配对设备可随时在桌面页面撤销。",
 featTitle:"AirBridge 能做什么",
 feat:["通过家庭 Wi-Fi 在 iPhone ↔ 电脑间发送原始照片/视频/文件，不压缩，多 GB 文件直达 Downloads/AirBridge","双向剪贴板 + 历史记录，支持无声调搜索；iPhone 复制，电脑 Ctrl+V 粘贴","二维码 + 一次性 6 位 PIN 配对，每台设备独立令牌（仅保存 SHA-256 哈希），即时撤销","自动 HEIC 转 JPG，图片/文本预览，断网后断点续传","无需越狱，iPhone 无需装 App（Safari PWA），MIT 开源"],
-demoNote:"桌面页面由真实界面自动渲染——并非真实机器照片。",
+demoNote:"主视觉图合成真实 AirBridge 界面——为示意图，并非真实机器照片。",
 foot:"AirBridge — MIT 开源",security:"安全",
 errIp:"IP 地址格式不正确，例如 192.168.1.10",errPin:"PIN 必须为 6 位数字",copied:"已复制 ✓"}
 };

@@ -777,7 +777,7 @@ export default function MobileApp() {
     <div className="mx-auto w-full max-w-xl px-4 pb-10 pt-[max(1rem,env(safe-area-inset-top))] sm:max-w-2xl">
       <header className="glass flex items-center justify-between gap-3 rounded-3xl px-4 py-3">
         <div className="flex items-center gap-3">
-          <img src="/icons/icon.svg" alt="" className="h-11 w-11 rounded-2xl" />
+          <img src="/icons/icon.png" alt="" className="h-11 w-11 rounded-2xl" />
           <div>
             <h1 className="text-lg font-bold leading-tight">AirBridge</h1>
             <p className="text-xs text-slate-400">{status?.serverName ? `Máy tính: ${status.serverName}` : 'iPhone ↔ Windows qua LAN'}</p>

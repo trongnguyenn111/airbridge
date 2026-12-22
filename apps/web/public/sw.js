@@ -1,7 +1,7 @@
 /* AirBridge service worker: cache app shell để "Thêm vào MH chính" mở nhanh.
    Không bao giờ cache /api hay /ws — dữ liệu LAN luôn lấy trực tiếp từ server. */
 const CACHE = 'airbridge-shell-v3';
-const SHELL = ['/', '/desktop', '/manifest.json', '/icons/icon.svg', '/icons/icon.png'];
+const SHELL = ['/', '/desktop', '/manifest.json', '/icons/icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

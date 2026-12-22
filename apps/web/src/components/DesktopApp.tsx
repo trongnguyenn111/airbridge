@@ -334,7 +334,7 @@ export default function DesktopApp() {
     <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-8">
       <header className="glass flex flex-wrap items-center justify-between gap-3 rounded-3xl px-5 py-4">
         <div className="flex items-center gap-3">
-          <img src="/icons/icon.svg" alt="" className="h-12 w-12 rounded-2xl" />
+          <img src="/icons/icon.png" alt="" className="h-12 w-12 rounded-2xl" />
           <div>
             <h1 className="text-xl font-bold leading-tight">AirBridge <span className="text-slate-400">· Máy tính</span></h1>
             <p className="text-sm text-slate-400">{serverName ? `Máy chủ: ${serverName}` : 'Kết nối iPhone qua mạng LAN'}</p>

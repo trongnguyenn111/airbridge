@@ -28,7 +28,7 @@ pnpm --filter @airbridge/web build   # tsc --noEmit && vite build -> dist/
 pnpm --filter @airbridge/web preview # xem thử bản build (vẫn proxy API sang 8765)
 ```
 
-PWA: `public/manifest.json` + `public/icons/icon.svg`/`icon.png` + `public/sw.js`
+PWA: `public/manifest.json` + `public/icons/icon.png` + `public/sw.js`
 (service worker chỉ đăng ký ở bản build, không cache `/api`, `/ws` hay URL chứa
 `?pair=`/`?token=`). Lưu ý: qua HTTP LAN không phải secure context nên Safari
 iOS có thể không đăng ký service worker — Add to Home Screen vẫn tạo lối tắt;
