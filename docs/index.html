@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirBridge — iPhone ↔ Windows qua Wi-Fi nhà</title>
+<meta name="description" content="AirBridge: cầu nối mã nguồn mở giữa iPhone không jailbreak và máy Windows qua mạng LAN. Quét QR ghép đôi, gửi file gốc, clipboard hai chiều.">
+<style>
+:root{--bg:#0b1020;--card:rgba(255,255,255,.06);--line:rgba(255,255,255,.14);--text:#eef2ff;--muted:#a9b4d4;--accent:#4da3ff;--accent2:#7c5cff;--warn:#ffb84d}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:radial-gradient(1000px 600px at 80% -10%,rgba(124,92,255,.35),transparent),radial-gradient(800px 500px at 0% 10%,rgba(77,163,255,.25),transparent),var(--bg);color:var(--text);line-height:1.6}
+.wrap{max-width:920px;margin:0 auto;padding:24px 18px 64px}
+.langs{text-align:right}.langs button{background:var(--card);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:6px 14px;margin-left:6px;cursor:pointer;font-size:14px}
+.langs button.on{color:#fff;border-color:var(--accent);background:rgba(77,163,255,.18)}
+.hero{text-align:center;padding:36px 0 8px}.hero h1{font-size:52px;margin:8px 0 4px;letter-spacing:-1px}
+.tag{font-size:19px;color:var(--muted);max-width:640px;margin:0 auto}
+.btns{margin:26px 0 6px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-block;padding:13px 24px;border-radius:14px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--text);background:var(--card)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;border:none}
+.note{color:var(--muted);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px;margin:22px 0;backdrop-filter:blur(8px)}
+.card h2{margin-top:0;font-size:24px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.step{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:16px;padding:16px}
+.step b.num{display:inline-flex;width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));align-items:center;justify-content:center;margin-bottom:8px}
+label{display:block;font-weight:600;margin:14px 0 6px}
+input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.3);color:var(--text);font-size:17px}
+input:focus{outline:2px solid var(--accent)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:560px){.row{grid-template-columns:1fr}.hero h1{font-size:40px}}
+#pairUrl{word-break:break-all;background:rgba(0,0,0,.35);border:1px dashed var(--line);border-radius:12px;padding:12px 14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;display:none;margin-top:16px}
+.err{color:#ff8a8a;display:none;margin-top:10px}
+.warn{border-color:rgba(255,184,77,.5);background:rgba(255,184,77,.08)}
+ul.feat{padding-left:20px}ul.feat li{margin:6px 0}
+img.demo{width:100%;border-radius:16px;border:1px solid var(--line)}
+footer{text-align:center;color:var(--muted);font-size:14px;margin-top:36px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="langs">
+    <button data-lang="en">English</button><button data-lang="vi" class="on">Tiếng Việt</button><button data-lang="zh">中文</button>
+  </div>
+
+  <div class="hero">
+    <h1>AirBridge</h1>
+    <p class="tag" data-i="tag"></p>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/trongnguyenn111/airbridge/releases/download/v1.0.1/AirBridge.Setup.1.0.1.exe" data-i="dlSetup"></a>
+      <a class="btn" href="https://github.com/trongnguyenn111/airbridge/releases/download/v1.0.1/AirBridge-Portable-1.0.1.exe" data-i="dlPortable"></a>
+      <a class="btn" href="https://github.com/trongnguyenn111/airbridge" data-i="gh"></a>
+    </div>
+    <p class="note" data-i="dlNote"></p>
+  </div>
+
+  <div class="card">
+    <h2 data-i="pairTitle"></h2>
+    <div class="steps">
+      <div class="step"><b class="num">1</b><div data-i="s1"></div></div>
+      <div class="step"><b class="num">2</b><div data-i="s2"></div></div>
+      <div class="step"><b class="num">3</b><div data-i="s3"></div></div>
+    </div>
+
+    <h3 data-i="formTitle"></h3>
+    <p class="note" data-i="formNote"></p>
+    <div class="row">
+      <div><label for="ip" data-i="ipLabel"></label><input id="ip" inputmode="decimal" placeholder="192.168.1.10" autocomplete="off"></div>
+      <div><label for="pin" data-i="pinLabel"></label><input id="pin" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code"></div>
+    </div>
+    <p class="err" id="err"></p>
+    <div id="pairUrl"></div>
+    <div class="btns" style="justify-content:flex-start">
+      <a class="btn primary" id="openBtn" href="#" data-i="openBtn"></a>
+      <button class="btn" id="copyBtn" type="button" data-i="copyBtn"></button>
+    </div>
+    <p class="note" data-i="httpsNote"></p>
+  </div>
+
+  <div class="card warn">
+    <h2 data-i="warnTitle"></h2>
+    <p data-i="warnBody" style="margin:0"></p>
+  </div>
+
+  <div class="card">
+    <h2 data-i="featTitle"></h2>
+    <ul class="feat" id="feat"></ul>
+    <img class="demo" src="demo/desktop-demo.png" alt="AirBridge desktop page">
+    <p class="note" data-i="demoNote"></p>
+  </div>
+
+  <footer>
+    <span data-i="foot"></span> ·
+    <a href="https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1">Release v1.0.1</a> ·
+    <a href="https://github.com/trongnguyenn111/airbridge/blob/master/SECURITY.md" data-i="security"></a>
+  </footer>
+</div>
+
+<script>
+const T={
+vi:{tag:"Cầu nối mã nguồn mở, chạy hoàn toàn trong mạng nhà, giữa iPhone không jailbreak và máy Windows của bạn — không server trung gian, không tài khoản đám mây.",
+dlSetup:"⬇ Tải AirBridge Setup (.exe)",dlPortable:"Bản Portable (.exe)",gh:"GitHub",
+dlNote:"Windows x64 · bản v1.0.1 build tự động trên GitHub (CI windows-latest), chưa kiểm chứng trên máy Windows thật.",
+pairTitle:"Ghép đôi trong 3 bước",
+s1:"<b>Trên PC:</b> mở AirBridge, vào trang <b>localhost:8765/desktop</b>, bấm <b>Tạo mã PIN ghép đôi</b>. Màn hình hiện mã QR + PIN 6 số (sống 60 giây, dùng một lần).",
+s2:"<b>Trên iPhone</b> (cùng Wi-Fi nhà với PC): mở Camera quét mã QR trên màn hình PC.",
+s3:"<b>Xong:</b> Safari mở trang AirBridge đã ghép đôi. Bấm <b>Chia sẻ → Thêm vào Màn hình chính</b> để dùng như app.",
+formTitle:"Không quét được QR? Nhập tay tại đây",
+formNote:"Điền địa chỉ IP của PC (hiện trên trang desktop của AirBridge) và mã PIN 6 số đang hiện trên PC, trang này sẽ tạo đúng link ghép nối trong mạng nhà cho bạn.",
+ipLabel:"Địa chỉ IP của PC",pinLabel:"Mã PIN 6 số",openBtn:"Mở trang ghép nối →",copyBtn:"Sao chép link",
+httpsNote:"Lưu ý: trang này là HTTPS còn link ghép nối là HTTP trong mạng nhà, nên trình duyệt có thể hỏi xác nhận. Nếu bị chặn, bấm Sao chép link rồi dán vào Safari.",
+warnTitle:"⚠ An toàn mạng nhà",
+warnBody:"AirBridge chạy HTTP thường trong mạng LAN (chưa mã hóa). Chỉ dùng trên Wi-Fi nhà đáng tin, tuyệt đối không mở cổng 8765 ra Internet, và chỉ ghép đôi với PC của chính bạn. PIN hết hạn sau 60 giây; thiết bị đã ghép thu hồi được bất cứ lúc nào trên trang desktop.",
+featTitle:"AirBridge làm được gì",
+feat:["Gửi ảnh/video/file gốc iPhone ↔ PC qua Wi-Fi nhà, không nén, file nhiều GB stream thẳng xuống Downloads/AirBridge","Clipboard hai chiều + lịch sử, tìm kiếm không dấu; copy trên iPhone, dán Ctrl+V trên PC","Ghép đôi QR + PIN 6 số dùng một lần, token riêng từng máy (chỉ lưu băm SHA-256), thu hồi tức thì","Tự chuyển HEIC sang JPG, xem trước ảnh/văn bản, tải nối lại khi rớt mạng","Không jailbreak, không cài app trên iPhone (PWA qua Safari), mã nguồn mở MIT"],
+demoNote:"Ảnh trang desktop render tự động từ giao diện thật — không phải ảnh chụp máy thật.",
+foot:"AirBridge — mã nguồn mở MIT",security:"Bảo mật",
+errIp:"Địa chỉ IP chưa đúng dạng, ví dụ 192.168.1.10",errPin:"Mã PIN phải gồm đúng 6 chữ số",copied:"Đã sao chép ✓"},
+en:{tag:"An open-source bridge that runs entirely on your home network between a non-jailbroken iPhone and your Windows PC — no middleman server, no cloud account.",
+dlSetup:"⬇ Download AirBridge Setup (.exe)",dlPortable:"Portable build (.exe)",gh:"GitHub",
+dlNote:"Windows x64 · v1.0.1 built automatically on GitHub (windows-latest CI), not yet verified on a real Windows machine.",
+pairTitle:"Pair in 3 steps",
+s1:"<b>On the PC:</b> open AirBridge, go to <b>localhost:8765/desktop</b>, click <b>Create pairing PIN</b>. A QR code + 6-digit PIN appears (valid 60 seconds, single use).",
+s2:"<b>On the iPhone</b> (same home Wi-Fi as the PC): scan the QR code on the PC screen with the Camera.",
+s3:"<b>Done:</b> Safari opens the paired AirBridge page. Tap <b>Share → Add to Home Screen</b> to use it like an app.",
+formTitle:"Can't scan the QR? Type it here",
+formNote:"Enter the PC's IP address (shown on the AirBridge desktop page) and the 6-digit PIN currently on the PC; this page builds the exact pairing link on your home network.",
+ipLabel:"PC IP address",pinLabel:"6-digit PIN",openBtn:"Open pairing page →",copyBtn:"Copy link",
+httpsNote:"Note: this page is HTTPS while the pairing link is plain HTTP on your home network, so the browser may ask to confirm. If blocked, tap Copy link and paste it into Safari.",
+warnTitle:"⚠ Home-network safety",
+warnBody:"AirBridge uses plain HTTP on the LAN (not encrypted). Only use it on a trusted home Wi-Fi, never expose port 8765 to the Internet, and only pair with your own PC. The PIN expires after 60 seconds; paired devices can be revoked anytime on the desktop page.",
+featTitle:"What AirBridge does",
+feat:["Send original photos/videos/files iPhone ↔ PC over home Wi-Fi, no compression, multi-GB files stream straight to Downloads/AirBridge","Two-way clipboard with history and accent-insensitive search; copy on iPhone, paste with Ctrl+V on PC","QR + single-use 6-digit PIN pairing, per-device token (only its SHA-256 hash is stored), instant revoke","Automatic HEIC → JPG conversion, image/text preview, resumable downloads after network drops","No jailbreak, no iPhone app install (PWA via Safari), MIT open source"],
+demoNote:"Desktop page rendered automatically from the real UI — not a photo of a real machine.",
+foot:"AirBridge — MIT open source",security:"Security",
+errIp:"IP address looks wrong, e.g. 192.168.1.10",errPin:"PIN must be exactly 6 digits",copied:"Copied ✓"},
+zh:{tag:"一个完全运行在家庭网络中的开源桥梁，连接未越狱的 iPhone 与你的 Windows 电脑——无中转服务器，无云账号。",
+dlSetup:"⬇ 下载 AirBridge 安装版 (.exe)",dlPortable:"便携版 (.exe)",gh:"GitHub",
+dlNote:"Windows x64 · v1.0.1 由 GitHub 自动构建（windows-latest CI），尚未在真实 Windows 电脑上验证。",
+pairTitle:"三步配对",
+s1:"<b>在电脑上：</b>打开 AirBridge，进入 <b>localhost:8765/desktop</b>，点击<b>创建配对 PIN</b>。屏幕显示二维码 + 6 位 PIN（60 秒有效，仅用一次）。",
+s2:"<b>在 iPhone 上</b>（与电脑同一家庭 Wi-Fi）：用相机扫描电脑屏幕上的二维码。",
+s3:"<b>完成：</b>Safari 打开已配对的 AirBridge 页面。点<b>分享 → 添加到主屏幕</b>即可像 App 一样使用。",
+formTitle:"扫不了二维码？在此手动输入",
+formNote:"填写电脑的 IP 地址（显示在 AirBridge 桌面页面上）和电脑上当前的 6 位 PIN，本页会为你生成家庭网络内的正确配对链接。",
+ipLabel:"电脑 IP 地址",pinLabel:"6 位 PIN",openBtn:"打开配对页面 →",copyBtn:"复制链接",
+httpsNote:"注意：本页为 HTTPS，而配对链接是家庭网络内的 HTTP，浏览器可能会要求确认。如被拦截，请点复制链接后粘贴到 Safari。",
+warnTitle:"⚠ 家庭网络安全",
+warnBody:"AirBridge 在局域网内使用普通 HTTP（未加密）。仅在可信的家庭 Wi-Fi 上使用，切勿将 8765 端口暴露到互联网，且只与自己的电脑配对。PIN 60 秒后过期；已配对设备可随时在桌面页面撤销。",
+featTitle:"AirBridge 能做什么",
+feat:["通过家庭 Wi-Fi 在 iPhone ↔ 电脑间发送原始照片/视频/文件，不压缩，多 GB 文件直达 Downloads/AirBridge","双向剪贴板 + 历史记录，支持无声调搜索；iPhone 复制，电脑 Ctrl+V 粘贴","二维码 + 一次性 6 位 PIN 配对，每台设备独立令牌（仅保存 SHA-256 哈希），即时撤销","自动 HEIC 转 JPG，图片/文本预览，断网后断点续传","无需越狱，iPhone 无需装 App（Safari PWA），MIT 开源"],
+demoNote:"桌面页面由真实界面自动渲染——并非真实机器照片。",
+foot:"AirBridge — MIT 开源",security:"安全",
+errIp:"IP 地址格式不正确，例如 192.168.1.10",errPin:"PIN 必须为 6 位数字",copied:"已复制 ✓"}
+};
+let lang="vi";
+const $=s=>document.querySelector(s);
+function apply(l){lang=l;document.documentElement.lang=l==="zh"?"zh-CN":l;
+ document.querySelectorAll("[data-i]").forEach(el=>{const k=el.dataset.i;if(T[l][k])el.innerHTML=T[l][k]});
+ $("#feat").innerHTML=T[l].feat.map(f=>"<li>"+f+"</li>").join("");
+ document.querySelectorAll(".langs button").forEach(b=>b.classList.toggle("on",b.dataset.lang===l));
+ build();}
+document.querySelectorAll(".langs button").forEach(b=>b.onclick=()=>apply(b.dataset.lang));
+function build(){
+ const ip=$("#ip").value.trim(),pin=$("#pin").value.trim(),err=$("#err"),box=$("#pairUrl"),open=$("#openBtn");
+ const ipOk=/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)&&ip.split(".").every(n=>+n<=255);
+ const pinOk=/^\d{6}$/.test(pin);
+ if(!ip&&!pin){err.style.display="none";box.style.display="none";open.removeAttribute("href");return null}
+ if(ip&&!ipOk){err.textContent=T[lang].errIp;err.style.display="block";box.style.display="none";open.removeAttribute("href");return null}
+ if(pin&&!pinOk){err.textContent=T[lang].errPin;err.style.display="block";box.style.display="none";open.removeAttribute("href");return null}
+ err.style.display="none";
+ if(ipOk&&pinOk){const url="http://"+ip+":8765/?pair="+pin;box.textContent=url;box.style.display="block";open.href=url;return url}
+ box.style.display="none";open.removeAttribute("href");return null}
+$("#ip").addEventListener("input",build);$("#pin").addEventListener("input",build);
+$("#openBtn").addEventListener("click",e=>{if(!build())e.preventDefault()});
+$("#copyBtn").addEventListener("click",async()=>{const u=build();if(!u)return;
+ try{await navigator.clipboard.writeText(u)}catch(_){const t=document.createElement("textarea");t.value=u;document.body.appendChild(t);t.select();document.execCommand("copy");t.remove()}
+ $("#copyBtn").textContent=T[lang].copied;setTimeout(()=>$("#copyBtn").textContent=T[lang].copyBtn,1600)});
+apply("vi");
+</script>
+</body>
+</html>

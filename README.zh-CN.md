@@ -8,7 +8,7 @@
 
 [English](README.md) | [Tiếng Việt](README.vi.md) | **中文**
 
-[下载 .exe](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [快捷指令指南](shortcuts/README.md) · [架构](ARCHITECTURE.md) · [演示脚本](docs/DEMO.md) · [TikTok 脚本](docs/TIKTOK.md) · [安全](SECURITY.md)
+[配对网站](https://trongnguyenn111.github.io/airbridge/) · [下载 .exe](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [快捷指令指南](shortcuts/README.md) · [架构](ARCHITECTURE.md) · [演示脚本](docs/DEMO.md) · [TikTok 脚本](docs/TIKTOK.md) · [安全](SECURITY.md)
 
 [![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
 [![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)

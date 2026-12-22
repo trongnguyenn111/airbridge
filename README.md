@@ -8,7 +8,7 @@
 
 **English** | [Tiếng Việt](README.vi.md) | [中文](README.zh-CN.md)
 
-[Download (.exe)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [Shortcuts guide](shortcuts/README.md) · [Architecture](ARCHITECTURE.md) · [Demo script](docs/DEMO.md) · [TikTok script](docs/TIKTOK.md) · [Security](SECURITY.md)
+[Website](https://trongnguyenn111.github.io/airbridge/) · [Download (.exe)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [Shortcuts guide](shortcuts/README.md) · [Architecture](ARCHITECTURE.md) · [Demo script](docs/DEMO.md) · [TikTok script](docs/TIKTOK.md) · [Security](SECURITY.md)
 
 [![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
 [![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
