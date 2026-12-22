@@ -8,6 +8,17 @@ gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
 
 > English: [README.md](README.md) · Hướng dẫn Phím tắt: [shortcuts/README.md](shortcuts/README.md)
 
+
+## Dùng thử trong 3 phút 🚀
+
+1. **Trên PC:** cài Node.js ≥ 20 + pnpm 10, chạy `pnpm install --frozen-lockfile && pnpm build && pnpm start`.
+2. **Ghép đôi:** mở `http://localhost:8765/desktop` → **Tạo mã PIN ghép đôi** → iPhone (cùng Wi-Fi nhà) quét QR.
+3. **Gửi thử:** chọn 1 ảnh trên iPhone gửi sang PC, rồi copy 1 dòng chữ và dán trên PC bằng `Ctrl+V`.
+4. **Dùng như app:** trên iPhone bấm **Chia sẻ → Thêm vào Màn hình chính**.
+
+Kẹt ở bước nào xem mục **Câu hỏi thường gặp** cuối trang. Muốn quay video giới thiệu?
+Xem kịch bản sẵn: [docs/TIKTOK.md](docs/TIKTOK.md) · kịch bản demo: [docs/DEMO.md](docs/DEMO.md).
+
 ## Tính năng
 
 - 🔐 **Ghép đôi QR + PIN 6 số** (hết hạn 60 giây kèm thanh đếm ngược trực quan, hướng dẫn
@@ -127,3 +138,11 @@ pnpm build       # shared + server + web + desktop
 
 Đóng góp: [CONTRIBUTING.md](CONTRIBUTING.md). Giấy phép MIT: [LICENSE](LICENSE)
 (thư viện bên thứ ba giữ giấy phép riêng, gồm libheif-js LGPL-3.0 — xem [NOTICE.md](NOTICE.md)).
+
+## Câu hỏi thường gặp
+
+- **Có cần jailbreak / tài khoản đám mây không?** Không. iPhone nguyên bản, chạy trong Wi-Fi nhà (LAN), không server trung gian.
+- **iPhone không thấy PC?** Kiểm tra cùng Wi-Fi, tắt VPN, cho phép Windows Firewall cổng 8765 mạng *Private*; Wi-Fi công cộng/cơ quan hay chặn thiết bị thấy nhau (AP isolation).
+- **Ảnh HEIC gửi sang PC mở không được?** AirBridge tự tạo thêm bản JPG (giữ cả gốc), bật/tắt trong Cài đặt.
+- **Có an toàn không?** Ghép đôi QR+PIN 60 giây, token từng máy, thu hồi tức thì; nhưng HTTP trong LAN chưa mã hóa — chỉ dùng Wi-Fi nhà tin cậy, không mở cổng ra Internet.
+- **Đã hoàn thiện 100% chưa?** Chưa khẳng định: `.exe`/Windows thật và iPhone thật chưa kiểm chứng đầy đủ, xem [VERDICT.md](VERDICT.md).
