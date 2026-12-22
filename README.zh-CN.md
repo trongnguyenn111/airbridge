@@ -1,14 +1,61 @@
-# AirBridge 🌉
+<div align="center">
+
+<img src="apps/web/public/icons/icon.png" width="120" alt="AirBridge 图标">
+
+# AirBridge
+
+**本地优先、开源的 iPhone 与 Windows 电脑之间的桥梁。**
 
 [English](README.md) | [Tiếng Việt](README.vi.md) | **中文**
 
-**通过家庭局域网把未越狱的 iPhone 与 Windows 电脑连接起来——无需中转服务器，无需云账号。**
+[下载 .exe](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [快捷指令指南](shortcuts/README.md) · [架构](ARCHITECTURE.md) · [演示脚本](docs/DEMO.md) · [TikTok 脚本](docs/TIKTOK.md) · [安全](SECURITY.md)
 
-扫描二维码配对一次后，即可把原始照片/文件从 iPhone 发送到电脑、把文件从电脑下载到
-iPhone、双向同步剪贴板、在电脑上打开链接、自动把 HEIC 转成 JPG、拍照直达电脑——
-全部在你的家庭 Wi-Fi 内完成。
+[![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
+[![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
+[![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
+[![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-> 快捷指令指南：[shortcuts/README.md](shortcuts/README.md)（越南语/英语）
+<img src="docs/demo/desktop-demo.png" width="860" alt="AirBridge 电脑端页面：二维码/PIN 配对、已配对设备、双向剪贴板">
+
+<sub>电脑端页面（`/desktop`）由真实界面自动渲染——不是实机照片。手机端 PWA：<a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>。</sub>
+
+</div>
+
+AirBridge 通过家庭局域网把**未越狱的 iPhone** 与 **Windows 电脑**连接起来——无需中转
+服务器，无需云账号。扫描二维码配对一次后，即可双向传输原始文件、同步剪贴板、在电脑
+上打开链接、自动把 HEIC 转成 JPG、拍照直达电脑，并且（仅在你开启时）用手机控制
+音量/媒体或锁定电脑。全部在你的家庭 Wi-Fi 内完成。
+
+## 安装
+
+| 平台 | 安装方式 | 状态 |
+|---|---|---|
+| Windows x64 | 从 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) 下载 `AirBridge.Setup.1.0.1.exe`（安装版）或 `AirBridge-Portable-1.0.1.exe`（便携版） | 由 CI 在 `windows-latest` 上构建；尚未在真实 Windows 机器上验证 |
+| 任意电脑（源码） | Node.js ≥ 20 + pnpm 10，然后运行下面的命令 | 已在 Linux 上验证（测试 + smoke） |
+| iPhone | 无需安装：用 Safari 扫描配对二维码，然后**分享 → 添加到主屏幕**（PWA） | 尚未在真实 iPhone 上验证 |
+
+```bash
+git clone https://github.com/trongnguyenn111/airbridge.git
+cd airbridge
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
+
+然后在电脑上打开 `http://localhost:8765/desktop`，点击**创建配对 PIN**，用同一家庭
+Wi-Fi 下的 iPhone 扫描二维码。所有版本都在 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/latest)。
+
+## 为什么用 AirBridge
+
+- **中间没有云。** 文件和剪贴板在家庭局域网内直达 iPhone 与电脑之间——不上传到任何
+  中转服务器，也不需要注册账号。
+- **原始文件，不压缩。** 照片和多 GB 视频直接流式写入磁盘（`Downloads/AirBridge`），
+  不重新压缩，也不载入内存。
+- **配对可随时吊销。** 6 位 PIN 有效期 60 秒且只能用一次；每台设备独立令牌
+  （仅保存 SHA-256 哈希），吊销立即断开。
+- **如实说明限制。** 局域网流量是普通 HTTP（仅限可信家庭 Wi-Fi，切勿把 8765 端口
+  暴露到互联网），`.exe`/真实 iPhone 流程尚未在实机上验证——已测与未测见
+  [VERDICT.md](VERDICT.md)。
 
 ## 3 分钟上手 🚀
 

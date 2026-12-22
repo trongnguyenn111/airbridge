@@ -1,14 +1,63 @@
-# AirBridge 🌉
+<div align="center">
+
+<img src="apps/web/public/icons/icon.png" width="120" alt="AirBridge icon">
+
+# AirBridge
+
+**The local-first, open-source bridge between your iPhone and your Windows PC.**
 
 **English** | [Tiếng Việt](README.vi.md) | [中文](README.zh-CN.md)
 
-**Connect a non-jailbroken iPhone to a Windows PC over your home LAN — no cloud server, no account.**
+[Download (.exe)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [Shortcuts guide](shortcuts/README.md) · [Architecture](ARCHITECTURE.md) · [Demo script](docs/DEMO.md) · [TikTok script](docs/TIKTOK.md) · [Security](SECURITY.md)
 
-Pair once with a QR code + 6-digit PIN, then stream original files both ways, sync the
-clipboard, open links on the PC, auto-convert HEIC photos to JPG, shoot photos straight
-to the PC, and (only if you enable it) control volume/media or lock the PC from your phone.
+[![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
+[![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
+[![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
+[![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-> Shortcuts guide: [shortcuts/README.md](shortcuts/README.md)
+<img src="docs/demo/desktop-demo.png" width="860" alt="AirBridge desktop page: QR/PIN pairing, paired devices, two-way clipboard">
+
+<sub>Desktop page (`/desktop`) rendered headlessly from the real UI — not a photo of a physical PC. Mobile PWA: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
+
+</div>
+
+AirBridge connects a **non-jailbroken iPhone** to a **Windows PC** over your home LAN — no cloud
+server, no account, no relay. Pair once with a QR code + 6-digit PIN, then stream original
+files both ways, sync the clipboard, open links on the PC, auto-convert HEIC photos to JPG,
+shoot photos straight to the PC, and (only if you enable it) control volume/media or lock
+the PC from your phone. Everything stays inside your home Wi-Fi.
+
+## Install
+
+| Platform | How to install | Status |
+|---|---|---|
+| Windows x64 | Download `AirBridge.Setup.1.0.1.exe` (installer) or `AirBridge-Portable-1.0.1.exe` (portable) from [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) | Built by CI on `windows-latest`; not yet verified on a real Windows machine |
+| Any PC (from source) | Node.js ≥ 20 + pnpm 10, then the commands below | Verified on Linux (tests + smoke) |
+| iPhone | No install needed: scan the pairing QR in Safari, then **Share → Add to Home Screen** (PWA) | Not yet verified on a real iPhone |
+
+```bash
+git clone https://github.com/trongnguyenn111/airbridge.git
+cd airbridge
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
+
+Then open `http://localhost:8765/desktop` on the PC, click **Create pairing PIN**, and scan
+the QR code with your iPhone on the same home Wi-Fi. Every release is on
+[GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/latest).
+
+## Why AirBridge
+
+- **No cloud in the middle.** Files and clipboard travel straight between your iPhone and PC
+  over your home LAN — nothing is uploaded to a relay server, and there is no account to create.
+- **Originals, not compressed copies.** Photos and multi-GB videos stream directly to disk
+  (`Downloads/AirBridge`) without recompression and without being loaded into RAM.
+- **Pairing you can revoke.** A 6-digit PIN lives for 60 seconds and works once; each device
+  gets its own token (only its SHA-256 hash is stored) and can be revoked instantly.
+- **Honest limits.** LAN traffic is plain HTTP (trusted home Wi-Fi only, never port-forward
+  8765), and the `.exe`/real-iPhone flows are not yet verified on real hardware — see
+  [VERDICT.md](VERDICT.md) for exactly what has and has not been measured.
 
 ## Try it in 3 minutes 🚀
 

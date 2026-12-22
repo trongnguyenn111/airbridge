@@ -1,15 +1,63 @@
-# AirBridge 🌉
+<div align="center">
+
+<img src="apps/web/public/icons/icon.png" width="120" alt="Biểu tượng AirBridge">
+
+# AirBridge
+
+**Cầu nối mã nguồn mở, chạy hoàn toàn trong mạng nhà, giữa iPhone và máy Windows của bạn.**
 
 [English](README.md) | **Tiếng Việt** | [中文](README.zh-CN.md)
 
-**Kết nối iPhone (không jailbreak) với Windows qua mạng LAN — không server trung gian, không tài khoản đám mây.**
+[Tải bản .exe](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [Hướng dẫn Phím tắt](shortcuts/README.md) · [Kiến trúc](ARCHITECTURE.md) · [Kịch bản demo](docs/DEMO.md) · [Kịch bản TikTok](docs/TIKTOK.md) · [Bảo mật](SECURITY.md)
 
-Quét QR ghép đôi một lần, sau đó gửi ảnh/file gốc từ iPhone lên PC, tải file từ PC xuống
-iPhone, đồng bộ clipboard hai chiều, mở link trên PC, tự chuyển HEIC sang JPG, chụp ảnh
-gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
+[![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
+[![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
+[![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
+[![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
 
-> Hướng dẫn Phím tắt: [shortcuts/README.md](shortcuts/README.md)
+<img src="docs/demo/desktop-demo.png" width="860" alt="Trang máy tính AirBridge: ghép đôi QR/PIN, thiết bị đã ghép, clipboard hai chiều">
 
+<sub>Trang máy tính (`/desktop`) render tự động từ giao diện thật — không phải ảnh chụp máy thật. Giao diện điện thoại: <a href="docs/demo/mobile-demo.png">docs/demo/mobile-demo.png</a>.</sub>
+
+</div>
+
+AirBridge kết nối **iPhone không jailbreak** với **máy Windows** qua mạng LAN trong nhà —
+không server trung gian, không tài khoản đám mây. Quét QR ghép đôi một lần, sau đó gửi
+ảnh/file gốc hai chiều, đồng bộ clipboard, mở link trên PC, tự chuyển HEIC sang JPG, chụp
+ảnh gửi thẳng lên PC và (chỉ khi bạn bật) điều khiển âm lượng/nhạc hoặc khóa máy từ điện
+thoại. Mọi thứ nằm trong Wi-Fi nhà của bạn.
+
+## Cài đặt
+
+| Nền tảng | Cách cài | Trạng thái |
+|---|---|---|
+| Windows x64 | Tải `AirBridge.Setup.1.0.1.exe` (bản cài) hoặc `AirBridge-Portable-1.0.1.exe` (bản portable) ở [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) | CI build trên `windows-latest`; chưa kiểm chứng trên máy Windows thật |
+| Mọi PC (từ mã nguồn) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (test + smoke) |
+| iPhone | Không cần cài: quét QR ghép đôi bằng Safari, rồi **Chia sẻ → Thêm vào Màn hình chính** (PWA) | Chưa kiểm chứng trên iPhone thật |
+
+```bash
+git clone https://github.com/trongnguyenn111/airbridge.git
+cd airbridge
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
+
+Sau đó mở `http://localhost:8765/desktop` trên PC, bấm **Tạo mã PIN ghép đôi**, rồi dùng
+iPhone cùng Wi-Fi nhà quét mã QR. Mọi bản phát hành nằm ở
+[GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/latest).
+
+## Vì sao AirBridge
+
+- **Không có đám mây ở giữa.** File và clipboard đi thẳng giữa iPhone và PC trong mạng nhà —
+  không tải lên server trung gian nào, cũng không cần tạo tài khoản.
+- **File gốc, không bị nén.** Ảnh và video nhiều GB stream thẳng xuống đĩa
+  (`Downloads/AirBridge`), không nén lại, không nạp vào RAM.
+- **Ghép đôi thu hồi được.** Mã PIN 6 số sống 60 giây và dùng một lần; mỗi thiết bị một
+  token riêng (chỉ lưu băm SHA-256), thu hồi là ngắt kết nối ngay.
+- **Giới hạn nói thẳng.** Lưu lượng LAN là HTTP thường (chỉ dùng Wi-Fi nhà đáng tin, tuyệt
+  đối không mở cổng 8765 ra Internet), bản `.exe`/luồng iPhone thật chưa kiểm chứng trên
+  máy thật — xem [VERDICT.md](VERDICT.md) để biết đã đo gì, chưa đo gì.
 
 ## Dùng thử trong 3 phút 🚀
 
