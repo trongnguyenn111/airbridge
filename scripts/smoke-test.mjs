@@ -98,8 +98,8 @@ form.append("file", new Blob([payload]), "airbridge-test-20mb.bin");
 const t0 = performance.now();
 const upload = await json("/api/upload", { method: "POST", headers: auth, body: form });
 const uploadSec = (performance.now() - t0) / 1000;
-check("upload 20MB", upload.status === 200 && upload.body.data.files[0].size === size,
-  `${(size / 1048576 / uploadSec).toFixed(1)} MB/s trong ${uploadSec.toFixed(2)}s`);
+check("upload 20MB (loopback)", upload.status === 200 && upload.body.data.files[0].size === size,
+  `${(size / 1048576 / uploadSec).toFixed(1)} MB/s loopback trong ${uploadSec.toFixed(2)}s`);
 const savedName = upload.body.data.files[0].name;
 
 const t1 = performance.now();
@@ -107,12 +107,18 @@ const download = await fetch(`${BASE}/api/files/${encodeURIComponent(savedName)}
 const downloaded = Buffer.from(await download.arrayBuffer());
 const downloadSec = (performance.now() - t1) / 1000;
 const hashAfter = crypto.createHash("sha256").update(downloaded).digest("hex");
-check("tải về hash khớp", download.status === 200 && hashAfter === hashBefore,
-  `${(size / 1048576 / downloadSec).toFixed(1)} MB/s`);
-const range = await fetch(`${BASE}/api/files/${encodeURIComponent(savedName)}`, {
-  headers: { ...auth, range: "bytes=0-99" },
+check("tải về hash khớp (loopback)", download.status === 200 && hashAfter === hashBefore,
+  `${(size / 1048576 / downloadSec).toFixed(1)} MB/s loopback`);
+const headRes = await fetch(`${BASE}/api/files/${encodeURIComponent(savedName)}`, {
+  method: "HEAD",
+  headers: auth,
 });
-check("Range 206", range.status === 206 && (await range.arrayBuffer()).byteLength === 100);
+const etag = headRes.headers.get("etag") ?? "";
+check("HEAD + ETag tải nối lại", headRes.status === 200 && /^"[0-9a-f]+-[0-9a-f]+"$/.test(etag));
+const range = await fetch(`${BASE}/api/files/${encodeURIComponent(savedName)}`, {
+  headers: { ...auth, range: "bytes=0-99", "if-range": etag },
+});
+check("Range 206 + If-Range", range.status === 206 && (await range.arrayBuffer()).byteLength === 100);
 const traversal = await fetch(`${BASE}/api/files/${encodeURIComponent("../../etc/passwd")}`, { headers: auth });
 check("path traversal bị chặn", traversal.status === 404 || traversal.status === 400, `status=${traversal.status}`);
 

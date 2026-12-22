@@ -5,6 +5,8 @@ import {
   fetchTextPreview,
   formatBytes,
   formatTime,
+  isUnauthorizedError,
+  toVietnameseError,
   type FileItem,
 } from '../api';
 import {
@@ -19,6 +21,7 @@ interface FilePreviewModalProps {
   onClose: () => void;
   onDownload?: (file: FileItem) => void;
   onCopyText?: (text: string) => void;
+  onUnauthorized?: (message: string) => void;
 }
 
 export default function FilePreviewModal({
@@ -26,6 +29,7 @@ export default function FilePreviewModal({
   onClose,
   onDownload,
   onCopyText,
+  onUnauthorized,
 }: FilePreviewModalProps) {
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(false);
@@ -89,7 +93,13 @@ export default function FilePreviewModal({
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
-          setError(err instanceof Error ? err.message : 'Không tải được ảnh xem trước');
+          const msg = toVietnameseError(err, 'Không tải được ảnh xem trước', 'download');
+          if (isUnauthorizedError(err)) {
+            onClose();
+            onUnauthorized?.(msg);
+            return;
+          }
+          setError(msg);
           setLoading(false);
         });
     } else if (kind === 'text') {
@@ -101,7 +111,13 @@ export default function FilePreviewModal({
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
-          setError(err instanceof Error ? err.message : 'Không đọc được nội dung văn bản');
+          const msg = toVietnameseError(err, 'Không đọc được nội dung văn bản', 'download');
+          if (isUnauthorizedError(err)) {
+            onClose();
+            onUnauthorized?.(msg);
+            return;
+          }
+          setError(msg);
           setLoading(false);
         });
     }
@@ -112,7 +128,7 @@ export default function FilePreviewModal({
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [file, kind]);
+  }, [file, kind, onClose, onUnauthorized]);
 
   const prettyJson = useMemo(() => {
     if (!isJsonFile || !textPreview || textPreview.truncated) return null;

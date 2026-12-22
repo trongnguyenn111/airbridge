@@ -37,3 +37,19 @@ await app.listen({ port: PORT, host: HOST });
 app.log.info(
   `AirBridge chạy tại http://${lanIp()}:${PORT} (desktop: /desktop) — file nhận tại ${app.airbridge.getDownloadDir()}`,
 );
+
+// Tắt gọn khi nhận SIGINT/SIGTERM (Ctrl+C hoặc Electron Tray thoát): hủy upload dở và dọn file tạm.
+let shuttingDown = false;
+const shutdown = (signal: string): void => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info(`Nhận tín hiệu ${signal}, đang dừng AirBridge và dọn phiên truyền dở…`);
+  const forceExit = setTimeout(() => process.exit(1), 5000);
+  forceExit.unref();
+  void app
+    .close()
+    .then(() => process.exit(0))
+    .catch(() => process.exit(1));
+};
+process.once("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => shutdown("SIGTERM"));

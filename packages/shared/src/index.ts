@@ -3,6 +3,8 @@ export interface DeviceInfo {
   name: string;
   createdAt: string;
   lastSeenAt: string;
+  /** Thiết bị hiện đang mở kết nối WebSocket với server hay không. */
+  online?: boolean;
 }
 
 export interface PairingSession {
@@ -61,6 +63,7 @@ export const REMOTE_ACTIONS: readonly RemoteAction[] = [
 
 export type WsEvent =
   | { type: "pairing"; device: DeviceInfo }
+  | { type: "presence"; deviceId: string; online: boolean }
   | { type: "upload"; file: TransferItem; from: string }
   | { type: "camera"; file: TransferItem; from: string }
   | { type: "clipboard"; item: ClipboardItem }

@@ -5,10 +5,11 @@ trên Windows/iPhone thật đều ghi rõ.
 
 ## [Unreleased]
 
-Cải tiến trải nghiệm truyền file, xem trước file, lịch sử truyền, UX ghép đôi,
-phím tắt desktop, clipboard, độ ổn định kết nối và tài liệu demo; mọi kiểm thử
-tự động mới chạy trên Linux (Vitest 55/55, smoke HTTP thật 29/29),
-Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo** (không khẳng định 100%).
+Cải tiến độ ổn định truyền file lớn/nối lại, trải nghiệm truyền file, xem trước file,
+lịch sử truyền, UX ghép đôi/khôi phục sau reload, phím tắt desktop, clipboard, độ ổn định
+kết nối và tài liệu demo; mọi kiểm thử tự động mới chạy trên Linux (Vitest 66/66, smoke
+HTTP thật 30/30, tốc độ đo trên loopback không phải Wi-Fi thật), Windows/iPhone/`.exe` thật
+và GitHub Actions thật vẫn **chưa đo** (không khẳng định 100%).
 
 ### Added
 - **Truyền file nâng cao trên PWA**: hiển thị tốc độ truyền (`MB/s` theo cửa sổ trượt)
@@ -47,13 +48,37 @@ Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo** (khô
 - **Phím tắt desktop**: `/` (không cướp phím khi đang gõ trong ô nhập) hoặc `Ctrl+K` (`Cmd+K`)
   focus ô tìm lịch sử clipboard, `Esc` đóng lightbox/modal; hiển thị rõ ghi chú phím tắt trong
   giao diện (tooltip, nhãn `<kbd>` và thanh ghi chú).
-- **Test mới**: thêm 10 test Vitest (`apps/server/test/v102.test.ts`: hủy upload giữa
-  chừng/cắt cụt boundary/upload lại cùng tên, ẩn file đang dở, log lỗi có cấu trúc
-  không lộ token/PIN, tìm kiếm clipboard, broadcast đúng chiều, tốc độ/ETA/backoff),
-  8 test Vitest (`apps/server/test/v103.test.ts`: preview Bearer + Range 64KB + `nosniff`
-  không lộ token, `ttlMs`, phân loại & giải mã xem trước, lịch sử truyền 100 mục chỉ metadata,
-  đếm ngược PIN, phím tắt desktop) và 2 mục smoke HTTP thật (`scripts/smoke-test.mjs`) →
-  tổng Vitest 55/55, smoke 29/29.
+- **Độ ổn định truyền file lớn & tải nối lại**:
+  - Server bỏ trần `requestTimeout` 5 phút của Node (`requestTimeout: 0`, vẫn giữ `headersTimeout: 60s`),
+    thêm watchdog không hoạt động `uploadIdleTimeoutMs` (60s) để phát hiện kết nối nửa mở và dọn sạch file
+    dở (ghi log `upload.timeout` không lộ token), bổ sung hook `preClose` + xử lý `SIGINT`/`SIGTERM` để hủy
+    upload dở và dọn sạch file khi dừng server, xả luồng part rỗng tránh treo busboy, cố định thư mục nhận
+    trong suốt phiên upload.
+  - Endpoint `GET`/`HEAD /api/files/:filename` bổ sung `ETag`, `Last-Modified`, `Cache-Control: private, no-cache`,
+    kiểm tra mạnh `If-Range` theo RFC 9110, đóng `fs.ReadStream` ngay khi client hủy tải giữa chừng và chặn chặt
+    tên file traversal (`../file` trả 400).
+  - Client `download-resume.ts` tự phát hiện đứt luồng hoặc kết thúc sớm thiếu byte để nối tiếp tự động qua
+    `Range` + `If-Range` (dùng header `Authorization: Bearer`, không đưa token vào URL) với exponential backoff,
+    tự reset tải sạch từ byte 0 nếu file trên PC thay đổi, và giải phóng bộ nhớ đệm ngay khi hủy/lỗi.
+- **UX kết nối, lỗi tiếng Việt & khôi phục sau reload**:
+  - Chuẩn hóa toàn bộ lỗi mạng và mã HTTP sang tiếng Việt dễ hiểu (`errors.ts`, không còn hiện lỗi trình duyệt
+    tiếng Anh kiểu `Failed to fetch` / `Load failed`).
+  - Khôi phục phiên sau reload (`session.ts`): nếu server đang tạm khởi động lại/mất mạng lúc tải lại trang PWA
+    mà vẫn có token, giữ nguyên phiên đã ghép đôi (cùng tên máy chủ & tab đang mở) để WebSocket tự nối lại thay
+    vì đá nhầm về màn hình ghép đôi; chỉ đăng xuất khi server xác nhận `401` hoặc `paired: false`.
+  - Hàng đợi upload tự tạm dừng các file đang chờ khi mất mạng (tránh lỗi dây chuyền), thêm nút **Gửi lại lỗi**,
+    cảnh báo `beforeunload` khi đang truyền file, hiển thị trạng thái đang gửi cho Instant Camera, và bỏ toast
+    ghép đôi lặp mỗi khi reload/reconnect.
+  - Trang `/desktop` thêm banner kết nối lại đồng nhất, cập nhật cài đặt/thu hồi theo thời gian thực qua WS,
+    hiển thị trạng thái `Đang nối` / `Ngoại tuyến` theo thời gian thực cho từng thiết bị (qua sự kiện WS `presence`
+    và ping/pong heartbeat phía server), không ghi đè ô nhập thư mục nhận khi người dùng đang gõ.
+- **Test mới**: thêm 10 test Vitest (`apps/server/test/v102.test.ts`), 8 test Vitest (`apps/server/test/v103.test.ts`),
+  11 test Vitest (`apps/server/test/v104.test.ts`: streaming 64 MB loopback + kiểm chứng SHA-256 & giới hạn JS heap,
+  watchdog `uploadIdleTimeoutMs`, `app.close` dọn file dở, hủy upload nhiều file dọn sạch cả 2 file, part rỗng không
+  treo, `HEAD`/`ETag`/`If-Range`/ngắt tải giữa chừng/chặn `../file`, `downloadResumable` nối tiếp + đổi file + abort
+  + không thử lại 401, WS `presence`/`revoke`, khôi phục phiên/tab sau reload, chuẩn hóa lỗi tiếng Việt) và 3 mục
+  smoke HTTP thật (`scripts/smoke-test.mjs`, gồm `HEAD + ETag` và `Range 206 + If-Range`) → tổng Vitest 66/66,
+  smoke 30/30.
 
 ### Fixed
 - Trang `/desktop` gửi clipboard không còn tự nhận lại sự kiện WebSocket `clipboard`
@@ -62,6 +87,8 @@ Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo** (khô
   trong hàng đợi upload của PWA.
 - Electron Tray (`apps/desktop/src/main.ts`) dùng backoff tăng dần khi thử kiểm tra
   trạng thái server lúc mới khởi động.
+- Service Worker (`apps/web/public/sw.js`) chỉ fallback về `/` với yêu cầu điều hướng
+  (`mode === 'navigate'`) thay vì trả HTML cho asset JS/CSS bị thiếu khi ngoại tuyến.
 
 ## [1.0.1] — 2026-12-22
 

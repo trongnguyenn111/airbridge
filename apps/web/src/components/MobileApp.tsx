@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
   api, auth, downloadFileWithProgress, downloadUrl, formatBytes, formatTime,
+  isNetworkError, isUnauthorizedError, toVietnameseError,
   TransferCancelledError, uploadCamera, uploadFile, wsUrl,
   type ClipItem, type FileItem, type RemoteAction, type Status, type WsEvent,
 } from '../api';
@@ -10,6 +11,7 @@ import {
 } from '../history';
 import { isExpiredPinError } from '../pairing';
 import { getPreviewKind } from '../preview';
+import { decideBootstrapSession, loadSavedMobileTab, saveMobileTab, type MobileTab } from '../session';
 import { matchDesktopShortcut } from '../shortcuts';
 import { formatEta, formatSpeed, matchesClipSearch, type TransferMetrics } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
@@ -18,7 +20,7 @@ import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 
-type Tab = 'send' | 'files' | 'clip' | 'link' | 'remote';
+type Tab = MobileTab;
 type UploadState = 'queued' | 'uploading' | 'done' | 'cancelled' | 'error';
 
 interface UploadJob {
@@ -43,6 +45,7 @@ interface DownloadJob {
   etaSec: number | null;
   state: 'downloading' | 'done' | 'cancelled' | 'error';
   error?: string;
+  statusNote?: string;
 }
 
 const LARGE_BLOB_WARN_BYTES = 250 * 1024 * 1024;
@@ -57,10 +60,19 @@ const TABS: { id: Tab; icon: string; label: string }[] = [
 
 export default function MobileApp() {
   const toast = useToast();
-  const [status, setStatus] = useState<Status | null>(null);
+  const [status, setStatus] = useState<Status | null>(() =>
+    auth.token
+      ? {
+          paired: true,
+          deviceName: auth.deviceName ?? undefined,
+          serverName: auth.serverName ?? undefined,
+        }
+      : null,
+  );
   const [paired, setPaired] = useState<boolean | null>(null); // null = đang kiểm tra
+  const [sessionNotice, setSessionNotice] = useState('');
   const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
-  const [tab, setTab] = useState<Tab>('send');
+  const [tab, setTab] = useState<Tab>(() => loadSavedMobileTab());
 
   const [pin, setPin] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
   const [deviceName, setDeviceName] = useState(auth.deviceName ?? 'iPhone');
@@ -68,6 +80,8 @@ export default function MobileApp() {
   const [pairError, setPairError] = useState('');
 
   const [jobs, setJobs] = useState<UploadJob[]>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [cameraUploading, setCameraUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const [filesError, setFilesError] = useState('');
@@ -84,6 +98,8 @@ export default function MobileApp() {
   const jobFilesRef = useRef<Map<number, File>>(new Map());
   const pendingQueueRef = useRef<number[]>([]);
   const queueRunningRef = useRef(false);
+  const queuePausedRef = useRef(false);
+  const processQueueRef = useRef<() => Promise<void>>(async () => {});
   const activeUploadAbortRef = useRef<{ jobId: number; controller: AbortController } | null>(null);
   const downloadAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
@@ -112,15 +128,44 @@ export default function MobileApp() {
     toast('Đã xóa lịch sử truyền', 'ok');
   }, [toast]);
 
+  const handleAuthLoss = useCallback(
+    (reason = 'Thiết bị đã bị thu hồi ghép đôi trên PC. Hãy ghép đôi lại bằng mã PIN mới.') => {
+      activeUploadAbortRef.current?.controller.abort();
+      for (const ctrl of downloadAbortsRef.current.values()) ctrl.abort();
+      downloadAbortsRef.current.clear();
+      pendingQueueRef.current.length = 0;
+      queuePausedRef.current = false;
+      setQueuePaused(false);
+      setPreviewFile(null);
+      auth.clear();
+      setPaired(false);
+      setStatus(null);
+      setSessionNotice(reason);
+      toast(reason, 'error');
+    },
+    [toast],
+  );
+
   const loadFiles = useCallback(async () => {
     try { setFiles(await api.files()); setFilesError(''); }
-    catch (e) { setFilesError(e instanceof Error ? e.message : 'Không tải được danh sách file'); }
-  }, []);
+    catch (e) {
+      if (isUnauthorizedError(e)) {
+        handleAuthLoss(toVietnameseError(e));
+        return;
+      }
+      setFilesError(toVietnameseError(e, 'Không tải được danh sách file'));
+    }
+  }, [handleAuthLoss]);
 
   const loadClip = useCallback(async () => {
     try { setClipItems((await api.clipboard()).items ?? []); }
-    catch { /* giữ lịch sử cũ, toast ở thao tác gửi */ }
-  }, []);
+    catch (e) {
+      if (isUnauthorizedError(e)) {
+        handleAuthLoss(toVietnameseError(e));
+      }
+      /* giữ lịch sử cũ với lỗi mạng tạm */
+    }
+  }, [handleAuthLoss]);
 
   const copyText = useCallback(async (text: string) => {
     try {
@@ -171,6 +216,7 @@ export default function MobileApp() {
   }, [paired, previewFile, tab]);
 
   useEffect(() => {
+    saveMobileTab(tab);
     if (tab === 'clip' && pendingFocusClipSearchRef.current) {
       pendingFocusClipSearchRef.current = false;
       clipSearchRef.current?.focus();
@@ -178,13 +224,56 @@ export default function MobileApp() {
     }
   }, [tab]);
 
-  // Kiểm tra phiên ghép đôi khi mở app.
+  // Kiểm tra phiên ghép đôi khi mở/reload app:
+  // nếu PC đang tạm mất kết nối nhưng vẫn có token, giữ phiên để WebSocket tự nối lại.
   useEffect(() => {
-    if (!auth.token) { setPaired(false); return; }
+    const hasToken = Boolean(auth.token);
+    if (!hasToken) { setPaired(false); return; }
+    let cancelled = false;
     api.status()
-      .then((s) => { setStatus(s); setPaired(Boolean(s.paired)); if (!s.paired) auth.clear(); })
-      .catch(() => setPaired(false));
+      .then((s) => {
+        if (cancelled) return;
+        const decision = decideBootstrapSession(true, { ok: true, status: s });
+        if (decision.clearAuth) auth.clear();
+        if (decision.status) {
+          setStatus(decision.status);
+          auth.saveServerName(decision.status.serverName);
+        } else {
+          setStatus(null);
+        }
+        if (decision.notice) setSessionNotice(decision.notice);
+        setPaired(decision.paired);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const decision = decideBootstrapSession(true, { ok: false, error: err });
+        if (decision.clearAuth) {
+          auth.clear();
+          setStatus(null);
+        }
+        if (decision.notice) setSessionNotice(decision.notice);
+        setPaired(decision.paired);
+      });
+    return () => { cancelled = true; };
   }, []);
+
+  // Cảnh báo nếu người dùng sắp reload/đóng tab khi đang gửi hoặc tải file.
+  const hasActiveTransfer = useMemo(
+    () =>
+      cameraUploading ||
+      jobs.some((j) => j.state === 'uploading') ||
+      Object.values(downloads).some((d) => d.state === 'downloading'),
+    [cameraUploading, jobs, downloads],
+  );
+  useEffect(() => {
+    if (!hasActiveTransfer) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasActiveTransfer]);
 
   // Hủy truyền file đang chạy nếu rời trang.
   useEffect(() => {
@@ -202,22 +291,38 @@ export default function MobileApp() {
     const handle = createReconnectingWs({
       getUrl: wsUrl,
       onStatus: setWsStatus,
-      onOpen: () => {
+      onOpen: ({ reconnected }) => {
+        api.status()
+          .then((s) => {
+            if (!s.paired) {
+              handleAuthLoss('Phiên ghép đôi đã bị thu hồi trên PC. Hãy ghép đôi lại bằng mã PIN mới.');
+              return;
+            }
+            setStatus(s);
+            auth.saveServerName(s.serverName);
+          })
+          .catch((err: unknown) => {
+            if (isUnauthorizedError(err)) handleAuthLoss(toVietnameseError(err));
+          });
         void loadFiles();
         void loadClip();
+        if (reconnected) {
+          toast('🟢 Đã nối lại kết nối với máy tính', 'ok');
+          if (queuePausedRef.current && pendingQueueRef.current.length > 0) {
+            queuePausedRef.current = false;
+            setQueuePaused(false);
+            void processQueueRef.current();
+          }
+        }
       },
       onUnauthorized: () => {
-        auth.clear();
-        setPaired(false);
-        setStatus(null);
-        toast('Thiết bị đã bị thu hồi ghép đôi trên PC', 'error');
+        handleAuthLoss('Thiết bị đã bị thu hồi ghép đôi trên PC. Hãy ghép đôi lại bằng mã PIN mới.');
       },
       onMessage: (raw) => {
         let msg: WsEvent;
         try { msg = JSON.parse(raw) as WsEvent; } catch { return; }
         if (msg.type === 'revoke') {
-          auth.clear(); setPaired(false); setStatus(null);
-          toast('Thiết bị đã bị thu hồi ghép đôi trên PC', 'error');
+          handleAuthLoss('Thiết bị đã bị thu hồi ghép đôi trên PC. Hãy ghép đôi lại bằng mã PIN mới.');
         } else if (msg.type === 'clipboard') {
           const text = String(msg.item?.text ?? '');
           const from = msg.item?.from ? String(msg.item.from) : 'máy tính';
@@ -237,8 +342,12 @@ export default function MobileApp() {
         } else if (msg.type === 'upload') {
           toast(`📥 PC vừa nhận file: ${String(msg.file?.name ?? '')}`, 'ok');
           void loadFiles();
+        } else if (msg.type === 'settings' && msg.settings) {
+          if (msg.settings.remoteEnabled) setRemoteError('');
         } else if (msg.type === 'pairing') {
-          toast('🔗 Có thiết bị vừa ghép đôi', 'ok');
+          // Server gửi xác nhận pairing cho chính thiết bị vừa mở WS: không báo toast lặp khi reload/nối lại.
+          if (msg.device?.id && msg.device.id === auth.deviceId) return;
+          toast(`🔗 Thiết bị mới vừa ghép đôi: ${msg.device?.name ?? 'thiết bị khác'}`, 'ok');
         }
       },
     });
@@ -247,7 +356,7 @@ export default function MobileApp() {
       handle.close();
       wsRef.current = null;
     };
-  }, [paired, loadClip, loadFiles, copyText, toast]);
+  }, [paired, loadClip, loadFiles, copyText, handleAuthLoss, toast]);
 
   useEffect(() => {
     if (!paired) return;
@@ -257,16 +366,18 @@ export default function MobileApp() {
 
   async function onPair(e: FormEvent) {
     e.preventDefault();
-    setPairError(''); setPairing(true);
+    setPairError(''); setSessionNotice(''); setPairing(true);
     try {
       const { token, deviceId } = await api.pair(pin, deviceName.trim());
       auth.save(token, deviceId, deviceName.trim());
       window.history.replaceState(null, '', location.pathname); // xoá ?pair= khỏi thanh địa chỉ
-      setStatus(await api.status().catch(() => ({ paired: true, deviceName: deviceName.trim() })));
+      const nextStatus: Status = await api.status().catch(() => ({ paired: true, deviceName: deviceName.trim() }));
+      setStatus(nextStatus);
+      auth.saveServerName(nextStatus.serverName);
       setPaired(true);
       toast('Ghép đôi thành công 🎉', 'ok');
     } catch (err) {
-      setPairError(err instanceof Error ? err.message : 'Ghép đôi thất bại, kiểm tra lại PIN');
+      setPairError(toVietnameseError(err, 'Ghép đôi thất bại, kiểm tra lại PIN'));
     } finally { setPairing(false); }
   }
 
@@ -281,10 +392,10 @@ export default function MobileApp() {
   }, []);
 
   const processQueue = useCallback(async () => {
-    if (queueRunningRef.current) return;
+    if (queueRunningRef.current || queuePausedRef.current) return;
     queueRunningRef.current = true;
     try {
-      while (pendingQueueRef.current.length > 0) {
+      while (pendingQueueRef.current.length > 0 && !queuePausedRef.current) {
         const jobId = pendingQueueRef.current.shift()!;
         const file = jobFilesRef.current.get(jobId);
         if (!file) continue;
@@ -341,8 +452,20 @@ export default function MobileApp() {
             );
             recordTransfer(file.name, 'upload', file.size, 'cancelled');
             toast(`Đã hủy gửi ${file.name} (server dọn file dở)`, 'info');
+          } else if (isUnauthorizedError(err)) {
+            const message = toVietnameseError(err);
+            setJobs((prev) =>
+              prev.map((x) =>
+                x.id === jobId
+                  ? { ...x, state: 'error', speedBps: 0, etaSec: null, error: message }
+                  : x,
+              ),
+            );
+            recordTransfer(file.name, 'upload', file.size, 'error');
+            handleAuthLoss(message);
+            break;
           } else {
-            const message = err instanceof Error ? err.message : 'Tải lên thất bại';
+            const message = toVietnameseError(err, 'Tải lên thất bại', 'upload');
             setJobs((prev) =>
               prev.map((x) =>
                 x.id === jobId
@@ -352,6 +475,12 @@ export default function MobileApp() {
             );
             recordTransfer(file.name, 'upload', file.size, 'error');
             toast(`Gửi ${file.name} thất bại: ${message}`, 'error');
+            // Mất kết nối khi còn file chờ phía sau: tạm dừng hàng đợi để tránh làm lỗi dây chuyền toàn bộ.
+            if (isNetworkError(err) && pendingQueueRef.current.length > 0) {
+              queuePausedRef.current = true;
+              setQueuePaused(true);
+              break;
+            }
           }
         } finally {
           if (activeUploadAbortRef.current?.jobId === jobId) {
@@ -363,11 +492,17 @@ export default function MobileApp() {
       queueRunningRef.current = false;
       void loadFiles();
     }
-  }, [loadFiles, recordTransfer, toast, updateJobProgress]);
+  }, [handleAuthLoss, loadFiles, recordTransfer, toast, updateJobProgress]);
+
+  useEffect(() => {
+    processQueueRef.current = processQueue;
+  }, [processQueue]);
 
   function sendFiles(list: FileList | File[]) {
     const chosen = [...list];
     if (!chosen.length) return;
+    queuePausedRef.current = false;
+    setQueuePaused(false);
     const newJobs: UploadJob[] = chosen.map((f) => {
       const id = ++jobSeq.current;
       jobFilesRef.current.set(id, f);
@@ -387,6 +522,33 @@ export default function MobileApp() {
     void processQueue();
   }
 
+  function resumePausedQueue() {
+    queuePausedRef.current = false;
+    setQueuePaused(false);
+    void processQueue();
+  }
+
+  function retryAllFailedJobs() {
+    const failedIds = jobs
+      .filter((j) => j.state === 'error' && jobFilesRef.current.has(j.id))
+      .map((j) => j.id);
+    if (failedIds.length === 0) return;
+    queuePausedRef.current = false;
+    setQueuePaused(false);
+    for (const id of failedIds) {
+      if (!pendingQueueRef.current.includes(id)) pendingQueueRef.current.push(id);
+    }
+    const idSet = new Set(failedIds);
+    setJobs((prev) =>
+      prev.map((x) =>
+        idSet.has(x.id)
+          ? { ...x, state: 'queued', loaded: 0, pct: 0, speedBps: 0, etaSec: null, error: undefined, warning: undefined }
+          : x,
+      ),
+    );
+    void processQueue();
+  }
+
   function cancelUploadJob(jobId: number) {
     if (activeUploadAbortRef.current?.jobId === jobId) {
       activeUploadAbortRef.current.controller.abort();
@@ -398,6 +560,10 @@ export default function MobileApp() {
       const queuedFile = jobFilesRef.current.get(jobId);
       if (queuedFile) recordTransfer(queuedFile.name, 'upload', queuedFile.size, 'cancelled');
     }
+    if (pendingQueueRef.current.length === 0) {
+      queuePausedRef.current = false;
+      setQueuePaused(false);
+    }
     setJobs((prev) =>
       prev.map((x) =>
         x.id === jobId && x.state === 'queued'
@@ -408,6 +574,8 @@ export default function MobileApp() {
   }
 
   function cancelAllUploads() {
+    queuePausedRef.current = false;
+    setQueuePaused(false);
     const queuedIds = new Set(pendingQueueRef.current.splice(0, pendingQueueRef.current.length));
     for (const id of queuedIds) {
       const queuedFile = jobFilesRef.current.get(id);
@@ -423,7 +591,9 @@ export default function MobileApp() {
 
   function retryUploadJob(jobId: number) {
     if (!jobFilesRef.current.has(jobId)) return;
-    pendingQueueRef.current.push(jobId);
+    queuePausedRef.current = false;
+    setQueuePaused(false);
+    if (!pendingQueueRef.current.includes(jobId)) pendingQueueRef.current.push(jobId);
     setJobs((prev) =>
       prev.map((x) =>
         x.id === jobId
@@ -456,7 +626,7 @@ export default function MobileApp() {
     }));
 
     try {
-      await downloadFileWithProgress(
+      const { resumedCount } = await downloadFileWithProgress(
         f.name,
         f.size,
         (m) => {
@@ -469,6 +639,7 @@ export default function MobileApp() {
               speedBps: m.speedBps,
               etaSec: m.etaSec,
               state: 'downloading',
+              statusNote: m.statusNote,
             },
           }));
         },
@@ -483,10 +654,16 @@ export default function MobileApp() {
           speedBps: prev[f.name]?.speedBps ?? 0,
           etaSec: 0,
           state: 'done',
+          statusNote: undefined,
         },
       }));
       recordTransfer(f.name, 'download', f.size, 'done');
-      toast(`Đã tải xong ${f.name}`, 'ok');
+      toast(
+        resumedCount > 0
+          ? `Đã tải xong ${f.name} (tự nối tiếp thành công sau khi đứt mạng)`
+          : `Đã tải xong ${f.name}`,
+        'ok',
+      );
     } catch (err) {
       if (err instanceof TransferCancelledError) {
         setDownloads((prev) => ({
@@ -502,8 +679,10 @@ export default function MobileApp() {
         }));
         recordTransfer(f.name, 'download', f.size, 'cancelled');
         toast(`Đã hủy tải ${f.name}`, 'info');
+      } else if (isUnauthorizedError(err)) {
+        handleAuthLoss(toVietnameseError(err));
       } else {
-        const message = err instanceof Error ? err.message : 'Tải xuống thất bại';
+        const message = toVietnameseError(err, 'Tải xuống thất bại', 'download');
         setDownloads((prev) => ({
           ...prev,
           [f.name]: {
@@ -559,7 +738,10 @@ export default function MobileApp() {
     try {
       await api.sendClipboard(clipText);
       setClipText(''); toast('Đã gửi văn bản sang PC', 'ok'); void loadClip();
-    } catch (e) { toast(e instanceof Error ? e.message : 'Gửi thất bại', 'error'); }
+    } catch (e) {
+      if (isUnauthorizedError(e)) { handleAuthLoss(toVietnameseError(e)); return; }
+      toast(toVietnameseError(e, 'Gửi thất bại'), 'error');
+    }
   }
 
   async function onOpenLink(e: FormEvent) {
@@ -568,7 +750,10 @@ export default function MobileApp() {
     try {
       await api.openLink(url);
       toast('Đã mở link trên PC 🌐', 'ok'); setLinkUrl('');
-    } catch (err) { toast(err instanceof Error ? err.message : 'Không mở được link', 'error'); }
+    } catch (err) {
+      if (isUnauthorizedError(err)) { handleAuthLoss(toVietnameseError(err)); return; }
+      toast(toVietnameseError(err, 'Không mở được link'), 'error');
+    }
   }
 
   const queueStats = useMemo(() => {
@@ -602,6 +787,7 @@ export default function MobileApp() {
           status={wsStatus}
           onReconnect={() => wsRef.current?.reconnectNow()}
           unpairedLabel={paired === null ? 'Đang kiểm tra…' : !paired ? 'Chưa ghép đôi' : undefined}
+          hideRetryButton={Boolean(paired && (wsStatus.state === 'reconnecting' || wsStatus.state === 'offline'))}
         />
       </header>
 
@@ -644,6 +830,11 @@ export default function MobileApp() {
             </span>
           </div>
           <h2 className="mt-3 text-2xl font-bold">Ghép đôi với máy tính</h2>
+          {sessionNotice && (
+            <div role="status" className="mt-3 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
+              ℹ️ {sessionNotice}
+            </div>
+          )}
           <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
             {pin
               ? 'Mã PIN đã được điền sẵn từ mã QR. Kiểm tra tên thiết bị rồi bấm Ghép đôi trước khi PIN hết hạn (60 giây).'
@@ -764,7 +955,8 @@ export default function MobileApp() {
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
-                  if (!file) return;
+                  if (!file || cameraUploading) return;
+                  setCameraUploading(true);
                   void uploadCamera(file)
                     .then((savedFiles) => {
                       const convError = savedFiles.find((f) => f.conversionError);
@@ -774,15 +966,33 @@ export default function MobileApp() {
                     })
                     .catch((err) => {
                       recordTransfer(file.name, 'upload', file.size, 'error');
-                      toast(err instanceof Error ? err.message : 'Gửi ảnh thất bại', 'error');
-                    });
+                      if (isUnauthorizedError(err)) {
+                        handleAuthLoss(toVietnameseError(err));
+                        return;
+                      }
+                      toast(toVietnameseError(err, 'Gửi ảnh thất bại', 'upload'), 'error');
+                    })
+                    .finally(() => setCameraUploading(false));
                 }} />
-              <button className="btn-soft mt-3 w-full" onClick={() => cameraInput.current?.click()}>
-                📸 Chụp gửi thẳng lên PC (Instant Camera)
+              <button className="btn-soft mt-3 w-full" disabled={cameraUploading} onClick={() => cameraInput.current?.click()}>
+                {cameraUploading ? '📸 Đang gửi ảnh vừa chụp lên PC…' : '📸 Chụp gửi thẳng lên PC (Instant Camera)'}
               </button>
               <p className="mt-3 text-xs text-slate-500">
                 Ảnh HEIC được tự chuyển thêm bản JPG trên PC (tắt/bật trong Cài đặt trên PC), file gốc vẫn giữ.
               </p>
+
+              {queuePaused && queueStats.queued > 0 && (
+                <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-100">
+                  <span>⏸️ Hàng đợi tạm dừng vì mất kết nối — sẽ tự tiếp tục {queueStats.queued} file đang chờ khi nối lại với PC.</span>
+                  <button
+                    type="button"
+                    onClick={resumePausedQueue}
+                    className="rounded-xl border border-amber-300/40 bg-amber-400/20 px-3 py-1 font-semibold text-amber-50 transition hover:bg-amber-400/30 active:scale-95"
+                  >
+                    ▶ Tiếp tục
+                  </button>
+                </div>
+              )}
 
               {jobs.length > 0 && (
                 <div className="mt-5">
@@ -796,6 +1006,15 @@ export default function MobileApp() {
                       {queueStats.error > 0 && ` · ${queueStats.error} lỗi`}
                     </span>
                     <div className="flex items-center gap-1.5">
+                      {queueStats.error > 0 && (
+                        <button
+                          type="button"
+                          onClick={retryAllFailedJobs}
+                          className="rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/25"
+                        >
+                          ↻ Gửi lại lỗi
+                        </button>
+                      )}
                       {(queueStats.uploading > 0 || queueStats.queued > 0) && (
                         <button
                           type="button"
@@ -1016,8 +1235,8 @@ export default function MobileApp() {
                                     : `❌ ${dl.error ?? 'Tải xuống thất bại'}`}
                             </span>
                             {dl.state === 'downloading' && (
-                              <span className="text-sky-200">
-                                {formatSpeed(dl.speedBps)} · {formatEta(dl.etaSec)}
+                              <span className={dl.statusNote ? 'text-amber-200' : 'text-sky-200'}>
+                                {dl.statusNote ?? `${formatSpeed(dl.speedBps)} · ${formatEta(dl.etaSec)}`}
                               </span>
                             )}
                           </div>
@@ -1043,7 +1262,10 @@ export default function MobileApp() {
                 <button className="btn-ghost" onClick={() => void loadClip()}>↻ Làm mới</button>
                 <button className="btn-ghost" onClick={() => void (async () => {
                   try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard từ PC' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
-                  catch (e) { toast(e instanceof Error ? e.message : 'Không kéo được clipboard PC', 'error'); }
+                  catch (e) {
+                    if (isUnauthorizedError(e)) { handleAuthLoss(toVietnameseError(e)); return; }
+                    toast(toVietnameseError(e, 'Không kéo được clipboard PC'), 'error');
+                  }
                 })()}>⬇ Kéo từ PC</button>
               </div>
               <p className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
@@ -1160,7 +1382,10 @@ export default function MobileApp() {
                   <button key={action} className="btn-soft flex flex-col items-center gap-1 py-3.5"
                     onClick={() => void (async () => {
                       try { await api.remote(action); setRemoteError(''); }
-                      catch (e) { setRemoteError(e instanceof Error ? e.message : 'Điều khiển thất bại'); }
+                      catch (e) {
+                        if (isUnauthorizedError(e)) { handleAuthLoss(toVietnameseError(e)); return; }
+                        setRemoteError(toVietnameseError(e, 'Điều khiển thất bại'));
+                      }
                     })()}>
                     <span className="text-xl">{icon}</span><span className="text-xs">{label}</span>
                   </button>
@@ -1171,7 +1396,10 @@ export default function MobileApp() {
                   if (!window.confirm('Khóa máy tính ngay?')) return;
                   void (async () => {
                     try { await api.remote('lock'); setRemoteError(''); toast('🔒 Đã khóa máy tính', 'ok'); }
-                    catch (e) { setRemoteError(e instanceof Error ? e.message : 'Khóa máy thất bại'); }
+                    catch (e) {
+                      if (isUnauthorizedError(e)) { handleAuthLoss(toVietnameseError(e)); return; }
+                      setRemoteError(toVietnameseError(e, 'Khóa máy thất bại'));
+                    }
                   })();
                 }}>
                 🔒 Khóa máy tính
@@ -1197,6 +1425,7 @@ export default function MobileApp() {
           void startDownload(f);
         }}
         onCopyText={(t) => void copyText(t)}
+        onUnauthorized={(msg) => handleAuthLoss(msg)}
       />
 
       <footer className="mt-6 space-y-1 text-center text-xs text-slate-500">

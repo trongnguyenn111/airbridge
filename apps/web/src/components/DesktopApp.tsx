@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  api, desktopWsUrl, formatTime,
+  api, desktopWsUrl, formatTime, toVietnameseError,
   type ClipItem, type Device, type PairingCreate, type SettingsInfo, type WsEvent,
 } from '../api';
 import {
@@ -14,7 +14,7 @@ import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
-import WsStatusBadge from './WsStatusBadge';
+import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 
 function pairUrl(data: PairingCreate): string {
   const base = data.pairUrl || data.url || data.lanUrl || `${location.origin}/`;
@@ -38,6 +38,7 @@ export default function DesktopApp() {
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
   const [settingsInfo, setSettingsInfo] = useState<SettingsInfo | null>(null);
+  const [settingsError, setSettingsError] = useState('');
   const [downloadDirInput, setDownloadDirInput] = useState('');
   const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
 
@@ -45,6 +46,9 @@ export default function DesktopApp() {
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
   const clipSearchRef = useRef<HTMLInputElement>(null);
   const qrCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const downloadDirDirtyRef = useRef(false);
+
+  const retryWaitSec = useRetryCountdown(wsStatus.state === 'reconnecting' ? wsStatus.nextRetryAt : null);
 
   const handleClearHistory = useCallback(() => {
     if (!window.confirm('Xóa toàn bộ lịch sử truyền gần đây trên trình duyệt này?')) return;
@@ -53,22 +57,36 @@ export default function DesktopApp() {
     toast('Đã xóa lịch sử truyền', 'ok');
   }, [toast]);
 
-  const loadSettings = useCallback(async () => {
+  const loadSettings = useCallback(async (forceSyncInput = false) => {
     try {
       const info = await api.settings();
       setSettingsInfo(info);
-      setDownloadDirInput(info.settings.downloadDir);
-    } catch { /* trang không phải localhost */ }
+      setSettingsError('');
+      if (info.serverName) setServerName(info.serverName);
+      if (forceSyncInput || !downloadDirDirtyRef.current) {
+        setDownloadDirInput(info.settings.downloadDir);
+        downloadDirDirtyRef.current = false;
+      }
+    } catch (e) {
+      setSettingsError(
+        toVietnameseError(e, 'Không tải được cài đặt (trang Cài đặt chỉ dùng trên chính máy tính).'),
+      );
+    }
   }, []);
 
   async function patchSettings(patch: Partial<SettingsInfo['settings']>, okMsg: string) {
     try {
       const info = await api.updateSettings(patch);
       setSettingsInfo((prev) => (prev ? { ...prev, ...info } : info));
+      setSettingsError('');
+      if ('downloadDir' in patch) {
+        setDownloadDirInput(info.settings.downloadDir);
+        downloadDirDirtyRef.current = false;
+      }
       toast(okMsg, 'ok');
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Không lưu được cài đặt', 'error');
-      void loadSettings();
+      toast(toVietnameseError(e, 'Không lưu được cài đặt'), 'error');
+      void loadSettings(true);
     }
   }
 
@@ -78,7 +96,7 @@ export default function DesktopApp() {
 
   const loadDevices = useCallback(async () => {
     try { setDevices(await api.devices()); setDevicesError(''); }
-    catch (e) { setDevicesError(e instanceof Error ? e.message : 'Không tải được danh sách thiết bị'); }
+    catch (e) { setDevicesError(toVietnameseError(e, 'Không tải được danh sách thiết bị')); }
   }, []);
 
   const copyText = useCallback(async (text: string) => {
@@ -127,10 +145,14 @@ export default function DesktopApp() {
     const handle = createReconnectingWs({
       getUrl: desktopWsUrl,
       onStatus: setWsStatus,
-      onOpen: () => {
+      onOpen: ({ reconnected }) => {
+        api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
         void loadDevices();
         void loadClip();
         void loadSettings();
+        if (reconnected) {
+          toast('🟢 Đã nối lại kết nối với máy chủ AirBridge', 'ok');
+        }
       },
       onUnauthorized: () => {
         toast('Trang desktop chỉ hoạt động trên chính máy tính chạy AirBridge (localhost)', 'error');
@@ -162,6 +184,21 @@ export default function DesktopApp() {
           setQr('');
           setQrLightboxOpen(false);
           void loadDevices();
+        } else if (msg.type === 'presence' && msg.deviceId) {
+          setDevices((prev) =>
+            prev
+              ? prev.map((d) =>
+                  (d.id ?? d.deviceId) === msg.deviceId
+                    ? { ...d, online: Boolean(msg.online), lastSeenAt: new Date().toISOString() }
+                    : d,
+                )
+              : prev,
+          );
+        } else if (msg.type === 'revoke') {
+          toast('Một thiết bị vừa hủy ghép đôi', 'info');
+          void loadDevices();
+        } else if (msg.type === 'settings' && msg.settings) {
+          void loadSettings();
         } else if (msg.type === 'clipboard') {
           const text = msg.item?.text ?? '';
           const preview = text.length > 70 ? `${text.slice(0, 70)}…` : text;
@@ -242,7 +279,10 @@ export default function DesktopApp() {
       }));
       toast('Đã tạo mã PIN ghép đôi', 'ok');
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Không tạo được PIN (trang này chỉ dùng trên chính máy tính)', 'error');
+      toast(
+        toVietnameseError(e, 'Không tạo được PIN (trang này chỉ dùng trên chính máy tính)'),
+        'error',
+      );
     } finally { setCreating(false); }
   }
 
@@ -255,7 +295,7 @@ export default function DesktopApp() {
       await api.revokeDevice(id);
       toast(`Đã thu hồi ${name}`, 'ok');
       void loadDevices();
-    } catch (e) { toast(e instanceof Error ? e.message : 'Thu hồi thất bại', 'error'); }
+    } catch (e) { toast(toVietnameseError(e, 'Thu hồi thất bại'), 'error'); }
   }
 
   const filteredClipItems = useMemo(
@@ -301,10 +341,36 @@ export default function DesktopApp() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <WsStatusBadge status={wsStatus} onReconnect={() => wsRef.current?.reconnectNow()} />
+          <WsStatusBadge
+            status={wsStatus}
+            onReconnect={() => wsRef.current?.reconnectNow()}
+            hideRetryButton={wsStatus.state === 'reconnecting' || wsStatus.state === 'offline'}
+          />
           <a href="/" className="btn-soft text-sm">Mở giao diện điện thoại →</a>
         </div>
       </header>
+
+      {(wsStatus.state === 'reconnecting' || wsStatus.state === 'offline') && (
+        <div
+          role="status"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-3 text-xs text-amber-100"
+        >
+          <span>
+            {wsStatus.state === 'offline'
+              ? '⚠️ Mất kết nối mạng — sẽ tự nối lại với máy chủ AirBridge khi sẵn sàng.'
+              : retryWaitSec !== null && retryWaitSec > 0
+                ? `⚠️ Mất kết nối tới máy chủ AirBridge trên máy tính — tự nối lại sau ${retryWaitSec}s (lần ${wsStatus.attempt}).`
+                : `⚠️ Đang thử nối lại tới máy chủ AirBridge (lần ${wsStatus.attempt})…`}
+          </span>
+          <button
+            type="button"
+            onClick={() => wsRef.current?.reconnectNow()}
+            className="rounded-xl border border-amber-300/40 bg-amber-400/20 px-3 py-1 font-semibold text-amber-50 transition hover:bg-amber-400/30 active:scale-95"
+          >
+            Nối lại ngay
+          </button>
+        </div>
+      )}
 
       <div className="mt-5 grid gap-5 md:grid-cols-2">
         <section className="glass rounded-[2rem] p-6">
@@ -472,7 +538,16 @@ export default function DesktopApp() {
                     <span className="flex items-center gap-2 font-medium">
                       <span className="truncate">{d.deviceName ?? d.name ?? 'Thiết bị'}</span>
                       {d.online !== undefined && (
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${d.online ? 'dot-live bg-emerald-400' : 'bg-slate-500'}`} />
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                            d.online
+                              ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
+                              : 'border-white/10 bg-white/5 text-slate-400'
+                          }`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${d.online ? 'dot-live bg-emerald-400' : 'bg-slate-500'}`} />
+                          {d.online ? 'Đang nối' : 'Ngoại tuyến'}
+                        </span>
                       )}
                     </span>
                     <span className="block text-xs text-slate-400">
@@ -505,12 +580,12 @@ export default function DesktopApp() {
           <div className="mt-3 flex flex-wrap gap-2.5">
             <button className="btn-primary flex-1" disabled={!clipText.trim()} onClick={() => void (async () => {
               try { await api.sendClipboard(clipText); setClipText(''); toast('Đã gửi sang iPhone', 'ok'); void loadClip(); }
-              catch (e) { toast(e instanceof Error ? e.message : 'Gửi thất bại', 'error'); }
+              catch (e) { toast(toVietnameseError(e, 'Gửi thất bại'), 'error'); }
             })()}>Gửi sang iPhone</button>
             <button className="btn-soft" onClick={() => void quickPaste()}>📋 Dán nhanh</button>
             <button className="btn-ghost" onClick={() => void (async () => {
               try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard PC vào lịch sử' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
-              catch (e) { toast(e instanceof Error ? e.message : 'Không đọc được clipboard PC', 'error'); }
+              catch (e) { toast(toVietnameseError(e, 'Không đọc được clipboard PC'), 'error'); }
             })()}>⬇ Kéo clipboard PC</button>
           </div>
 
@@ -589,9 +664,22 @@ export default function DesktopApp() {
       </div>
 
       <section className="glass mt-5 rounded-[2rem] p-6">
-        <h2 className="text-xl font-bold">⚙️ Cài đặt</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xl font-bold">⚙️ Cài đặt</h2>
+          {!settingsInfo && settingsError && (
+            <button type="button" className="btn-soft !px-3 !py-1.5 text-xs" onClick={() => void loadSettings(true)}>
+              ↻ Thử lại
+            </button>
+          )}
+        </div>
         {!settingsInfo ? (
-          <p className="mt-3 text-sm text-slate-400">Đang tải cài đặt… (trang Cài đặt chỉ dùng trên chính máy tính)</p>
+          settingsError ? (
+            <p role="alert" className="mt-3 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+              {settingsError}
+            </p>
+          ) : (
+            <p className="mt-3 text-sm text-slate-400">Đang tải cài đặt… (trang Cài đặt chỉ dùng trên chính máy tính)</p>
+          )
         ) : (
           <div className="mt-4 space-y-5">
             <label className="flex items-start justify-between gap-4">
@@ -620,13 +708,16 @@ export default function DesktopApp() {
               </p>
               <div className="flex flex-wrap gap-2.5">
                 <input id="download-dir" className="field min-w-0 flex-1" placeholder="Ví dụ: D:\AirBridge"
-                  value={downloadDirInput} onChange={(e) => setDownloadDirInput(e.target.value)} />
+                  value={downloadDirInput} onChange={(e) => {
+                    downloadDirDirtyRef.current = true;
+                    setDownloadDirInput(e.target.value);
+                  }} />
                 <button className="btn-primary" onClick={() => void patchSettings({ downloadDir: downloadDirInput.trim() }, 'Đã đổi thư mục nhận file')}>
                   Lưu thư mục
                 </button>
                 <button className="btn-soft" onClick={() => void (async () => {
                   try { await api.openFolder(); }
-                  catch (e) { toast(e instanceof Error ? e.message : 'Không mở được thư mục', 'error'); }
+                  catch (e) { toast(toVietnameseError(e, 'Không mở được thư mục'), 'error'); }
                 })()}>Mở thư mục nhận</button>
               </div>
             </div>

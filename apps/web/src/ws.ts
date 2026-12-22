@@ -16,9 +16,11 @@ export interface ReconnectingWsOptions {
   getUrl: () => string;
   onMessage: (rawData: string) => void;
   onStatus: (status: WsConnStatus) => void;
-  onOpen?: () => void;
+  onOpen?: (info: { reconnected: boolean }) => void;
   onUnauthorized?: () => void;
   backoff?: BackoffOptions;
+  /** Giới hạn thời gian chờ thiết lập kết nối WS trước khi đóng thử lại (mặc định 10s). */
+  connectTimeoutMs?: number;
 }
 
 export interface ReconnectingWsHandle {
@@ -29,9 +31,12 @@ export interface ReconnectingWsHandle {
 export function createReconnectingWs(options: ReconnectingWsOptions): ReconnectingWsHandle {
   let currentWs: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   let attempt = 0;
+  let hasConnectedOnce = false;
   let lastState: WsConnState = 'connecting';
+  const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
 
   const emit = (state: WsConnState, nextRetryAt: number | null) => {
     lastState = state;
@@ -45,14 +50,22 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
     }
   };
 
+  const clearConnectTimer = () => {
+    if (connectTimer !== null) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+  };
+
   const connect = () => {
     if (disposed) return;
     clearRetry();
+    clearConnectTimer();
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       emit('offline', null);
       return;
     }
-    emit(attempt === 0 ? 'connecting' : 'reconnecting', null);
+    emit(attempt === 0 && !hasConnectedOnce ? 'connecting' : 'reconnecting', null);
 
     let ws: WebSocket;
     try {
@@ -63,12 +76,28 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
     }
     currentWs = ws;
 
+    if (connectTimeoutMs > 0) {
+      connectTimer = setTimeout(() => {
+        if (disposed || currentWs !== ws) return;
+        if (ws.readyState === WebSocket.CONNECTING) {
+          try {
+            ws.close();
+          } catch {
+            /* đã đóng */
+          }
+        }
+      }, connectTimeoutMs);
+    }
+
     ws.onopen = () => {
       if (disposed || currentWs !== ws) return;
+      const reconnected = hasConnectedOnce || attempt > 0;
+      hasConnectedOnce = true;
       attempt = 0;
       clearRetry();
+      clearConnectTimer();
       emit('connected', null);
-      options.onOpen?.();
+      options.onOpen?.({ reconnected });
     };
 
     ws.onmessage = (ev) => {
@@ -78,6 +107,7 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
 
     ws.onerror = () => {
       if (disposed || currentWs !== ws) return;
+      clearConnectTimer();
       // onclose sẽ xử lý backoff; gọi close để chắc chắn không treo socket nửa mở.
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
@@ -86,6 +116,7 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
 
     ws.onclose = (ev) => {
       if (disposed || currentWs !== ws) return;
+      clearConnectTimer();
       currentWs = null;
       if (ev.code === 4401) {
         disposed = true;
@@ -115,6 +146,7 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
     if (disposed) return;
     attempt = 0;
     clearRetry();
+    clearConnectTimer();
     if (currentWs) {
       const prev = currentWs;
       currentWs = null;
@@ -135,12 +167,17 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
   const onOffline = () => {
     if (disposed) return;
     clearRetry();
+    clearConnectTimer();
     emit('offline', null);
   };
 
   const onVisibility = () => {
     if (disposed) return;
-    if (document.visibilityState === 'visible' && lastState === 'reconnecting') {
+    if (
+      document.visibilityState === 'visible' &&
+      (lastState === 'reconnecting' ||
+        (lastState === 'offline' && (typeof navigator === 'undefined' || navigator.onLine !== false)))
+    ) {
       reconnectNow();
     }
   };
@@ -160,6 +197,7 @@ export function createReconnectingWs(options: ReconnectingWsOptions): Reconnecti
     close: () => {
       disposed = true;
       clearRetry();
+      clearConnectTimer();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);

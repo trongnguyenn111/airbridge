@@ -1,6 +1,6 @@
 /* AirBridge service worker: cache app shell để "Thêm vào MH chính" mở nhanh.
    Không bao giờ cache /api hay /ws — dữ liệu LAN luôn lấy trực tiếp từ server. */
-const CACHE = 'airbridge-shell-v2';
+const CACHE = 'airbridge-shell-v3';
 const SHELL = ['/', '/desktop', '/manifest.json', '/icons/icon.svg', '/icons/icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -29,6 +29,12 @@ self.addEventListener('fetch', (e) => {
         }
         return res;
       })
-      .catch(() => caches.match(e.request).then((hit) => hit || caches.match('/'))),
+      .catch(() =>
+        caches.match(e.request).then((hit) => {
+          if (hit) return hit;
+          if (e.request.mode === 'navigate') return caches.match('/');
+          return new Response('Ngoại tuyến — không tải được tài nguyên', { status: 503 });
+        }),
+      ),
   );
 });

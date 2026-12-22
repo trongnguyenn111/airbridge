@@ -1,5 +1,18 @@
 // Lớp gọi API AirBridge (cùng origin, cổng 8765). Mọi response dạng { ok, data }.
 import {
+  downloadResumable,
+  TransferCancelledError,
+  type DownloadProgressInfo,
+} from './download-resume';
+import {
+  ApiError,
+  createNetworkError,
+  httpStatusMessage,
+  isNetworkError,
+  isUnauthorizedError,
+  toVietnameseError,
+} from './errors';
+import {
   decodeTextPreviewBytes,
   getPreviewImageMime,
   parseContentRangeTotal,
@@ -8,23 +21,62 @@ import {
 } from './preview';
 import { TransferMeter, formatBytesValue, type TransferMetrics } from './transfer';
 
+export {
+  ApiError,
+  TransferCancelledError,
+  isNetworkError,
+  isUnauthorizedError,
+  toVietnameseError,
+  type DownloadProgressInfo,
+};
+
 const TOKEN_KEY = 'airbridge_token';
 const DEVICE_ID_KEY = 'airbridge_device_id';
 const DEVICE_NAME_KEY = 'airbridge_device_name';
+const SERVER_NAME_KEY = 'airbridge_server_name';
+
+function safeGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* trình duyệt chặn storage */
+  }
+}
+
+function safeRemove(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* trình duyệt chặn storage */
+  }
+}
 
 export const auth = {
-  get token() { return localStorage.getItem(TOKEN_KEY); },
-  get deviceId() { return localStorage.getItem(DEVICE_ID_KEY); },
-  get deviceName() { return localStorage.getItem(DEVICE_NAME_KEY); },
+  get token() { return safeGet(TOKEN_KEY); },
+  get deviceId() { return safeGet(DEVICE_ID_KEY); },
+  get deviceName() { return safeGet(DEVICE_NAME_KEY); },
+  get serverName() { return safeGet(SERVER_NAME_KEY); },
+  saveServerName(name: string | undefined) {
+    if (name?.trim()) safeSet(SERVER_NAME_KEY, name.trim());
+  },
   save(token: string, deviceId: string, deviceName: string) {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(DEVICE_ID_KEY, deviceId);
-    localStorage.setItem(DEVICE_NAME_KEY, deviceName);
+    safeSet(TOKEN_KEY, token);
+    safeSet(DEVICE_ID_KEY, deviceId);
+    safeSet(DEVICE_NAME_KEY, deviceName);
   },
   clear() {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(DEVICE_ID_KEY);
-    localStorage.removeItem(DEVICE_NAME_KEY);
+    safeRemove(TOKEN_KEY);
+    safeRemove(DEVICE_ID_KEY);
+    safeRemove(DEVICE_NAME_KEY);
+    safeRemove(SERVER_NAME_KEY);
   },
 };
 
@@ -47,7 +99,8 @@ export interface PairingCreate {
   url?: string; pairUrl?: string; pairingUrl?: string; lanUrl?: string;
 }
 export type WsEvent =
-  | { type: 'pairing'; device?: { name?: string } }
+  | { type: 'pairing'; device?: { id?: string; name?: string } }
+  | { type: 'presence'; deviceId?: string; online?: boolean }
   | { type: 'upload'; file?: { name?: string; size?: number }; from?: string }
   | { type: 'clipboard'; item?: { text?: string; from?: string; at?: string; source?: ClipboardSource } }
   | { type: 'open-link'; url?: string; from?: string }
@@ -57,22 +110,22 @@ export type WsEvent =
 
 interface Envelope<T> { ok: boolean; data: T; error?: string; message?: string }
 
-export class TransferCancelledError extends Error {
-  constructor(message = 'Đã hủy truyền file') {
-    super(message);
-    this.name = 'TransferCancelledError';
-  }
-}
-
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (auth.token) headers.set('Authorization', `Bearer ${auth.token}`);
   if (init.body && typeof init.body === 'string') headers.set('Content-Type', 'application/json');
-  const res = await fetch(path, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, headers });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw createNetworkError('general', offline);
+  }
   const body = (await res.json().catch(() => null)) as Envelope<T> | T | null;
   if (!res.ok || (body && typeof body === 'object' && 'ok' in body && !(body as Envelope<T>).ok)) {
-    const msg = (body as Envelope<T> | null)?.error || (body as Envelope<T> | null)?.message;
-    throw new Error(msg || `Máy chủ trả lỗi ${res.status}`);
+    const rawMsg = (body as Envelope<T> | null)?.error || (body as Envelope<T> | null)?.message;
+    throw new ApiError(httpStatusMessage(res.status, rawMsg), { status: res.status });
   }
   if (body && typeof body === 'object' && 'ok' in body) return (body as Envelope<T>).data;
   return body as T;
@@ -156,12 +209,24 @@ export function uploadFile(
         onProgress(meter.finish());
         resolve(body?.data?.files ?? []);
       } else {
-        reject(new Error(body?.error || body?.message || `Tải lên thất bại (${xhr.status})`));
+        const msg = httpStatusMessage(xhr.status, body?.error || body?.message);
+        reject(new ApiError(msg, { status: xhr.status }));
       }
     };
     xhr.onerror = () => {
       cleanup();
-      reject(new Error('Mất kết nối tới máy tính'));
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      reject(createNetworkError('upload', offline));
+    };
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(
+        new ApiError('Quá thời gian gửi file lên máy tính — hãy kiểm tra Wi-Fi rồi bấm Gửi lại.', {
+          status: 408,
+          kind: 'timeout',
+          retryable: true,
+        }),
+      );
     };
     const form = new FormData();
     form.append('file', file);
@@ -183,77 +248,27 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 }
 
 /**
- * Tải file từ PC qua fetch + ReadableStream để hiển thị tiến độ, tốc độ, ETA và cho phép hủy.
+ * Tải file từ PC qua fetch + ReadableStream kèm tự động nối tiếp (Range + If-Range) khi đứt mạng,
+ * hiển thị tiến độ, tốc độ, ETA và cho phép hủy.
  * (Với file quá lớn trên thiết bị ít RAM, PWA vẫn giữ liên kết tải trực tiếp của trình duyệt.)
  */
 export async function downloadFileWithProgress(
   name: string,
   expectedSize: number,
-  onProgress: (metrics: TransferMetrics) => void,
+  onProgress: (metrics: DownloadProgressInfo) => void,
   signal?: AbortSignal,
-): Promise<void> {
-  if (signal?.aborted) throw new TransferCancelledError('Đã hủy tải xuống');
-  const meter = new TransferMeter(expectedSize);
-  onProgress(meter.update(0, expectedSize));
-
-  let res: Response;
-  try {
-    res = await fetch(`/api/files/${encodeURIComponent(name)}`, {
-      headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
-      signal,
-    });
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new TransferCancelledError('Đã hủy tải xuống');
-    }
-    throw new Error('Mất kết nối tới máy tính');
-  }
-
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
-    throw new Error(body?.error || body?.message || `Tải xuống thất bại (${res.status})`);
-  }
-
-  const headerLen = Number(res.headers.get('Content-Length') ?? 0);
-  const total = headerLen > 0 ? headerLen : expectedSize;
-  const contentType = res.headers.get('Content-Type') ?? 'application/octet-stream';
-
-  if (!res.body) {
-    const blob = await res.blob();
-    onProgress(meter.finish());
-    triggerBlobDownload(blob, name);
-    return;
-  }
-
-  const reader = res.body.getReader();
-  const chunks: BlobPart[] = [];
-  let loaded = 0;
-  let lastEmit = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        loaded += value.byteLength;
-        const now = Date.now();
-        if (now - lastEmit >= 80 || loaded >= total) {
-          lastEmit = now;
-          onProgress(meter.update(loaded, total, now));
-        }
-      }
-    }
-  } catch (err) {
-    await reader.cancel().catch(() => undefined);
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-      throw new TransferCancelledError('Đã hủy tải xuống');
-    }
-    throw new Error('Mất kết nối khi đang tải file');
-  }
-
-  const blob = new Blob(chunks, { type: contentType });
-  onProgress(meter.finish());
+): Promise<{ resumedCount: number }> {
+  const result = await downloadResumable({
+    url: `/api/files/${encodeURIComponent(name)}`,
+    token: auth.token,
+    expectedSize,
+    onProgress,
+    signal,
+  });
+  const blob = new Blob(result.chunks as BlobPart[], { type: result.contentType });
+  result.chunks.length = 0;
   triggerBlobDownload(blob, name);
+  return { resumedCount: result.resumedCount };
 }
 
 /**
@@ -261,13 +276,20 @@ export async function downloadFileWithProgress(
  * (KHÔNG đưa token vào URL/log) rồi tạo Object URL trong bộ nhớ. Người gọi phải tự revokeObjectURL.
  */
 export async function fetchImagePreviewUrl(name: string, signal?: AbortSignal): Promise<string> {
-  const res = await fetch(`/api/files/${encodeURIComponent(name)}`, {
-    headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
-    signal,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api/files/${encodeURIComponent(name)}`, {
+      headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw createNetworkError('download', offline);
+  }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
-    throw new Error(body?.error || body?.message || `Không mở được ảnh (${res.status})`);
+    throw new ApiError(httpStatusMessage(res.status, body?.error || body?.message), { status: res.status });
   }
   const rawBlob = await res.blob();
   const mime = getPreviewImageMime(name);
@@ -290,7 +312,14 @@ export async function fetchTextPreview(
     headers.Range = `bytes=0-${TEXT_PREVIEW_MAX_BYTES - 1}`;
   }
 
-  const res = await fetch(`/api/files/${encodeURIComponent(name)}`, { headers, signal });
+  let res: Response;
+  try {
+    res = await fetch(`/api/files/${encodeURIComponent(name)}`, { headers, signal });
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw createNetworkError('download', offline);
+  }
   if (res.status === 416) {
     const totalFromRange = parseContentRangeTotal(res.headers.get('Content-Range'));
     if (totalFromRange === 0) {
@@ -299,7 +328,7 @@ export async function fetchTextPreview(
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
-    throw new Error(body?.error || body?.message || `Không đọc được file (${res.status})`);
+    throw new ApiError(httpStatusMessage(res.status, body?.error || body?.message), { status: res.status });
   }
 
   const rangeTotal = parseContentRangeTotal(res.headers.get('Content-Range'));
@@ -348,13 +377,21 @@ export async function fetchTextPreview(
 export async function uploadCamera(file: File): Promise<FileItem[]> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch('/api/camera', {
-    method: 'POST',
-    headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
-    body: form,
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/camera', {
+      method: 'POST',
+      headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
+      body: form,
+    });
+  } catch {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw createNetworkError('upload', offline);
+  }
   const body = (await res.json().catch(() => null)) as Envelope<{ files?: FileItem[] }> | null;
-  if (!res.ok || body?.ok === false) throw new Error(body?.error || `Gửi ảnh thất bại (${res.status})`);
+  if (!res.ok || body?.ok === false) {
+    throw new ApiError(httpStatusMessage(res.status, body?.error || body?.message), { status: res.status });
+  }
   return body?.data?.files ?? [];
 }
 

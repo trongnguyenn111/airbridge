@@ -13,11 +13,14 @@ gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
 - 🔐 **Ghép đôi QR + PIN 6 số** (hết hạn 60 giây kèm thanh đếm ngược trực quan, hướng dẫn
   + nút tạo PIN mới khi hết hạn, quy trình 3 bước ngắn tiếng Việt, dùng một lần), token riêng
   từng máy chỉ lưu băm SHA-256, thu hồi tức thì (WebSocket đóng mã 4401)
-- 📤 **Gửi file gốc iPhone → PC** stream thẳng xuống `Downloads/AirBridge`, không nạp
-  vào RAM, không nén ảnh; hàng đợi nhiều file có tốc độ (`MB/s`), thời gian còn lại (ETA),
-  hủy từng file/tất cả (server tự dọn file dở), chống trùng tên + path traversal
-- 📥 **Tải file PC → iPhone** hỗ trợ Range (tải tiếp đoạn), hiện tốc độ/ETA và nút hủy,
-  giữ thêm liên kết tải trực tiếp cho file rất lớn trên Safari
+- 📤 **Gửi file gốc iPhone → PC** stream thẳng xuống `Downloads/AirBridge` (không giới hạn thời gian
+  cứng 5 phút cho file nhiều GB), không nạp vào RAM, không nén ảnh; hàng đợi nhiều file có tốc độ
+  (`MB/s`), thời gian còn lại (ETA), hủy từng file/tất cả, tạm dừng hàng đợi khi mất mạng + nút gửi
+  lại lỗi; server tự dọn file dở khi hủy, quá thời gian chờ không có dữ liệu (`60s`) hoặc khi dừng
+  server; chống trùng tên + path traversal
+- 📥 **Tải file PC → iPhone** hỗ trợ `HEAD`, `ETag`, `Last-Modified`, `Range` + `If-Range` (tải
+  tiếp đoạn an toàn khi file thay đổi), client tự nối tiếp khi đứt mạng/thiếu byte, hiện tốc độ/ETA
+  và nút hủy, giữ thêm liên kết tải trực tiếp cho file rất lớn trên Safari
 - 👁️ **Xem trước file ngay trong PWA**: bấm vào file ảnh bitmap (`.jpg/.png/.gif/.webp/...`)
   mở lightbox xem ảnh, bấm file văn bản (`.txt/.md/.json/.log`) xem trước tối đa 64 KB qua
   endpoint tải hiện có với header `Authorization: Bearer` (không lộ token vào URL/log) + `Range`;
@@ -37,10 +40,14 @@ gửi thẳng lên PC — tất cả trong Wi-Fi nhà của bạn.
   chủ máy bật trong Cài đặt (API trả 403 khi đang tắt)
 - 📱 **PWA + iOS Shortcuts**: gửi từ Share Sheet, Back Tap clipboard 2 chiều,
   mở link, chụp gửi PC ([hướng dẫn từng bước](shortcuts/README.md));
-  WebSocket tự nối lại với exponential backoff + jitter
+  WebSocket tự nối lại với exponential backoff + jitter (kèm timeout thiết lập kết nối),
+  khôi phục phiên & tab đang mở sau khi reload kể cả khi PC đang khởi động lại, thông báo lỗi
+  tiếng Việt dễ hiểu
 - 🖥️ **Trang desktop** `/desktop`: ghép đôi QR/PIN (đếm ngược 60s, phóng to QR, 3 bước ngắn),
-  quản lý thiết bị, clipboard, lịch sử truyền gần đây, Cài đặt (HEIC, điều khiển từ xa,
-  thư mục nhận, trạng thái) và phím tắt desktop (`/` hoặc `Ctrl+K` tìm clipboard, `Esc` đóng lightbox/modal)
+  quản lý thiết bị kèm trạng thái trực tuyến (`Đang nối` / `Ngoại tuyến`) theo thời gian thực,
+  banner kết nối lại khi server gián đoạn, clipboard, lịch sử truyền gần đây, Cài đặt (HEIC, điều
+  khiển từ xa, thư mục nhận, trạng thái) và phím tắt desktop (`/` hoặc `Ctrl+K` tìm clipboard,
+  `Esc` đóng lightbox/modal)
 - 🪟 **App Electron Tray cho Windows**, đóng gói NSIS + Portable `.exe`
   bằng GitHub Actions trên `windows-latest`
 

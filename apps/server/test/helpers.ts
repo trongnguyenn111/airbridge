@@ -58,8 +58,16 @@ export interface TestContext {
   cleanup: () => Promise<void>;
 }
 
+export interface MakeAppOptions {
+  pinTtlMs?: number;
+  webDist?: string;
+  logStream?: LogStream;
+  uploadIdleTimeoutMs?: number;
+  wsHeartbeatMs?: number;
+}
+
 export async function makeApp(
-  options: { pinTtlMs?: number; webDist?: string; logStream?: LogStream } = {},
+  options: MakeAppOptions = {},
 ): Promise<Omit<TestContext, "token" | "deviceId" | "auth">> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "airbridge-test-"));
   const dataDir = path.join(root, "data");
@@ -73,6 +81,10 @@ export async function makeApp(
     ...(options.pinTtlMs !== undefined ? { pinTtlMs: options.pinTtlMs } : {}),
     ...(options.webDist ? { webDist: options.webDist } : {}),
     ...(options.logStream ? { logStream: options.logStream } : {}),
+    ...(options.uploadIdleTimeoutMs !== undefined
+      ? { uploadIdleTimeoutMs: options.uploadIdleTimeoutMs }
+      : {}),
+    ...(options.wsHeartbeatMs !== undefined ? { wsHeartbeatMs: options.wsHeartbeatMs } : {}),
   });
   await app.ready();
   return {
@@ -102,9 +114,7 @@ export async function pairDevice(
   return { token: data.token, deviceId: data.deviceId, auth: { Authorization: `Bearer ${data.token}` } };
 }
 
-export async function makePairedApp(
-  options: { pinTtlMs?: number; webDist?: string; logStream?: LogStream } = {},
-): Promise<TestContext> {
+export async function makePairedApp(options: MakeAppOptions = {}): Promise<TestContext> {
   const base = await makeApp(options);
   const paired = await pairDevice(base.app);
   return { ...base, ...paired };

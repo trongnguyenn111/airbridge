@@ -33,8 +33,8 @@ Yêu cầu từ trang web lạ bị chặn: `Origin` phải cùng `Host`, và re
 
 ## Truyền file
 
-- Upload: `@fastify/multipart` stream thẳng xuống đĩa (`pipeline`), không nạp file vào RAM; giữ chỗ file đích độc quyền (`wx`) chống trùng tên `(1)`, `(2)` khi gửi song song và chống symlink lái file ra ngoài; tên file được làm sạch cho Windows (tên dành riêng, chấm cuối, giới hạn độ dài).
-- Download: `GET /api/files/:filename` hỗ trợ `Range` (tải tiếp đoạn; range sai định dạng thì trả toàn bộ file, ngoài file trả 416) và `Content-Disposition`; symlink trong thư mục nhận không liệt kê/tải được.
+- Upload: `@fastify/multipart` stream thẳng xuống đĩa (`pipeline`, không đặt trần `requestTimeout` 5 phút cho file lớn, vẫn giữ `headersTimeout` 60s), không nạp file vào RAM; giữ chỗ file đích độc quyền (`wx`) chống trùng tên `(1)`, `(2)` khi gửi song song và chống symlink lái file ra ngoài; watchdog `uploadIdleTimeoutMs` (mặc định 60s) và hook `preClose`/`SIGINT`/`SIGTERM` tự hủy và dọn sạch file dở khi mất kết nối hoặc dừng server; tên file được làm sạch cho Windows (tên dành riêng, chấm cuối, giới hạn độ dài).
+- Download: `GET`/`HEAD /api/files/:filename` hỗ trợ `ETag`, `Last-Modified`, `Range` + `If-Range` (tải tiếp đoạn an toàn; range sai định dạng trả toàn bộ file, ngoài file/tràn số trả 416) và `Content-Disposition`; đóng `ReadStream` ngay khi client hủy giữa chừng; chặn chặt tên file traversal và không liệt kê/tải symlink.
 - Thư mục nhận mặc định `~/Downloads/AirBridge`, đổi trong trang Cài đặt (chỉ localhost) hoặc biến môi trường `AIRBRIDGE_DOWNLOAD_DIR`.
 
 ## Clipboard và link
@@ -44,7 +44,7 @@ Yêu cầu từ trang web lạ bị chặn: `Origin` phải cùng `Host`, và re
 
 ## Sự kiện WebSocket `/ws`
 
-`pairing` (thiết bị mới ghép), `upload` (file mới), `camera` (ảnh chụp gửi thẳng), `clipboard` (văn bản mới), `open-link` (chỉ gửi tới trang desktop), `settings` (cài đặt đổi), `revoke` (bị thu hồi).
+`pairing` (thiết bị mới ghép), `presence` (trạng thái trực tuyến của thiết bị, chỉ gửi tới trang desktop), `upload` (file mới), `camera` (ảnh chụp gửi thẳng), `clipboard` (văn bản mới), `open-link` (chỉ gửi tới trang desktop), `settings` (cài đặt đổi), `revoke` (bị thu hồi / tự hủy ghép đôi). Server chạy ping/pong heartbeat định kỳ để dọn socket nửa mở.
 
 ## Lộ trình
 

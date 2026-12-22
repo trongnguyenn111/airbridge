@@ -6,6 +6,8 @@ interface WsStatusBadgeProps {
   onReconnect?: () => void;
   /** Ghi đè nhãn khi chưa ghép đôi (dùng trên PWA). */
   unpairedLabel?: string;
+  /** Ẩn nút "Nối lại ngay" trong badge khi bên dưới đã hiện banner có nút riêng. */
+  hideRetryButton?: boolean;
 }
 
 export function useRetryCountdown(nextRetryAt: number | null): number | null {
@@ -20,7 +22,12 @@ export function useRetryCountdown(nextRetryAt: number | null): number | null {
   return Math.max(0, Math.ceil((nextRetryAt - now) / 1000));
 }
 
-export default function WsStatusBadge({ status, onReconnect, unpairedLabel }: WsStatusBadgeProps) {
+export default function WsStatusBadge({
+  status,
+  onReconnect,
+  unpairedLabel,
+  hideRetryButton = false,
+}: WsStatusBadgeProps) {
   const waitSec = useRetryCountdown(status.state === 'reconnecting' ? status.nextRetryAt : null);
 
   if (unpairedLabel) {
@@ -54,7 +61,10 @@ export default function WsStatusBadge({ status, onReconnect, unpairedLabel }: Ws
     label = 'Không có quyền';
   }
 
-  const showRetry = (status.state === 'reconnecting' || status.state === 'offline') && Boolean(onReconnect);
+  const showRetry =
+    !hideRetryButton &&
+    (status.state === 'reconnecting' || status.state === 'offline') &&
+    Boolean(onReconnect);
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-300" aria-live="polite">

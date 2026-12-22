@@ -14,6 +14,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type {
   AirBridgeSettings,
@@ -42,6 +43,10 @@ export interface AppOptions {
   logStream?: LogStream;
   /** Chu kỳ poll clipboard hệ thống (ms); 0 = tắt. Mặc định 3000 khi adapter hỗ trợ. */
   clipboardPollMs?: number;
+  /** Thời gian tối đa không nhận thêm byte nào khi đang upload trước khi hủy & dọn file dở (ms); 0 = tắt. Mặc định 60000. */
+  uploadIdleTimeoutMs?: number;
+  /** Chu kỳ ping/pong kiểm tra WebSocket còn sống (ms); 0 = tắt. Mặc định 25000. */
+  wsHeartbeatMs?: number;
   port?: number;
 }
 
@@ -52,7 +57,9 @@ interface StoredDevice extends DeviceInfo {
 interface SocketLike {
   send: (data: string) => void;
   close: (code?: number, reason?: string) => void;
-  on: (event: "close", listener: () => void) => void;
+  ping?: () => void;
+  terminate?: () => void;
+  on: (event: "close" | "pong", listener: () => void) => void;
 }
 
 /** Ưu tiên IP LAN riêng (192.168 > 10 > 172.16/12), tránh link-local/VPN lạ khi máy nhiều card mạng. */
@@ -181,6 +188,8 @@ export function isPathInside(dir: string, filePath: string): boolean {
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const adapter = options.adapter ?? createPlatformAdapter();
   const pinTtlMs = options.pinTtlMs ?? 60_000;
+  const uploadIdleTimeoutMs = options.uploadIdleTimeoutMs ?? 60_000;
+  const wsHeartbeatMs = options.wsHeartbeatMs ?? 25_000;
   const port = options.port ?? AIRBRIDGE_PORT;
   const devicesFile = path.join(options.dataDir, "devices.json");
   const clipboardFile = path.join(options.dataDir, "clipboard.json");
@@ -190,7 +199,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: buildLoggerOptions(Boolean(options.logger), options.logStream),
     bodyLimit: 1024 * 1024,
+    // Không áp trần tổng thời gian request 5 phút mặc định của Node để upload/download file lớn
+    // nhiều GB qua Wi-Fi không bị cắt ngang; vẫn giữ headersTimeout chống slowloris và có
+    // watchdog uploadIdleTimeoutMs riêng khi kết nối đứng im.
+    requestTimeout: 0,
   });
+  app.server.headersTimeout = 60_000;
   await app.register(websocket);
   await app.register(multipart, { limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 20 } });
 
@@ -318,6 +332,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const sockets = new Map<string, Set<SocketLike>>();
   // Danh sách đường dẫn file đang ghi dở để ẩn khỏi /api/files và dọn sạch khi hủy.
   const activeUploads = new Set<string>();
+  // Theo dõi các phiên upload đang chạy để hủy và dọn sạch file dở khi server tắt.
+  const activeUploadTasks = new Map<symbol, { abort: () => void; done: Promise<void> }>();
+  const socketAlive = new WeakMap<SocketLike, boolean>();
 
   const saveDevices = (): Promise<void> => writeJsonAtomic(devicesFile, devices);
   const saveSettings = (): Promise<void> => writeJsonAtomic(settingsFile, settings);
@@ -396,7 +413,40 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   function publicDevice(d: StoredDevice): DeviceInfo {
-    return { id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt };
+    return {
+      id: d.id,
+      name: d.name,
+      createdAt: d.createdAt,
+      lastSeenAt: d.lastSeenAt,
+      online: (sockets.get(d.id)?.size ?? 0) > 0,
+    };
+  }
+
+  // Ping/pong định kỳ để phát hiện WebSocket mất mạng im lặng (nửa mở), tránh giữ trạng thái online ảo.
+  let wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  if (wsHeartbeatMs > 0) {
+    wsHeartbeatTimer = setInterval(() => {
+      for (const set of sockets.values()) {
+        for (const ws of set) {
+          if (socketAlive.get(ws) === false) {
+            try {
+              if (ws.terminate) ws.terminate();
+              else ws.close(1001, "heartbeat timeout");
+            } catch {
+              /* socket đã đóng */
+            }
+            continue;
+          }
+          socketAlive.set(ws, false);
+          try {
+            ws.ping?.();
+          } catch {
+            /* socket đã đóng */
+          }
+        }
+      }
+    }, wsHeartbeatMs);
+    wsHeartbeatTimer.unref();
   }
 
   // Poll clipboard hệ thống (Windows) để đồng bộ PC -> iPhone, dedup/echo trong ClipboardHistory.
@@ -416,8 +466,27 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     }, pollMs);
     pollTimer.unref();
   }
+  app.addHook("preClose", async () => {
+    const tasks = [...activeUploadTasks.values()];
+    for (const task of tasks) {
+      task.abort();
+    }
+    for (const set of sockets.values()) {
+      for (const ws of set) {
+        try {
+          ws.close(1001, "server closing");
+        } catch {
+          /* đã đóng */
+        }
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks.map((t) => t.done));
+    }
+  });
   app.addHook("onClose", async () => {
     if (pollTimer) clearInterval(pollTimer);
+    if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
   });
 
   app.get("/api/health", async () => ({
@@ -531,6 +600,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
     }
     sockets.delete(device.id);
+    broadcastToDesktop({ type: "revoke", deviceId: device.id });
     return { ok: true, data: { unpaired: device.id } };
   });
 
@@ -602,10 +672,40 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     device: StoredDevice,
     kind: "upload" | "camera",
   ): Promise<UploadOutcome | null> {
+    const targetDir = downloadDir;
     const saved: TransferItem[] = [];
     const writtenDests: string[] = [];
     const abortController = new AbortController();
+    const taskId = Symbol("upload");
+    let resolveDone!: () => void;
+    const donePromise = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
     let reqEnded = false;
+    let timedOut = false;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearIdleTimer = (): void => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
+    const armIdleTimer = (): void => {
+      if (uploadIdleTimeoutMs <= 0) return;
+      clearIdleTimer();
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        if (!abortController.signal.aborted) {
+          abortController.abort(new Error("UPLOAD_IDLE_TIMEOUT"));
+        }
+        if (!req.raw.destroyed) {
+          req.raw.destroy();
+        }
+      }, uploadIdleTimeoutMs);
+      idleTimer.unref();
+    };
 
     const closeAndRemove = async (
       dest: string,
@@ -641,6 +741,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         abortController.abort(new Error("UPLOAD_ABORTED"));
       }
     };
+    const abortForShutdown = (): void => {
+      markAborted();
+      if (!req.raw.destroyed) {
+        req.raw.destroy();
+      }
+    };
     const onRawEnd = (): void => {
       reqEnded = true;
     };
@@ -650,6 +756,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     req.raw.on("end", onRawEnd);
     req.raw.on("aborted", markAborted);
     req.raw.on("close", onRawClose);
+    activeUploadTasks.set(taskId, { abort: abortForShutdown, done: donePromise });
+    armIdleTimer();
 
     const isAbortedError = (err: unknown): boolean => {
       if (abortController.signal.aborted || req.raw.aborted) return true;
@@ -663,16 +771,29 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
     try {
       for await (const part of req.files()) {
+        armIdleTimer();
         if (abortController.signal.aborted || req.raw.aborted) {
+          part.file.resume();
           throw new Error("UPLOAD_ABORTED");
         }
-        if (!part.filename) continue; // ô chọn file để trống
-        const { filePath: dest, handle } = await reserveUniquePath(downloadDir, part.filename);
+        if (!part.filename) {
+          // Bắt buộc xả luồng part rỗng để busboy không bị treo khi bỏ qua.
+          part.file.resume();
+          continue;
+        }
+        const { filePath: dest, handle } = await reserveUniquePath(targetDir, part.filename);
         activeUploads.add(dest);
         writtenDests.push(dest);
-        const writeStream = handle.createWriteStream();
+        const writeStream = handle.createWriteStream({ highWaterMark: 256 * 1024 });
+        const idleTap = new Transform({
+          highWaterMark: 256 * 1024,
+          transform(chunk, _encoding, callback) {
+            armIdleTimer();
+            callback(null, chunk);
+          },
+        });
         try {
-          await pipeline(part.file, writeStream, { signal: abortController.signal });
+          await pipeline(part.file, idleTap, writeStream, { signal: abortController.signal });
           await new Promise<void>((resolve) => {
             if (writeStream.closed) resolve();
             else {
@@ -719,6 +840,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         throw new Error("UPLOAD_ABORTED");
       }
 
+      // Đã nhận trọn dữ liệu upload; tắt watchdog trước bước chuyển HEIC (CPU).
+      clearIdleTimer();
+
       for (const dest of writtenDests) {
         activeUploads.delete(dest);
         const stat = await fsp.stat(dest);
@@ -737,7 +861,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         // HEIC/HEIF -> JPG tự động (giữ cả gốc; lỗi thì giữ gốc + ghi conversionError).
         if (settings.heicConvert && isHeicFilename(item.name)) {
           const jpgName = item.name.replace(/\.(heic|heif)$/i, ".jpg");
-          const reserved = await reserveUniquePath(downloadDir, jpgName);
+          const reserved = await reserveUniquePath(targetDir, jpgName);
           await reserved.handle.close();
           try {
             const size = await convertHeicFileToJpeg(dest, reserved.filePath);
@@ -771,6 +895,25 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       writtenDests.length = 0;
     } catch (err) {
       await cleanupAllWritten();
+      if (timedOut) {
+        logStructuredError(
+          req.log,
+          {
+            event: "upload.timeout",
+            code: "UPLOAD_TIMEOUT",
+            statusCode: 408,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: "Quá thời gian chờ dữ liệu tải lên; đã dọn file dở",
+          },
+          "warn",
+        );
+        if (!reply.sent && !req.raw.destroyed) {
+          void reply.code(408).send({ ok: false, error: "Quá thời gian chờ dữ liệu tải lên; đã dọn file dở" });
+        }
+        return null;
+      }
       if (isAbortedError(err)) {
         logStructuredError(
           req.log,
@@ -838,9 +981,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
       return null;
     } finally {
+      clearIdleTimer();
       req.raw.off("end", onRawEnd);
       req.raw.off("aborted", markAborted);
       req.raw.off("close", onRawClose);
+      activeUploadTasks.delete(taskId);
+      resolveDone();
     }
     if (saved.length === 0) {
       void reply.code(400).send({ ok: false, error: "Không có file nào được gửi" });
@@ -872,52 +1018,109 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, data: items };
   });
 
-  app.get<{ Params: { filename: string } }>("/api/files/:filename", async (req, reply) => {
-    if (!requireAuth(req, reply)) return reply;
-    const safe = path.basename(req.params.filename);
-    const filePath = path.join(downloadDir, safe);
-    if (!isPathInside(downloadDir, filePath)) {
-      return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
-    }
-    if (activeUploads.has(filePath)) {
-      return reply.code(404).send({ ok: false, error: "Không thấy file" });
-    }
-    // lstat + realpath: symlink trong thư mục nhận không được trỏ ra ngoài.
-    const stat = await fsp.lstat(filePath).catch(() => null);
-    if (!stat?.isFile()) return reply.code(404).send({ ok: false, error: "Không thấy file" });
-    const [realDir, realFile] = await Promise.all([
-      fsp.realpath(downloadDir).catch(() => downloadDir),
-      fsp.realpath(filePath).catch(() => filePath),
-    ]);
-    if (!isPathInside(realDir, realFile)) {
-      return reply.code(404).send({ ok: false, error: "Không thấy file" });
-    }
-    const range = req.headers.range;
-    void reply.header(
-      "Content-Disposition",
-      `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
-    );
-    void reply.header("X-Content-Type-Options", "nosniff");
-    void reply.header("Accept-Ranges", "bytes");
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-      // Range sai định dạng/nhiều đoạn: bỏ qua, trả toàn bộ file (RFC 9110).
-      if (match && (match[1] || match[2])) {
-        const start = match[1] ? Number(match[1]) : Math.max(0, stat.size - Number(match[2]));
-        const end =
-          match[1] && match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
-        if (start > end || start >= stat.size) {
-          void reply.header("Content-Range", `bytes */${stat.size}`);
-          return reply.code(416).send({ ok: false, error: "Range ngoài file" });
-        }
-        void reply.code(206);
-        void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
-        void reply.header("Content-Length", String(end - start + 1));
-        return reply.send(fs.createReadStream(filePath, { start, end }));
+  function sendDownloadStream(
+    reply: FastifyReply,
+    filePath: string,
+    bounds?: { start: number; end: number },
+  ): FastifyReply {
+    const stream = fs.createReadStream(filePath, {
+      highWaterMark: 256 * 1024,
+      ...(bounds ?? {}),
+    });
+    const onClose = (): void => {
+      if (!reply.raw.writableEnded && !stream.destroyed) {
+        stream.destroy();
       }
-    }
-    void reply.header("Content-Length", String(stat.size));
-    return reply.send(fs.createReadStream(filePath));
+    };
+    reply.raw.once("close", onClose);
+    stream.once("close", () => reply.raw.off("close", onClose));
+    return reply.send(stream);
+  }
+
+  app.route<{ Params: { filename: string } }>({
+    method: ["GET", "HEAD"],
+    url: "/api/files/:filename",
+    handler: async (req, reply) => {
+      if (!requireAuth(req, reply)) return reply;
+      const rawFilename = req.params.filename;
+      const safe = path.basename(rawFilename);
+      if (
+        !rawFilename ||
+        rawFilename !== safe ||
+        safe === "." ||
+        safe === ".." ||
+        rawFilename.includes("/") ||
+        rawFilename.includes("\\") ||
+        rawFilename.includes("\0")
+      ) {
+        return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
+      }
+      const filePath = path.join(downloadDir, safe);
+      if (!isPathInside(downloadDir, filePath)) {
+        return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
+      }
+      if (activeUploads.has(filePath)) {
+        return reply.code(404).send({ ok: false, error: "Không thấy file" });
+      }
+      // lstat + realpath: symlink trong thư mục nhận không được trỏ ra ngoài.
+      const stat = await fsp.lstat(filePath).catch(() => null);
+      if (!stat?.isFile()) return reply.code(404).send({ ok: false, error: "Không thấy file" });
+      const [realDir, realFile] = await Promise.all([
+        fsp.realpath(downloadDir).catch(() => downloadDir),
+        fsp.realpath(filePath).catch(() => filePath),
+      ]);
+      if (!isPathInside(realDir, realFile)) {
+        return reply.code(404).send({ ok: false, error: "Không thấy file" });
+      }
+      const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+      const lastModified = stat.mtime.toUTCString();
+      const range = req.headers.range;
+      const ifRangeRaw = req.headers["if-range"];
+      const ifRange = typeof ifRangeRaw === "string" ? ifRangeRaw.trim() : "";
+      // RFC 9110 §13.1.5: chỉ nối tiếp 206 khi If-Range khớp mạnh với ETag hoặc Last-Modified hiện tại.
+      const rangeAllowed = !ifRange || ifRange === etag || ifRange === lastModified;
+
+      void reply.header(
+        "Content-Disposition",
+        `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
+      );
+      void reply.header("X-Content-Type-Options", "nosniff");
+      void reply.header("Accept-Ranges", "bytes");
+      void reply.header("ETag", etag);
+      void reply.header("Last-Modified", lastModified);
+      void reply.header("Cache-Control", "private, no-cache");
+
+      if (range && rangeAllowed) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+        // Range sai định dạng/nhiều đoạn: bỏ qua, trả toàn bộ file (RFC 9110).
+        if (match && (match[1] || match[2])) {
+          const rawStart = match[1] ? Number(match[1]) : null;
+          const rawEnd = match[2] ? Number(match[2]) : null;
+          if (
+            (rawStart !== null && !Number.isSafeInteger(rawStart)) ||
+            (rawEnd !== null && !Number.isSafeInteger(rawEnd))
+          ) {
+            void reply.header("Content-Range", `bytes */${stat.size}`);
+            return reply.code(416).send({ ok: false, error: "Range ngoài file" });
+          }
+          const start = rawStart !== null ? rawStart : Math.max(0, stat.size - (rawEnd ?? 0));
+          const end =
+            rawStart !== null && rawEnd !== null ? Math.min(rawEnd, stat.size - 1) : stat.size - 1;
+          if (start > end || start >= stat.size || (rawStart === null && rawEnd === 0)) {
+            void reply.header("Content-Range", `bytes */${stat.size}`);
+            return reply.code(416).send({ ok: false, error: "Range ngoài file" });
+          }
+          void reply.code(206);
+          void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+          void reply.header("Content-Length", String(end - start + 1));
+          if (req.method === "HEAD") return reply.send(null);
+          return sendDownloadStream(reply, filePath, { start, end });
+        }
+      }
+      void reply.header("Content-Length", String(stat.size));
+      if (req.method === "HEAD") return reply.send(null);
+      return sendDownloadStream(reply, filePath);
+    },
   });
 
   async function pushClipboard(
@@ -1257,6 +1460,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.get("/ws", { websocket: true }, (socket, req) => {
     const device = authDevice(req);
     const ws = socket as unknown as SocketLike;
+    socketAlive.set(ws, true);
+    ws.on("pong", () => socketAlive.set(ws, true));
+
     if (!device && isLocalhost(req)) {
       const set = sockets.get("__desktop__") ?? new Set<SocketLike>();
       set.add(ws);
@@ -1269,10 +1475,20 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       return;
     }
     const set = sockets.get(device.id) ?? new Set<SocketLike>();
+    const wasOnline = set.size > 0;
     set.add(ws);
     sockets.set(device.id, set);
     ws.send(JSON.stringify({ type: "pairing", device: publicDevice(device) } satisfies WsEvent));
-    ws.on("close", () => set.delete(ws));
+    if (!wasOnline) {
+      broadcastToDesktop({ type: "presence", deviceId: device.id, online: true });
+    }
+    ws.on("close", () => {
+      set.delete(ws);
+      if (set.size === 0) {
+        sockets.delete(device.id);
+        broadcastToDesktop({ type: "presence", deviceId: device.id, online: false });
+      }
+    });
   });
 
   const hasWebDist = Boolean(options.webDist && fs.existsSync(options.webDist));

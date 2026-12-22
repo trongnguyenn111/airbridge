@@ -13,11 +13,14 @@ to the PC, and (only if you enable it) control volume/media or lock the PC from 
 - 🔐 **QR + PIN pairing** — 6-digit PIN, 60-second expiry with live countdown bar and
   expired-PIN guidance/retry CTA, 3-step onboarding flow, single use; per-device token
   (`crypto.randomBytes(32)`), only its SHA-256 hash is stored; instant revoke (WebSocket close 4401)
-- 📤 **Original files iPhone → PC** — streamed to `Downloads/AirBridge`, never loaded fully
-  into RAM, no recompression; multi-file queue with live speed (`MB/s`), ETA, per-file/all
-  cancel (server cleans up partial files), duplicate-name and path-traversal protection
-- 📥 **Files PC → iPhone** — HTTP Range support for resumable downloads, tracked progress/speed/ETA
-  with cancel plus a direct-download fallback link for very large files on Safari
+- 📤 **Original files iPhone → PC** — streamed directly to `Downloads/AirBridge` (no 5-minute HTTP
+  request cap for multi-GB transfers), never loaded into RAM, no recompression; multi-file queue
+  with live speed (`MB/s`), ETA, per-file/all cancel, pause-on-disconnect + retry failed; server
+  cleans up partial files on cancel, idle timeout (`60s`), or graceful shutdown; duplicate-name and
+  path-traversal protection
+- 📥 **Files PC → iPhone** — `HEAD`, `ETag`, `Last-Modified`, HTTP `Range` + `If-Range` for safe
+  resumable downloads; PWA auto-resumes on mid-stream drops/truncation, shows live speed/ETA and
+  cancel, and keeps a direct-download fallback link for very large files on Safari
 - 👁️ **In-app file preview** — tap raster images (`.jpg/.png/.gif/.webp/...`) in the PWA file list
   to open a lightbox, or text files (`.txt/.md/.json/.log`) to preview up to 64 KB via the existing
   download endpoint using `Authorization: Bearer` headers (no token in URL/logs) + `Range`;
@@ -37,11 +40,13 @@ to the PC, and (only if you enable it) control volume/media or lock the PC from 
   the PC owner enables it in Settings (API returns 403 while off)
 - 📱 **PWA + iOS Shortcuts** — Share Sheet upload, Back Tap clipboard both ways,
   open-url and camera shortcuts ([step-by-step guide](shortcuts/README.md));
-  WebSocket auto-reconnect with exponential backoff + jitter
+  WebSocket auto-reconnect with exponential backoff + jitter (plus connect timeout),
+  reload recovery (keeps paired session & active tab if the PC restarts), and clear Vietnamese errors
 - 🖥️ **Desktop page** at `/desktop` — QR/PIN pairing (clickable QR zoom lightbox,
-  live countdown, 3-step guide), device management, clipboard, recent transfer history,
-  Settings (HEIC toggle, remote toggle, receive folder, status), and keyboard shortcuts
-  (`/` or `Ctrl+K` to focus clipboard search, `Esc` to close lightbox/modal)
+  live countdown, 3-step guide), device management with real-time online/offline status,
+  reconnect status banner, clipboard, recent transfer history, Settings (HEIC toggle, remote
+  toggle, receive folder, status), and keyboard shortcuts (`/` or `Ctrl+K` to focus clipboard
+  search, `Esc` to close lightbox/modal)
 - 🪟 **Electron Tray app** for Windows with NSIS installer + Portable `.exe`
   (built by GitHub Actions on `windows-latest`)
 
