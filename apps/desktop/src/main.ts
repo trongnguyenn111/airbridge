@@ -83,9 +83,10 @@ async function fetchStatus(paths: RuntimePaths, attempt = 0): Promise<void> {
     if (data.effectiveDownloadDir) paths.downloadDir = data.effectiveDownloadDir;
   } catch {
     statusLabel = "Trạng thái: server chưa phản hồi";
-    // Server vừa khởi động có thể chưa kịp nghe cổng: thử lại vài lần.
+    // Server vừa khởi động có thể chưa kịp nghe cổng: thử lại với backoff tăng dần.
     if (attempt < 5) {
-      setTimeout(() => void fetchStatus(paths, attempt + 1), 1000);
+      const delayMs = Math.min(8000, 1000 * 2 ** attempt);
+      setTimeout(() => void fetchStatus(paths, attempt + 1), delayMs);
     }
   }
   refreshMenu(paths);

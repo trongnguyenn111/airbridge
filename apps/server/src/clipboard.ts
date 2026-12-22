@@ -12,6 +12,15 @@ export interface PushResult {
   deduped: boolean;
 }
 
+function normalizeForSearch(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .toLowerCase();
+}
+
 export class ClipboardHistory {
   private items: ClipboardItem[] = [];
   private lastWrittenHash: string | null = null;
@@ -37,6 +46,23 @@ export class ClipboardHistory {
 
   list(): ClipboardItem[] {
     return [...this.items];
+  }
+
+  /** Tìm kiếm trong lịch sử theo nội dung hoặc tên thiết bị gửi (không phân biệt hoa/thường/dấu). */
+  search(query: string): ClipboardItem[] {
+    const trimmed = query.trim();
+    if (!trimmed) return this.list();
+    const rawNeedle = trimmed.toLowerCase();
+    const foldedNeedle = normalizeForSearch(trimmed);
+    return this.items.filter((item) => {
+      const textLower = item.text.toLowerCase();
+      const fromLower = item.from.toLowerCase();
+      if (textLower.includes(rawNeedle) || fromLower.includes(rawNeedle)) return true;
+      return (
+        normalizeForSearch(item.text).includes(foldedNeedle) ||
+        normalizeForSearch(item.from).includes(foldedNeedle)
+      );
+    });
   }
 
   latest(): ClipboardItem | null {

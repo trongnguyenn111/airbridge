@@ -5,6 +5,43 @@ trên Windows/iPhone thật đều ghi rõ.
 
 ## [Unreleased]
 
+Cải tiến trải nghiệm truyền file, clipboard, độ ổn định kết nối và tài liệu demo;
+mọi kiểm thử tự động mới chạy trên Linux (Vitest 47/47, smoke HTTP thật 29/29),
+Windows/iPhone/`.exe` thật và GitHub Actions thật vẫn **chưa đo**.
+
+### Added
+- **Truyền file nâng cao trên PWA**: hiển thị tốc độ truyền (`MB/s` theo cửa sổ trượt)
+  và thời gian còn lại ước tính (ETA) khi upload và download; hàng đợi nhiều file
+  tuần tự rõ trạng thái từng file (`Đang chờ`, `Đang gửi`, `Hoàn tất`, `Đã hủy`,
+  `Lỗi`) kèm tóm tắt hàng đợi, nút **Hủy** từng file / **Hủy tất cả** / **Gửi lại**
+  và nút **Trực tiếp** dự phòng cho file rất lớn (>250 MB trên Safari iOS).
+- **Hủy upload phía server & dọn file dở**: phát hiện hủy kết nối/multipart cắt cụt,
+  hủy `pipeline` qua `AbortSignal`, đóng handle trước khi xóa file dở trên đĩa, ẩn
+  file đang upload dở khỏi `GET /api/files` và không phát sự kiện WebSocket `upload`.
+- **Clipboard nâng cao**: nút **Dán nhanh** trên cả PWA và trang `/desktop` (giữ nguyên
+  hướng dẫn trung thực về giới hạn Safari HTTP LAN), toast thông báo kèm tên thiết bị
+  + nội dung xem trước + nút **Copy** nhanh khi nhận từ máy kia, và tìm kiếm lịch sử
+  clipboard tiếng Việt không phân biệt hoa/thường/dấu (cả trên UI và `GET /api/clipboard?q=`).
+- **Độ ổn định WebSocket & log lỗi có cấu trúc**: WebSocket phía PWA và `/desktop`
+  tự kết nối lại với exponential backoff + jitter (1s → 30s), tự nối lại khi có mạng
+  hoặc mở lại tab, hiển thị rõ trạng thái kết nối + đếm ngược + nút **Nối lại ngay**;
+  server ghi log lỗi JSON có cấu trúc tối thiểu (`apps/server/src/logger.ts`) với
+  redaction chặt (không bao giờ log token, PIN, header Authorization hay query `?token=`/`?pair=`).
+- **Tài liệu demo**: thêm [`docs/DEMO.md`](docs/DEMO.md) gồm kịch bản quay video demo
+  2 phút và checklist kiểm thử Windows/iPhone/`.exe` thật còn nợ.
+- **Test mới**: thêm 10 test Vitest (`apps/server/test/v102.test.ts`: hủy upload giữa
+  chừng/cắt cụt boundary/upload lại cùng tên, ẩn file đang dở, log lỗi có cấu trúc
+  không lộ token/PIN, tìm kiếm clipboard, broadcast đúng chiều, tốc độ/ETA/backoff)
+  và 2 mục smoke HTTP thật (`scripts/smoke-test.mjs`) → tổng Vitest 47/47, smoke 29/29.
+
+### Fixed
+- Trang `/desktop` gửi clipboard không còn tự nhận lại sự kiện WebSocket `clipboard`
+  của chính mình (tránh hiện toast nhầm như nhận từ iPhone).
+- Hiển thị rõ cảnh báo lỗi chuyển đổi HEIC (`conversionError`) ngay trên thẻ file
+  trong hàng đợi upload của PWA.
+- Electron Tray (`apps/desktop/src/main.ts`) dùng backoff tăng dần khi thử kiểm tra
+  trạng thái server lúc mới khởi động.
+
 ## [1.0.1] — 2026-12-22
 
 Rà soát toàn diện đối chiếu tài liệu với code + kiểm tra bảo mật; mọi mục dưới

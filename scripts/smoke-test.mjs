@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -200,6 +201,47 @@ const heicForm = new FormData();
 heicForm.append("file", new Blob([heicBytes]), "smoke.heic");
 const heicUp = await json("/api/upload", { method: "POST", headers: auth2, body: heicForm });
 check("HEIC tự chuyển JPG", heicUp.status === 200 && heicUp.body.data.files.some((f) => f.name === "smoke.jpg"));
+
+// 10. Tìm kiếm clipboard + hủy upload dọn file dở
+const clipSearch = await json(`/api/clipboard?q=${encodeURIComponent("tu shortcuts")}`, { headers: auth2 });
+check(
+  "tìm kiếm lịch sử clipboard",
+  clipSearch.status === 200 && clipSearch.body.data.items.some((i) => i.text === "Từ Shortcuts"),
+);
+
+const abortName = `smoke-aborted-${Date.now()}.bin`;
+const baseUrl = new URL(BASE);
+await new Promise((resolve) => {
+  const boundary = "----SmokeAbortBoundary";
+  const prefix = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${abortName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+  );
+  const req = http.request({
+    hostname: baseUrl.hostname,
+    port: baseUrl.port || 80,
+    path: "/api/upload",
+    method: "POST",
+    headers: {
+      authorization: auth2.authorization,
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+      "content-length": String(prefix.length + 5 * 1024 * 1024),
+    },
+  });
+  req.on("error", () => resolve());
+  req.write(prefix);
+  req.write(crypto.randomBytes(128 * 1024));
+  setTimeout(() => {
+    req.destroy();
+    resolve();
+  }, 150);
+});
+await new Promise((r) => setTimeout(r, 250));
+const filesAfterAbort = await json("/api/files", { headers: auth2 });
+const abortCleaned =
+  filesAfterAbort.status === 200 &&
+  !filesAfterAbort.body.data.some((f) => f.name === abortName) &&
+  (!tmpRoot || !fs.existsSync(path.join(tmpRoot, "downloads", abortName)));
+check("hủy upload dọn file dở", abortCleaned);
 
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));

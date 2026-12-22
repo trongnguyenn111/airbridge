@@ -1,12 +1,42 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
-  api, auth, downloadUrl, formatBytes, formatTime, uploadCamera, uploadFile, wsUrl,
+  api, auth, downloadFileWithProgress, downloadUrl, formatBytes, formatTime,
+  TransferCancelledError, uploadCamera, uploadFile, wsUrl,
   type ClipItem, type FileItem, type RemoteAction, type Status, type WsEvent,
 } from '../api';
+import { formatEta, formatSpeed, matchesClipSearch, type TransferMetrics } from '../transfer';
+import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import { useToast } from './Toasts';
+import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 
 type Tab = 'send' | 'files' | 'clip' | 'link' | 'remote';
-interface UploadJob { id: number; name: string; size: number; pct: number; state: 'wait' | 'up' | 'done' | 'error'; error?: string }
+type UploadState = 'queued' | 'uploading' | 'done' | 'cancelled' | 'error';
+
+interface UploadJob {
+  id: number;
+  name: string;
+  size: number;
+  loaded: number;
+  pct: number;
+  speedBps: number;
+  etaSec: number | null;
+  state: UploadState;
+  error?: string;
+  warning?: string;
+  convertedName?: string;
+}
+
+interface DownloadJob {
+  loaded: number;
+  total: number;
+  pct: number;
+  speedBps: number;
+  etaSec: number | null;
+  state: 'downloading' | 'done' | 'cancelled' | 'error';
+  error?: string;
+}
+
+const LARGE_BLOB_WARN_BYTES = 250 * 1024 * 1024;
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
   { id: 'send', icon: '📤', label: 'Gửi file' },
@@ -20,7 +50,7 @@ export default function MobileApp() {
   const toast = useToast();
   const [status, setStatus] = useState<Status | null>(null);
   const [paired, setPaired] = useState<boolean | null>(null); // null = đang kiểm tra
-  const [wsLive, setWsLive] = useState(false);
+  const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
   const [tab, setTab] = useState<Tab>('send');
 
   const [pin, setPin] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
@@ -32,14 +62,27 @@ export default function MobileApp() {
   const [dragOver, setDragOver] = useState(false);
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const [filesError, setFilesError] = useState('');
+  const [downloads, setDownloads] = useState<Record<string, DownloadJob>>({});
   const [clipText, setClipText] = useState('');
+  const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
   const [linkUrl, setLinkUrl] = useState('');
+  const [remoteError, setRemoteError] = useState('');
+
   const jobSeq = useRef(0);
+  const jobFilesRef = useRef<Map<number, File>>(new Map());
+  const pendingQueueRef = useRef<number[]>([]);
+  const queueRunningRef = useRef(false);
+  const activeUploadAbortRef = useRef<{ jobId: number; controller: AbortController } | null>(null);
+  const downloadAbortsRef = useRef<Map<string, AbortController>>(new Map());
+  const wsRef = useRef<ReconnectingWsHandle | null>(null);
+
   const fileInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
-  const [remoteError, setRemoteError] = useState('');
+  const clipInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const retryWaitSec = useRetryCountdown(wsStatus.state === 'reconnecting' ? wsStatus.nextRetryAt : null);
 
   const loadFiles = useCallback(async () => {
     try { setFiles(await api.files()); setFilesError(''); }
@@ -51,6 +94,21 @@ export default function MobileApp() {
     catch { /* giữ lịch sử cũ, toast ở thao tác gửi */ }
   }, []);
 
+  const copyText = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Đã copy vào clipboard', 'ok');
+    } catch {
+      // Safari iOS trên HTTP LAN khoá Clipboard API: dùng cách cũ, vẫn không được thì báo rõ.
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      toast(ok ? 'Đã copy vào clipboard' : 'Safari chặn copy tự động — nhấn giữ đoạn chữ để copy tay', ok ? 'ok' : 'error');
+    }
+  }, [toast]);
+
   // Kiểm tra phiên ghép đôi khi mở app.
   useEffect(() => {
     if (!auth.token) { setPaired(false); return; }
@@ -59,25 +117,53 @@ export default function MobileApp() {
       .catch(() => setPaired(false));
   }, []);
 
-  // WebSocket: toast sự kiện, revoke -> về màn ghép đôi. Tự nối lại khi rớt.
+  // Hủy truyền file đang chạy nếu rời trang.
+  useEffect(() => {
+    const dlAborts = downloadAbortsRef.current;
+    return () => {
+      activeUploadAbortRef.current?.controller.abort();
+      for (const ctrl of dlAborts.values()) ctrl.abort();
+      dlAborts.clear();
+    };
+  }, []);
+
+  // WebSocket: tự nối lại với exponential backoff, toast sự kiện, revoke -> về màn ghép đôi.
   useEffect(() => {
     if (!paired) return;
-    let ws: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout>;
-    let closed = false;
-    const connect = () => {
-      ws = new WebSocket(wsUrl());
-      ws.onopen = () => setWsLive(true);
-      ws.onclose = (e) => { setWsLive(false); if (e.code === 4401) { auth.clear(); setPaired(false); setStatus(null); return; } if (!closed) retry = setTimeout(connect, 3000); };
-      ws.onerror = () => ws?.close();
-      ws.onmessage = (ev) => {
+    const handle = createReconnectingWs({
+      getUrl: wsUrl,
+      onStatus: setWsStatus,
+      onOpen: () => {
+        void loadFiles();
+        void loadClip();
+      },
+      onUnauthorized: () => {
+        auth.clear();
+        setPaired(false);
+        setStatus(null);
+        toast('Thiết bị đã bị thu hồi ghép đôi trên PC', 'error');
+      },
+      onMessage: (raw) => {
         let msg: WsEvent;
-        try { msg = JSON.parse(String(ev.data)) as WsEvent; } catch { return; }
+        try { msg = JSON.parse(raw) as WsEvent; } catch { return; }
         if (msg.type === 'revoke') {
           auth.clear(); setPaired(false); setStatus(null);
           toast('Thiết bị đã bị thu hồi ghép đôi trên PC', 'error');
         } else if (msg.type === 'clipboard') {
-          toast(`📋 Clipboard mới${msg.item?.from ? ` từ ${String(msg.item.from)}` : ''}: ${String(msg.item?.text ?? '').slice(0, 80)}`);
+          const text = String(msg.item?.text ?? '');
+          const from = msg.item?.from ? String(msg.item.from) : 'máy tính';
+          const preview = text.length > 70 ? `${text.slice(0, 70)}…` : text;
+          toast(
+            `📋 Clipboard từ ${from}: ${preview}`,
+            'ok',
+            text ? { label: 'Copy', onClick: () => void copyText(text) } : undefined,
+          );
+          if (text) {
+            setClipItems((prev) => {
+              if (prev[0]?.text === text) return prev;
+              return [{ text, from, at: msg.item?.at ?? new Date().toISOString(), source: msg.item?.source }, ...prev].slice(0, 50);
+            });
+          }
           void loadClip();
         } else if (msg.type === 'upload') {
           toast(`📥 PC vừa nhận file: ${String(msg.file?.name ?? '')}`, 'ok');
@@ -85,11 +171,14 @@ export default function MobileApp() {
         } else if (msg.type === 'pairing') {
           toast('🔗 Có thiết bị vừa ghép đôi', 'ok');
         }
-      };
+      },
+    });
+    wsRef.current = handle;
+    return () => {
+      handle.close();
+      wsRef.current = null;
     };
-    connect();
-    return () => { closed = true; clearTimeout(retry); ws?.close(); };
-  }, [paired, loadClip, loadFiles, toast]);
+  }, [paired, loadClip, loadFiles, copyText, toast]);
 
   useEffect(() => {
     if (!paired) return;
@@ -112,55 +201,273 @@ export default function MobileApp() {
     } finally { setPairing(false); }
   }
 
-  async function sendFiles(list: FileList | File[]) {
+  const updateJobProgress = useCallback((jobId: number, m: TransferMetrics) => {
+    setJobs((prev) =>
+      prev.map((x) =>
+        x.id === jobId
+          ? { ...x, loaded: m.loaded, pct: m.pct, speedBps: m.speedBps, etaSec: m.etaSec }
+          : x,
+      ),
+    );
+  }, []);
+
+  const processQueue = useCallback(async () => {
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      while (pendingQueueRef.current.length > 0) {
+        const jobId = pendingQueueRef.current.shift()!;
+        const file = jobFilesRef.current.get(jobId);
+        if (!file) continue;
+
+        const controller = new AbortController();
+        activeUploadAbortRef.current = { jobId, controller };
+
+        setJobs((prev) =>
+          prev.map((x) =>
+            x.id === jobId
+              ? { ...x, state: 'uploading', loaded: 0, pct: 0, speedBps: 0, etaSec: null, error: undefined, warning: undefined }
+              : x,
+          ),
+        );
+
+        try {
+          const savedFiles = await uploadFile(
+            file,
+            (metrics) => updateJobProgress(jobId, metrics),
+            controller.signal,
+          );
+          const convError = savedFiles.find((f) => f.conversionError)?.conversionError;
+          const converted = savedFiles.find((f) => f.convertedFrom)?.name;
+          jobFilesRef.current.delete(jobId);
+          setJobs((prev) =>
+            prev.map((x) =>
+              x.id === jobId
+                ? {
+                    ...x,
+                    loaded: x.size,
+                    pct: 100,
+                    etaSec: 0,
+                    state: 'done',
+                    warning: convError,
+                    convertedName: converted,
+                  }
+                : x,
+            ),
+          );
+          if (convError) {
+            toast(`Đã gửi ${file.name} (chuyển JPG lỗi: ${convError})`, 'error');
+          } else {
+            toast(`Đã gửi ${file.name} lên PC`, 'ok');
+          }
+        } catch (err) {
+          if (err instanceof TransferCancelledError) {
+            setJobs((prev) =>
+              prev.map((x) =>
+                x.id === jobId
+                  ? { ...x, state: 'cancelled', speedBps: 0, etaSec: null, error: undefined }
+                  : x,
+              ),
+            );
+            toast(`Đã hủy gửi ${file.name} (server dọn file dở)`, 'info');
+          } else {
+            const message = err instanceof Error ? err.message : 'Tải lên thất bại';
+            setJobs((prev) =>
+              prev.map((x) =>
+                x.id === jobId
+                  ? { ...x, state: 'error', speedBps: 0, etaSec: null, error: message }
+                  : x,
+              ),
+            );
+            toast(`Gửi ${file.name} thất bại: ${message}`, 'error');
+          }
+        } finally {
+          if (activeUploadAbortRef.current?.jobId === jobId) {
+            activeUploadAbortRef.current = null;
+          }
+        }
+      }
+    } finally {
+      queueRunningRef.current = false;
+      void loadFiles();
+    }
+  }, [loadFiles, toast, updateJobProgress]);
+
+  function sendFiles(list: FileList | File[]) {
     const chosen = [...list];
     if (!chosen.length) return;
-    const newJobs: UploadJob[] = chosen.map((f) => ({
-      id: ++jobSeq.current, name: f.name, size: f.size, pct: 0, state: 'wait',
-    }));
+    const newJobs: UploadJob[] = chosen.map((f) => {
+      const id = ++jobSeq.current;
+      jobFilesRef.current.set(id, f);
+      pendingQueueRef.current.push(id);
+      return {
+        id,
+        name: f.name,
+        size: f.size,
+        loaded: 0,
+        pct: 0,
+        speedBps: 0,
+        etaSec: null,
+        state: 'queued',
+      };
+    });
     setJobs((j) => [...newJobs, ...j]);
-    for (let i = 0; i < chosen.length; i++) {
-      const job = newJobs[i];
-      setJobs((j) => j.map((x) => (x.id === job.id ? { ...x, state: 'up' } : x)));
-      try {
-        await uploadFile(chosen[i], (pct) =>
-          setJobs((j) => j.map((x) => (x.id === job.id ? { ...x, pct } : x))));
-        setJobs((j) => j.map((x) => (x.id === job.id ? { ...x, pct: 100, state: 'done' } : x)));
-        toast(`Đã gửi ${job.name} lên PC`, 'ok');
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Tải lên thất bại';
-        setJobs((j) => j.map((x) => (x.id === job.id ? { ...x, state: 'error', error: message } : x)));
-        toast(`Gửi ${job.name} thất bại: ${message}`, 'error');
-      }
+    void processQueue();
+  }
+
+  function cancelUploadJob(jobId: number) {
+    if (activeUploadAbortRef.current?.jobId === jobId) {
+      activeUploadAbortRef.current.controller.abort();
+      return;
     }
-    void loadFiles();
+    const idx = pendingQueueRef.current.indexOf(jobId);
+    if (idx >= 0) pendingQueueRef.current.splice(idx, 1);
+    setJobs((prev) =>
+      prev.map((x) =>
+        x.id === jobId && x.state === 'queued'
+          ? { ...x, state: 'cancelled', speedBps: 0, etaSec: null }
+          : x,
+      ),
+    );
+  }
+
+  function cancelAllUploads() {
+    const queuedIds = new Set(pendingQueueRef.current.splice(0, pendingQueueRef.current.length));
+    setJobs((prev) =>
+      prev.map((x) =>
+        queuedIds.has(x.id) ? { ...x, state: 'cancelled', speedBps: 0, etaSec: null } : x,
+      ),
+    );
+    activeUploadAbortRef.current?.controller.abort();
+  }
+
+  function retryUploadJob(jobId: number) {
+    if (!jobFilesRef.current.has(jobId)) return;
+    pendingQueueRef.current.push(jobId);
+    setJobs((prev) =>
+      prev.map((x) =>
+        x.id === jobId
+          ? { ...x, state: 'queued', loaded: 0, pct: 0, speedBps: 0, etaSec: null, error: undefined, warning: undefined }
+          : x,
+      ),
+    );
+    void processQueue();
+  }
+
+  function clearFinishedJobs() {
+    setJobs((prev) => {
+      const keep: UploadJob[] = [];
+      for (const j of prev) {
+        if (j.state === 'queued' || j.state === 'uploading') keep.push(j);
+        else jobFilesRef.current.delete(j.id);
+      }
+      return keep;
+    });
+  }
+
+  async function startDownload(f: FileItem) {
+    if (downloadAbortsRef.current.has(f.name)) return;
+    const controller = new AbortController();
+    downloadAbortsRef.current.set(f.name, controller);
+
+    setDownloads((prev) => ({
+      ...prev,
+      [f.name]: { loaded: 0, total: f.size, pct: 0, speedBps: 0, etaSec: null, state: 'downloading' },
+    }));
+
+    try {
+      await downloadFileWithProgress(
+        f.name,
+        f.size,
+        (m) => {
+          setDownloads((prev) => ({
+            ...prev,
+            [f.name]: {
+              loaded: m.loaded,
+              total: m.total,
+              pct: m.pct,
+              speedBps: m.speedBps,
+              etaSec: m.etaSec,
+              state: 'downloading',
+            },
+          }));
+        },
+        controller.signal,
+      );
+      setDownloads((prev) => ({
+        ...prev,
+        [f.name]: {
+          loaded: f.size,
+          total: f.size,
+          pct: 100,
+          speedBps: prev[f.name]?.speedBps ?? 0,
+          etaSec: 0,
+          state: 'done',
+        },
+      }));
+      toast(`Đã tải xong ${f.name}`, 'ok');
+    } catch (err) {
+      if (err instanceof TransferCancelledError) {
+        setDownloads((prev) => ({
+          ...prev,
+          [f.name]: {
+            loaded: prev[f.name]?.loaded ?? 0,
+            total: f.size,
+            pct: prev[f.name]?.pct ?? 0,
+            speedBps: 0,
+            etaSec: null,
+            state: 'cancelled',
+          },
+        }));
+        toast(`Đã hủy tải ${f.name}`, 'info');
+      } else {
+        const message = err instanceof Error ? err.message : 'Tải xuống thất bại';
+        setDownloads((prev) => ({
+          ...prev,
+          [f.name]: {
+            loaded: prev[f.name]?.loaded ?? 0,
+            total: f.size,
+            pct: prev[f.name]?.pct ?? 0,
+            speedBps: 0,
+            etaSec: null,
+            state: 'error',
+            error: message,
+          },
+        }));
+        toast(`Tải ${f.name} thất bại: ${message}`, 'error');
+      }
+    } finally {
+      downloadAbortsRef.current.delete(f.name);
+    }
+  }
+
+  function cancelDownload(name: string) {
+    downloadAbortsRef.current.get(name)?.abort();
   }
 
   function onDrop(e: DragEvent) {
     e.preventDefault(); setDragOver(false);
-    void sendFiles(e.dataTransfer.files);
-  }
-
-  async function copyText(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast('Đã copy vào clipboard', 'ok');
-    } catch {
-      // Safari iOS trên HTTP LAN khoá Clipboard API: dùng cách cũ, vẫn không được thì báo rõ.
-      const ta = document.createElement('textarea');
-      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      toast(ok ? 'Đã copy vào clipboard' : 'Safari chặn copy tự động — nhấn giữ đoạn chữ để copy tay', ok ? 'ok' : 'error');
-    }
+    sendFiles(e.dataTransfer.files);
   }
 
   async function pasteFromDevice() {
+    if (!navigator.clipboard?.readText) {
+      clipInputRef.current?.focus();
+      toast('Safari iOS khoá đọc clipboard tự động trên HTTP LAN — hãy chạm giữ ô nhập bên trên rồi chọn Dán', 'error');
+      return;
+    }
     try {
-      setClipText(await navigator.clipboard.readText());
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        toast('Clipboard trên máy này đang trống', 'info');
+        return;
+      }
+      setClipText(text);
+      clipInputRef.current?.focus();
+      toast('Đã dán nhanh từ clipboard', 'ok');
     } catch {
-      toast('Safari iOS khoá đọc clipboard trên HTTP LAN — hãy nhấn giữ ô nhập rồi chọn Dán', 'error');
+      clipInputRef.current?.focus();
+      toast('Safari iOS khoá đọc clipboard trên HTTP LAN — hãy nhấn giữ ô nhập bên trên rồi chọn Dán', 'error');
     }
   }
 
@@ -181,6 +488,23 @@ export default function MobileApp() {
     } catch (err) { toast(err instanceof Error ? err.message : 'Không mở được link', 'error'); }
   }
 
+  const queueStats = useMemo(() => {
+    let uploading = 0; let queued = 0; let done = 0; let cancelled = 0; let error = 0;
+    for (const j of jobs) {
+      if (j.state === 'uploading') uploading++;
+      else if (j.state === 'queued') queued++;
+      else if (j.state === 'done') done++;
+      else if (j.state === 'cancelled') cancelled++;
+      else if (j.state === 'error') error++;
+    }
+    return { uploading, queued, done, cancelled, error };
+  }, [jobs]);
+
+  const filteredClipItems = useMemo(
+    () => clipItems.filter((item) => matchesClipSearch(item, clipQuery)),
+    [clipItems, clipQuery],
+  );
+
   return (
     <div className="mx-auto w-full max-w-xl px-4 pb-10 pt-[max(1rem,env(safe-area-inset-top))] sm:max-w-2xl">
       <header className="glass flex items-center justify-between gap-3 rounded-3xl px-4 py-3">
@@ -191,11 +515,34 @@ export default function MobileApp() {
             <p className="text-xs text-slate-400">{status?.serverName ? `Máy tính: ${status.serverName}` : 'iPhone ↔ Windows qua LAN'}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-300">
-          <span className={`h-2.5 w-2.5 rounded-full ${paired && wsLive ? 'dot-live bg-emerald-400' : paired ? 'bg-amber-400' : 'bg-slate-500'}`} />
-          {paired === null ? 'Đang kiểm tra…' : !paired ? 'Chưa ghép đôi' : wsLive ? 'Đã kết nối' : 'Đang nối lại…'}
-        </div>
+        <WsStatusBadge
+          status={wsStatus}
+          onReconnect={() => wsRef.current?.reconnectNow()}
+          unpairedLabel={paired === null ? 'Đang kiểm tra…' : !paired ? 'Chưa ghép đôi' : undefined}
+        />
       </header>
+
+      {paired && (wsStatus.state === 'reconnecting' || wsStatus.state === 'offline') && (
+        <div
+          role="status"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-100"
+        >
+          <span>
+            {wsStatus.state === 'offline'
+              ? '⚠️ Thiết bị đang ngoại tuyến — sẽ tự nối lại khi có Wi-Fi.'
+              : retryWaitSec !== null && retryWaitSec > 0
+                ? `⚠️ Mất kết nối tới PC — tự nối lại sau ${retryWaitSec}s (lần ${wsStatus.attempt}).`
+                : `⚠️ Đang thử nối lại tới PC (lần ${wsStatus.attempt})…`}
+          </span>
+          <button
+            type="button"
+            onClick={() => wsRef.current?.reconnectNow()}
+            className="rounded-xl border border-amber-300/40 bg-amber-400/20 px-3 py-1 font-semibold text-amber-50 transition hover:bg-amber-400/30 active:scale-95"
+          >
+            Nối lại ngay
+          </button>
+        </div>
+      )}
 
       {paired === null && <p className="mt-10 text-center text-slate-400">Đang kiểm tra kết nối…</p>}
 
@@ -272,13 +619,13 @@ export default function MobileApp() {
                 className={`mt-4 cursor-pointer rounded-3xl border-2 border-dashed px-4 py-10 text-center transition ${
                   dragOver ? 'border-sky-400 bg-sky-400/15 scale-[1.01]' : 'border-white/20 bg-white/5 hover:bg-white/10'}`}>
                 <div className="text-5xl">☁️</div>
-                <p className="mt-3 font-semibold">Kéo &amp; thả file vào đây</p>
-                <p className="mt-1 text-sm text-slate-400">hoặc bấm để chọn ảnh / file từ iPhone</p>
+                <p className="mt-3 font-semibold">Kéo &amp; thả nhiều file vào đây</p>
+                <p className="mt-1 text-sm text-slate-400">hoặc bấm để chọn ảnh / video / file từ iPhone</p>
               </div>
               <input ref={fileInput} type="file" multiple hidden
-                onChange={(e) => { if (e.target.files) void sendFiles(e.target.files); e.target.value = ''; }} />
+                onChange={(e) => { if (e.target.files) sendFiles(e.target.files); e.target.value = ''; }} />
               <input ref={photoInput} type="file" accept="image/*" multiple hidden
-                onChange={(e) => { if (e.target.files) void sendFiles(e.target.files); e.target.value = ''; }} />
+                onChange={(e) => { if (e.target.files) sendFiles(e.target.files); e.target.value = ''; }} />
               <div className="mt-4 flex gap-3">
                 <button className="btn-primary flex-1" onClick={() => fileInput.current?.click()}>Chọn file</button>
                 <button className="btn-soft flex-1" onClick={() => photoInput.current?.click()}>Chọn ảnh</button>
@@ -302,26 +649,121 @@ export default function MobileApp() {
               <p className="mt-3 text-xs text-slate-500">
                 Ảnh HEIC được tự chuyển thêm bản JPG trên PC (tắt/bật trong Cài đặt trên PC), file gốc vẫn giữ.
               </p>
+
               {jobs.length > 0 && (
-                <ul className="mt-5 space-y-3">
-                  {jobs.map((j) => (
-                    <li key={j.id} className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
-                      <div className="flex items-baseline justify-between gap-3 text-sm">
-                        <span className="min-w-0 truncate font-medium">{j.name}</span>
-                        <span className="shrink-0 text-xs text-slate-400">
-                          {j.state === 'done' ? '✅ Xong' : j.state === 'error' ? '❌ Lỗi' : j.state === 'wait' ? 'Đang chờ' : `${j.pct}%`}
-                          {' · '}{formatBytes(j.size)}
-                        </span>
-                      </div>
-                      <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
-                        <div className={`h-full rounded-full transition-all duration-200 ${
-                          j.state === 'error' ? 'bg-red-400' : 'bg-gradient-to-r from-sky-400 to-fuchsia-400'}`}
-                          style={{ width: `${j.state === 'error' ? 100 : j.pct}%` }} />
-                      </div>
-                      {j.error && <p className="mt-1.5 text-xs text-red-200">{j.error}</p>}
-                    </li>
-                  ))}
-                </ul>
+                <div className="mt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                    <span className="font-medium">
+                      Hàng đợi ({jobs.length} file):
+                      {queueStats.uploading > 0 && ` ${queueStats.uploading} đang gửi`}
+                      {queueStats.queued > 0 && ` · ${queueStats.queued} đang chờ`}
+                      {queueStats.done > 0 && ` · ${queueStats.done} xong`}
+                      {queueStats.cancelled > 0 && ` · ${queueStats.cancelled} đã hủy`}
+                      {queueStats.error > 0 && ` · ${queueStats.error} lỗi`}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(queueStats.uploading > 0 || queueStats.queued > 0) && (
+                        <button
+                          type="button"
+                          onClick={cancelAllUploads}
+                          className="rounded-lg border border-red-400/35 bg-red-500/15 px-2.5 py-1 text-[11px] font-medium text-red-200 transition hover:bg-red-500/25"
+                        >
+                          Hủy tất cả
+                        </button>
+                      )}
+                      {(queueStats.done > 0 || queueStats.cancelled > 0 || queueStats.error > 0) && (
+                        <button
+                          type="button"
+                          onClick={clearFinishedJobs}
+                          className="rounded-lg border border-white/15 bg-white/8 px-2.5 py-1 text-[11px] text-slate-300 transition hover:bg-white/15"
+                        >
+                          Xóa đã xong
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <ul className="mt-3 space-y-3">
+                    {jobs.map((j) => {
+                      const badge =
+                        j.state === 'uploading'
+                          ? { text: `⬆️ Đang gửi · ${j.pct}%`, cls: 'bg-sky-500/20 text-sky-200 border-sky-400/30' }
+                          : j.state === 'queued'
+                            ? { text: '⏳ Đang chờ', cls: 'bg-white/10 text-slate-300 border-white/15' }
+                            : j.state === 'done'
+                              ? { text: '✅ Hoàn tất', cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30' }
+                              : j.state === 'cancelled'
+                                ? { text: '🚫 Đã hủy', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/30' }
+                                : { text: '❌ Lỗi', cls: 'bg-red-500/20 text-red-200 border-red-400/30' };
+                      const barClass =
+                        j.state === 'error'
+                          ? 'bg-red-400'
+                          : j.state === 'cancelled'
+                            ? 'bg-amber-400/80'
+                            : j.state === 'done'
+                              ? 'bg-emerald-400'
+                              : 'bg-gradient-to-r from-sky-400 to-fuchsia-400';
+
+                      return (
+                        <li key={j.id} className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="min-w-0 flex-1 truncate font-medium">{j.name}</span>
+                            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}>
+                              {badge.text}
+                            </span>
+                            {(j.state === 'uploading' || j.state === 'queued') && (
+                              <button
+                                type="button"
+                                onClick={() => cancelUploadJob(j.id)}
+                                className="shrink-0 rounded-lg border border-red-400/35 bg-red-500/15 px-2.5 py-0.5 text-xs font-medium text-red-200 transition hover:bg-red-500/25 active:scale-95"
+                              >
+                                Hủy
+                              </button>
+                            )}
+                            {(j.state === 'cancelled' || j.state === 'error') && jobFilesRef.current.has(j.id) && (
+                              <button
+                                type="button"
+                                onClick={() => retryUploadJob(j.id)}
+                                className="shrink-0 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 active:scale-95"
+                              >
+                                Gửi lại
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className={`h-full rounded-full transition-all duration-150 ${barClass}`}
+                              style={{ width: `${j.state === 'error' ? 100 : j.pct}%` }}
+                            />
+                          </div>
+
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400">
+                            <span>
+                              {j.state === 'uploading'
+                                ? `${formatBytes(j.loaded)} / ${formatBytes(j.size)}`
+                                : formatBytes(j.size)}
+                            </span>
+                            {j.state === 'uploading' && (
+                              <span className="text-sky-200">
+                                {formatSpeed(j.speedBps)} · {formatEta(j.etaSec)}
+                              </span>
+                            )}
+                            {j.state === 'cancelled' && (
+                              <span className="text-amber-200/90">Đã hủy — server tự dọn file dở</span>
+                            )}
+                            {j.state === 'done' && j.convertedName && (
+                              <span className="text-emerald-200/90">+ bản JPG: {j.convertedName}</span>
+                            )}
+                          </div>
+
+                          {j.warning && <p className="mt-1.5 text-xs text-amber-200">⚠️ Chuyển JPG lỗi: {j.warning}</p>}
+                          {j.error && <p className="mt-1.5 text-xs text-red-200">{j.error}</p>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               )}
             </section>
           )}
@@ -336,19 +778,90 @@ export default function MobileApp() {
               {files === null && !filesError && <p className="mt-4 text-sm text-slate-400">Đang tải danh sách…</p>}
               {files?.length === 0 && <p className="mt-4 text-sm text-slate-400">Chưa có file nào trên PC. Gửi file ở tab đầu tiên nhé.</p>}
               <ul className="mt-4 space-y-2.5">
-                {files?.map((f) => (
-                  <li key={f.name}>
-                    <a href={downloadUrl(f.name)} download={f.name}
-                      className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 transition hover:bg-white/10 active:scale-[.99]">
-                      <span className="text-2xl">📄</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{f.name}</span>
-                        <span className="block text-xs text-slate-400">{formatBytes(f.size)} · {formatTime(f.mtime)}</span>
-                      </span>
-                      <span className="text-sm font-semibold text-sky-300">Tải ↓</span>
-                    </a>
-                  </li>
-                ))}
+                {files?.map((f) => {
+                  const dl = downloads[f.name];
+                  const isDownloading = dl?.state === 'downloading';
+                  const isVeryLarge = f.size > LARGE_BLOB_WARN_BYTES;
+                  return (
+                    <li key={f.name} className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <span className="text-2xl">📄</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{f.name}</span>
+                          <span className="block text-xs text-slate-400">{formatBytes(f.size)} · {formatTime(f.mtime)}</span>
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isDownloading ? (
+                            <button
+                              type="button"
+                              onClick={() => cancelDownload(f.name)}
+                              className="rounded-xl border border-red-400/35 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 active:scale-95"
+                            >
+                              Hủy
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void startDownload(f)}
+                              className="rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 active:scale-95"
+                            >
+                              Tải ↓
+                            </button>
+                          )}
+                          <a
+                            href={downloadUrl(f.name)}
+                            download={f.name}
+                            title="Tải trực tiếp qua trình duyệt (hỗ trợ Range / file rất lớn)"
+                            className="rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-xs text-slate-300 transition hover:bg-white/15"
+                          >
+                            Trực tiếp
+                          </a>
+                        </div>
+                      </div>
+
+                      {isVeryLarge && !isDownloading && (
+                        <p className="mt-1.5 text-[11px] text-amber-200/90">
+                          File lớn (&gt;250 MB): trên iPhone nên dùng “Trực tiếp” để tránh giới hạn bộ nhớ Safari.
+                        </p>
+                      )}
+
+                      {dl && (
+                        <div className="mt-2.5">
+                          <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className={`h-full rounded-full transition-all duration-150 ${
+                                dl.state === 'error'
+                                  ? 'bg-red-400'
+                                  : dl.state === 'cancelled'
+                                    ? 'bg-amber-400/80'
+                                    : dl.state === 'done'
+                                      ? 'bg-emerald-400'
+                                      : 'bg-gradient-to-r from-sky-400 to-fuchsia-400'
+                              }`}
+                              style={{ width: `${dl.state === 'error' ? 100 : dl.pct}%` }}
+                            />
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                            <span>
+                              {dl.state === 'downloading'
+                                ? `${dl.pct}% · ${formatBytes(dl.loaded)} / ${formatBytes(dl.total)}`
+                                : dl.state === 'done'
+                                  ? '✅ Đã tải xong'
+                                  : dl.state === 'cancelled'
+                                    ? '🚫 Đã hủy tải xuống'
+                                    : `❌ ${dl.error ?? 'Tải xuống thất bại'}`}
+                            </span>
+                            {dl.state === 'downloading' && (
+                              <span className="text-sky-200">
+                                {formatSpeed(dl.speedBps)} · {formatEta(dl.etaSec)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -357,12 +870,12 @@ export default function MobileApp() {
             <section className="glass mt-4 rounded-[2rem] p-5">
               <h2 className="text-xl font-bold">Clipboard</h2>
               <label htmlFor="clip-text" className="mb-1.5 mt-4 block text-sm font-medium text-slate-300">Gửi văn bản sang PC</label>
-              <textarea id="clip-text" className="field resize-y" rows={4}
+              <textarea ref={clipInputRef} id="clip-text" className="field resize-y" rows={4}
                 placeholder="Dán hoặc nhập nội dung cần gửi…" value={clipText}
                 onChange={(e) => setClipText(e.target.value)} />
               <div className="mt-3 flex flex-wrap gap-2.5">
                 <button className="btn-primary flex-1" disabled={!clipText.trim()} onClick={() => void onSendClip()}>Gửi sang PC</button>
-                <button className="btn-soft" onClick={() => void pasteFromDevice()}>Dán từ máy này</button>
+                <button className="btn-soft" onClick={() => void pasteFromDevice()}>📋 Dán nhanh</button>
                 <button className="btn-ghost" onClick={() => void loadClip()}>↻ Làm mới</button>
                 <button className="btn-ghost" onClick={() => void (async () => {
                   try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard từ PC' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
@@ -374,11 +887,43 @@ export default function MobileApp() {
                 thẳng vào clipboard của PC. Muốn gửi/nhận clipboard hệ thống của iPhone tự động, hãy tạo
                 phím tắt theo mục “iOS Shortcuts Setup” bên dưới.
               </p>
-              <h3 className="mt-5 font-semibold">Lịch sử</h3>
-              <p className="text-xs text-slate-400">Bấm vào một mục để copy.</p>
+
+              <div className="mt-5 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-semibold">Lịch sử ({clipItems.length}/50)</h3>
+                  <p className="text-xs text-slate-400">Bấm vào một mục để copy.</p>
+                </div>
+                {clipQuery.trim() && (
+                  <span className="text-xs text-sky-300">Khớp {filteredClipItems.length}/{clipItems.length}</span>
+                )}
+              </div>
+              <div className="relative mt-2.5">
+                <input
+                  type="search"
+                  aria-label="Tìm trong lịch sử clipboard"
+                  className="field !py-2.5 !pr-9 text-sm"
+                  placeholder="🔍 Tìm trong lịch sử clipboard…"
+                  value={clipQuery}
+                  onChange={(e) => setClipQuery(e.target.value)}
+                />
+                {clipQuery && (
+                  <button
+                    type="button"
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    onClick={() => setClipQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg px-1.5 py-0.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
               {clipItems.length === 0 && <p className="mt-3 text-sm text-slate-400">Chưa có nội dung nào.</p>}
+              {clipItems.length > 0 && filteredClipItems.length === 0 && (
+                <p className="mt-3 text-sm text-slate-400">Không thấy mục nào khớp “{clipQuery}”.</p>
+              )}
               <ul className="mt-3 space-y-2.5">
-                {clipItems.map((item, i) => (
+                {filteredClipItems.map((item, i) => (
                   <li key={`${String(item.at)}-${i}`}>
                     <button onClick={() => void copyText(item.text)}
                       className="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:bg-white/10 active:scale-[.99]">

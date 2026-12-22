@@ -1,4 +1,6 @@
 // Lớp gọi API AirBridge (cùng origin, cổng 8765). Mọi response dạng { ok, data }.
+import { TransferMeter, formatBytesValue, type TransferMetrics } from './transfer';
+
 const TOKEN_KEY = 'airbridge_token';
 const DEVICE_ID_KEY = 'airbridge_device_id';
 const DEVICE_NAME_KEY = 'airbridge_device_name';
@@ -21,7 +23,8 @@ export const auth = {
 
 export interface Status { paired: boolean; deviceName?: string; serverName?: string; lanUrl?: string }
 export interface FileItem { name: string; size: number; mtime: string | number; convertedFrom?: string; conversionError?: string }
-export interface ClipItem { text: string; at: string | number; from?: string }
+export type ClipboardSource = 'device' | 'desktop' | 'shortcut' | 'system';
+export interface ClipItem { text: string; at: string | number; from?: string; source?: ClipboardSource }
 export interface Device {
   id?: string; deviceId?: string; deviceName?: string; name?: string;
   createdAt?: string; lastSeenAt?: string; online?: boolean;
@@ -39,13 +42,20 @@ export interface PairingCreate {
 export type WsEvent =
   | { type: 'pairing'; device?: { name?: string } }
   | { type: 'upload'; file?: { name?: string }; from?: string }
-  | { type: 'clipboard'; item?: { text?: string; from?: string } }
+  | { type: 'clipboard'; item?: { text?: string; from?: string; at?: string; source?: ClipboardSource } }
   | { type: 'open-link'; url?: string; from?: string }
   | { type: 'revoke'; deviceId?: string }
   | { type: 'camera'; file?: { name?: string }; from?: string }
   | { type: 'settings'; settings?: AirBridgeSettings };
 
 interface Envelope<T> { ok: boolean; data: T; error?: string; message?: string }
+
+export class TransferCancelledError extends Error {
+  constructor(message = 'Đã hủy truyền file') {
+    super(message);
+    this.name = 'TransferCancelledError';
+  }
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -69,7 +79,8 @@ export const api = {
     }),
   status: () => request<Status>('/api/status'),
   files: () => request<FileItem[]>('/api/files'),
-  clipboard: () => request<{ items: ClipItem[] }>('/api/clipboard'),
+  clipboard: (q?: string) =>
+    request<{ items: ClipItem[] }>(q?.trim() ? `/api/clipboard?q=${encodeURIComponent(q.trim())}` : '/api/clipboard'),
   sendClipboard: (text: string) =>
     request<unknown>('/api/clipboard', { method: 'POST', body: JSON.stringify({ text }) }),
   pullClipboard: () =>
@@ -91,26 +102,151 @@ export const api = {
   openFolder: () => request<{ dir: string }>('/api/open-folder', { method: 'POST', body: '{}' }),
 };
 
-/** Upload 1 file bằng XHR để có progress thật. Field multipart: "file". */
-export function uploadFile(file: File, onProgress: (pct: number) => void): Promise<FileItem[]> {
+/** Upload 1 file bằng XHR để có tiến độ, tốc độ, ETA và hủy chủ động (AbortSignal). Field multipart: "file". */
+export function uploadFile(
+  file: File,
+  onProgress: (metrics: TransferMetrics) => void,
+  signal?: AbortSignal,
+): Promise<FileItem[]> {
+  if (signal?.aborted) {
+    return Promise.reject(new TransferCancelledError('Đã hủy tải lên'));
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const meter = new TransferMeter(file.size);
+    let lastEmit = 0;
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      xhr.abort();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     xhr.open('POST', '/api/upload');
     if (auth.token) xhr.setRequestHeader('Authorization', `Bearer ${auth.token}`);
+
+    onProgress(meter.update(0, file.size));
+
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+      const now = Date.now();
+      const total = e.lengthComputable && e.total > 0 ? e.total : file.size;
+      if (now - lastEmit >= 80 || e.loaded >= total) {
+        lastEmit = now;
+        onProgress(meter.update(e.loaded, total, now));
+      }
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new TransferCancelledError('Đã hủy tải lên'));
     };
     xhr.onload = () => {
+      cleanup();
       let body: Envelope<{ files?: FileItem[] }> | null = null;
       try { body = JSON.parse(xhr.responseText) as Envelope<{ files?: FileItem[] }>; } catch { /* không phải JSON */ }
-      if (xhr.status >= 200 && xhr.status < 300 && body?.ok !== false) { onProgress(100); resolve(body?.data?.files ?? []); }
-      else reject(new Error(body?.error || body?.message || `Tải lên thất bại (${xhr.status})`));
+      if (xhr.status >= 200 && xhr.status < 300 && body?.ok !== false) {
+        onProgress(meter.finish());
+        resolve(body?.data?.files ?? []);
+      } else {
+        reject(new Error(body?.error || body?.message || `Tải lên thất bại (${xhr.status})`));
+      }
     };
-    xhr.onerror = () => reject(new Error('Mất kết nối tới máy tính'));
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error('Mất kết nối tới máy tính'));
+    };
     const form = new FormData();
     form.append('file', file);
     xhr.send(form);
   });
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Chờ đủ lâu để Safari iOS chuyển Blob sang trình tải của hệ thống trước khi thu hồi URL.
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+/**
+ * Tải file từ PC qua fetch + ReadableStream để hiển thị tiến độ, tốc độ, ETA và cho phép hủy.
+ * (Với file quá lớn trên thiết bị ít RAM, PWA vẫn giữ liên kết tải trực tiếp của trình duyệt.)
+ */
+export async function downloadFileWithProgress(
+  name: string,
+  expectedSize: number,
+  onProgress: (metrics: TransferMetrics) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new TransferCancelledError('Đã hủy tải xuống');
+  const meter = new TransferMeter(expectedSize);
+  onProgress(meter.update(0, expectedSize));
+
+  let res: Response;
+  try {
+    res = await fetch(`/api/files/${encodeURIComponent(name)}`, {
+      headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new TransferCancelledError('Đã hủy tải xuống');
+    }
+    throw new Error('Mất kết nối tới máy tính');
+  }
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+    throw new Error(body?.error || body?.message || `Tải xuống thất bại (${res.status})`);
+  }
+
+  const headerLen = Number(res.headers.get('Content-Length') ?? 0);
+  const total = headerLen > 0 ? headerLen : expectedSize;
+  const contentType = res.headers.get('Content-Type') ?? 'application/octet-stream';
+
+  if (!res.body) {
+    const blob = await res.blob();
+    onProgress(meter.finish());
+    triggerBlobDownload(blob, name);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: BlobPart[] = [];
+  let loaded = 0;
+  let lastEmit = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        const now = Date.now();
+        if (now - lastEmit >= 80 || loaded >= total) {
+          lastEmit = now;
+          onProgress(meter.update(loaded, total, now));
+        }
+      }
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => undefined);
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new TransferCancelledError('Đã hủy tải xuống');
+    }
+    throw new Error('Mất kết nối khi đang tải file');
+  }
+
+  const blob = new Blob(chunks, { type: contentType });
+  onProgress(meter.finish());
+  triggerBlobDownload(blob, name);
 }
 
 /** Instant Camera-to-PC: gửi ảnh vừa chụp lên PC. */
@@ -127,7 +263,7 @@ export async function uploadCamera(file: File): Promise<FileItem[]> {
   return body?.data?.files ?? [];
 }
 
-/** Thẻ <a> không gửi được header nên token đi qua query. */
+/** Thẻ <a> không gửi được header nên token đi qua query (dự phòng cho file rất lớn / tải trực tiếp). */
 export function downloadUrl(name: string): string {
   return `/api/files/${encodeURIComponent(name)}?token=${encodeURIComponent(auth.token ?? '')}`;
 }
@@ -137,13 +273,13 @@ export function wsUrl(): string {
   return `${proto}//${location.host}/ws?token=${encodeURIComponent(auth.token ?? '')}`;
 }
 
+export function desktopWsUrl(): string {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/ws`;
+}
+
 export function formatBytes(n: number): string {
-  if (!Number.isFinite(n)) return '—';
-  if (n < 1024) return `${n} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let v = n / 1024; let i = 0;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+  return formatBytesValue(n);
 }
 
 export function formatTime(t: string | number | undefined): string {

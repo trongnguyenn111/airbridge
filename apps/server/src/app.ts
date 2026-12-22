@@ -1,6 +1,10 @@
 // AirBridge server: Fastify + WebSocket + multipart + static, cùng cổng 8765.
 // createApp() tách khỏi listen để test bằng Vitest/Supertest/inject.
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import websocket from "@fastify/websocket";
 import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
@@ -22,6 +26,7 @@ import type {
 import { AIRBRIDGE_PORT, AIRBRIDGE_VERSION, REMOTE_ACTIONS } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
 import { convertHeicFileToJpeg, isHeicFilename } from "./heic.js";
+import { buildLoggerOptions, logStructuredError, type LogStream } from "./logger.js";
 import { applySettingsPatch, normalizeSettings } from "./settings.js";
 import { createPlatformAdapter, type PlatformAdapter } from "./platform.js";
 import { readJson, writeJsonAtomic } from "./store.js";
@@ -33,6 +38,8 @@ export interface AppOptions {
   adapter?: PlatformAdapter;
   pinTtlMs?: number;
   logger?: boolean;
+  /** Luồng nhận log JSON (dùng trong test để kiểm chứng log có cấu trúc không lộ token/PIN). */
+  logStream?: LogStream;
   /** Chu kỳ poll clipboard hệ thống (ms); 0 = tắt. Mặc định 3000 khi adapter hỗ trợ. */
   clipboardPollMs?: number;
   port?: number;
@@ -181,19 +188,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   let downloadDir = options.downloadDir;
 
   const app = Fastify({
-    logger: options.logger
-      ? {
-          redact: ["req.headers.authorization"],
-          serializers: {
-            req(req: { method: string; url: string }) {
-              return {
-                method: req.method,
-                url: req.url.replace(/([?&](?:token|pair)=)[^&]+/g, "$1[redacted]"),
-              };
-            },
-          },
-        }
-      : false,
+    logger: buildLoggerOptions(Boolean(options.logger), options.logStream),
     bodyLimit: 1024 * 1024,
   });
   await app.register(websocket);
@@ -218,21 +213,58 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         originHost = "";
       }
       if (!originHost || originHost !== host) {
+        logStructuredError(
+          req.log,
+          {
+            event: "security.origin_blocked",
+            code: "ORIGIN_MISMATCH",
+            statusCode: 403,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
         return reply.code(403).send({ ok: false, error: "Nguồn yêu cầu không hợp lệ" });
       }
     }
     if (isLocalhostIp(req.ip)) {
       const hostname = host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
       if (!ownHosts.has(hostname)) {
+        logStructuredError(
+          req.log,
+          {
+            event: "security.host_blocked",
+            code: "HOST_MISMATCH",
+            statusCode: 403,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
         return reply.code(403).send({ ok: false, error: "Tên máy chủ không hợp lệ" });
       }
     }
   });
 
-  // Lỗi không lộ đường dẫn/thông tin nội bộ ra client; chi tiết chỉ vào log máy chủ.
+  // Lỗi không lộ đường dẫn/thông tin nội bộ ra client; chi tiết có cấu trúc vào log máy chủ.
   app.setErrorHandler((err, req, reply) => {
     const status = (err as { statusCode?: number }).statusCode ?? 500;
-    if (status >= 500) req.log.error(err);
+    const code = (err as { code?: string }).code;
+    logStructuredError(
+      req.log,
+      {
+        event: "http.error",
+        code: code ?? `HTTP_${status}`,
+        statusCode: status,
+        method: req.method,
+        path: req.url,
+        reqId: req.id,
+        reason: err instanceof Error ? err.message : String(err),
+      },
+      status >= 500 ? "error" : "warn",
+    );
     const messages: Record<number, string> = {
       400: "Yêu cầu không hợp lệ",
       401: "Chưa xác thực",
@@ -250,8 +282,17 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await fsp.mkdir(options.dataDir, { recursive: true });
   let settings: AirBridgeSettings = normalizeSettings(await readJson(settingsFile, {}));
   downloadDir = path.resolve(settings.downloadDir || options.downloadDir);
-  await fsp.mkdir(downloadDir, { recursive: true }).catch(async () => {
+  await fsp.mkdir(downloadDir, { recursive: true }).catch(async (err: unknown) => {
     // Thư mục đã lưu không tạo được (ổ đĩa rút ra...): quay về mặc định, không crash.
+    logStructuredError(
+      app.log,
+      {
+        event: "settings.download_dir_fallback",
+        code: (err as { code?: string })?.code ?? "DOWNLOAD_DIR_UNAVAILABLE",
+        reason: err instanceof Error ? err.message : String(err),
+      },
+      "warn",
+    );
     downloadDir = path.resolve(options.downloadDir);
     settings = { ...settings, downloadDir: "" };
     await fsp.mkdir(downloadDir, { recursive: true });
@@ -275,6 +316,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const clipboard = new ClipboardHistory(await readJson(clipboardFile, []));
   let pairing: { pin: string; expiresAt: number; attempts: number } | null = null;
   const sockets = new Map<string, Set<SocketLike>>();
+  // Danh sách đường dẫn file đang ghi dở để ẩn khỏi /api/files và dọn sạch khi hủy.
+  const activeUploads = new Set<string>();
 
   const saveDevices = (): Promise<void> => writeJsonAtomic(devicesFile, devices);
   const saveSettings = (): Promise<void> => writeJsonAtomic(settingsFile, settings);
@@ -306,6 +349,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   function requireAuth(req: FastifyRequest, reply: FastifyReply): StoredDevice | null {
     const device = authDevice(req);
     if (!device) {
+      logStructuredError(
+        req.log,
+        {
+          event: "auth.rejected",
+          code: "UNAUTHORIZED",
+          statusCode: 401,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
       void reply
         .code(401)
         .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
@@ -371,8 +426,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   }));
 
   app.post("/api/pairing/create", async (req, reply) => {
-    if (!isLocalhost(req))
+    if (!isLocalhost(req)) {
+      logStructuredError(
+        req.log,
+        {
+          event: "security.localhost_only",
+          code: "LOCALHOST_ONLY",
+          statusCode: 403,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
       return reply.code(403).send({ ok: false, error: "Chỉ tạo PIN từ máy chủ" });
+    }
     const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     pairing = { pin, expiresAt: Date.now() + pinTtlMs, attempts: 0 };
     const pairUrl = `http://${lanIp()}:${port}/?pair=${pin}`;
@@ -399,10 +467,35 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         pairing.attempts += 1;
         if (pairing.attempts >= 5) {
           pairing = null;
+          logStructuredError(
+            req.log,
+            {
+              event: "pairing.locked",
+              code: "PIN_LOCKED",
+              statusCode: 429,
+              method: req.method,
+              path: req.url,
+              reqId: req.id,
+              reason: "Sai PIN quá 5 lần, PIN đã bị hủy",
+            },
+            "warn",
+          );
           return reply
             .code(429)
             .send({ ok: false, error: "Sai PIN quá 5 lần, PIN đã bị hủy. Tạo PIN mới trên PC" });
         }
+        logStructuredError(
+          req.log,
+          {
+            event: "pairing.failed",
+            code: "INVALID_PIN",
+            statusCode: 401,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
         return reply.code(401).send({ ok: false, error: "PIN không đúng" });
       }
       pairing = null; // PIN dùng một lần
@@ -507,25 +600,124 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     kind: "upload" | "camera",
   ): Promise<UploadOutcome | null> {
     const saved: TransferItem[] = [];
+    const writtenDests: string[] = [];
+    const abortController = new AbortController();
+    let reqEnded = false;
+
+    const closeAndRemove = async (
+      dest: string,
+      handle?: fsp.FileHandle | null,
+      stream?: fs.WriteStream | null,
+    ): Promise<void> => {
+      if (stream) {
+        if (!stream.destroyed) stream.destroy();
+        await new Promise<void>((resolve) => {
+          if (stream.closed) resolve();
+          else {
+            stream.once("close", () => resolve());
+            setTimeout(resolve, 250).unref();
+          }
+        });
+      }
+      if (handle) {
+        await handle.close().catch(() => undefined);
+      }
+      activeUploads.delete(dest);
+      await fsp.rm(dest, { force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
+    };
+
+    const cleanupAllWritten = async (): Promise<void> => {
+      const copy = writtenDests.splice(0, writtenDests.length);
+      for (const dest of copy) {
+        await closeAndRemove(dest);
+      }
+    };
+
+    const markAborted = (): void => {
+      if (!abortController.signal.aborted) {
+        abortController.abort(new Error("UPLOAD_ABORTED"));
+      }
+    };
+    const onRawEnd = (): void => {
+      reqEnded = true;
+    };
+    const onRawClose = (): void => {
+      if (!req.raw.complete && !reqEnded) markAborted();
+    };
+    req.raw.on("end", onRawEnd);
+    req.raw.on("aborted", markAborted);
+    req.raw.on("close", onRawClose);
+
+    const isAbortedError = (err: unknown): boolean => {
+      if (abortController.signal.aborted || req.raw.aborted) return true;
+      const e = err as { name?: string; code?: string; message?: string } | null;
+      if (!e) return false;
+      if (e.name === "AbortError" || e.code === "ABORT_ERR" || e.code === "ERR_STREAM_PREMATURE_CLOSE" || e.code === "ECONNRESET") {
+        return true;
+      }
+      return typeof e.message === "string" && /unexpected end of form|premature close|aborted/i.test(e.message);
+    };
+
     try {
       for await (const part of req.files()) {
+        if (abortController.signal.aborted || req.raw.aborted) {
+          throw new Error("UPLOAD_ABORTED");
+        }
         if (!part.filename) continue; // ô chọn file để trống
         const { filePath: dest, handle } = await reserveUniquePath(downloadDir, part.filename);
+        activeUploads.add(dest);
+        writtenDests.push(dest);
+        const writeStream = handle.createWriteStream();
         try {
-          await pipeline(part.file, handle.createWriteStream());
-        } catch (err) {
-          // Mất kết nối giữa chừng / lỗi đĩa: xóa file dở, không để lại file hỏng.
+          await pipeline(part.file, writeStream, { signal: abortController.signal });
+          await new Promise<void>((resolve) => {
+            if (writeStream.closed) resolve();
+            else {
+              writeStream.once("close", () => resolve());
+              setTimeout(resolve, 250).unref();
+            }
+          });
           await handle.close().catch(() => undefined);
-          await fsp.rm(dest, { force: true });
+        } catch (err) {
+          // Hủy upload / mất kết nối giữa chừng / lỗi đĩa: đóng handle và xóa file dở.
+          await closeAndRemove(dest, handle, writeStream);
+          const idx = writtenDests.indexOf(dest);
+          if (idx >= 0) writtenDests.splice(idx, 1);
           throw err;
         }
+        if (abortController.signal.aborted || req.raw.aborted) {
+          await cleanupAllWritten();
+          throw new Error("UPLOAD_ABORTED");
+        }
         if (part.file.truncated) {
-          await fsp.rm(dest, { force: true });
+          await cleanupAllWritten();
+          logStructuredError(
+            req.log,
+            {
+              event: "upload.too_large",
+              code: "FST_REQ_FILE_TOO_LARGE",
+              statusCode: 413,
+              method: req.method,
+              path: req.url,
+              reqId: req.id,
+            },
+            "warn",
+          );
           void reply
             .code(413)
             .send({ ok: false, error: `File ${part.filename} vượt giới hạn dung lượng` });
           return null;
         }
+      }
+
+      // Kiểm tra lần cuối sau khi busboy kết thúc toàn bộ multipart boundary.
+      if (abortController.signal.aborted || req.raw.aborted) {
+        await cleanupAllWritten();
+        throw new Error("UPLOAD_ABORTED");
+      }
+
+      for (const dest of writtenDests) {
+        activeUploads.delete(dest);
         const stat = await fsp.stat(dest);
         const item: TransferItem = {
           name: path.basename(dest),
@@ -558,21 +750,94 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           } catch (err) {
             await fsp.rm(reserved.filePath, { force: true });
             item.conversionError = err instanceof Error ? err.message : String(err);
+            logStructuredError(
+              req.log,
+              {
+                event: "upload.heic_failed",
+                code: "HEIC_CONVERT_ERROR",
+                method: req.method,
+                path: req.url,
+                reqId: req.id,
+                reason: item.conversionError,
+              },
+              "warn",
+            );
           }
         }
       }
+      writtenDests.length = 0;
     } catch (err) {
+      await cleanupAllWritten();
+      if (isAbortedError(err)) {
+        logStructuredError(
+          req.log,
+          {
+            event: "upload.aborted",
+            code: "UPLOAD_ABORTED",
+            statusCode: 499,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: "Client hủy tải lên; đã dọn file dở",
+          },
+          "warn",
+        );
+        if (!reply.sent && !req.raw.destroyed) {
+          void reply.code(499).send({ ok: false, error: "Đã hủy tải lên" });
+        }
+        return null;
+      }
       if (reply.sent) return null;
       const code = (err as { code?: string }).code ?? "";
       if (code === "FST_REQ_FILE_TOO_LARGE") {
+        logStructuredError(
+          req.log,
+          {
+            event: "upload.too_large",
+            code,
+            statusCode: 413,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
         void reply.code(413).send({ ok: false, error: "File vượt giới hạn dung lượng" });
       } else if (code === "FST_FILES_LIMIT" || code === "FST_PARTS_LIMIT") {
+        logStructuredError(
+          req.log,
+          {
+            event: "upload.too_many_files",
+            code,
+            statusCode: 400,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
         void reply.code(400).send({ ok: false, error: "Gửi quá nhiều file trong một lần (tối đa 20)" });
       } else {
-        req.log.error(err);
+        logStructuredError(
+          req.log,
+          {
+            event: "upload.failed",
+            code: code || "UPLOAD_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: err instanceof Error ? err.message : String(err),
+          },
+          "error",
+        );
         void reply.code(500).send({ ok: false, error: "Không lưu được file lên máy tính" });
       }
       return null;
+    } finally {
+      req.raw.off("end", onRawEnd);
+      req.raw.off("aborted", markAborted);
+      req.raw.off("close", onRawClose);
     }
     if (saved.length === 0) {
       void reply.code(400).send({ ok: false, error: "Không có file nào được gửi" });
@@ -594,8 +859,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const names = await fsp.readdir(downloadDir).catch(() => [] as string[]);
     const items: TransferItem[] = [];
     for (const name of names) {
+      const fullPath = path.join(downloadDir, name);
+      if (activeUploads.has(fullPath)) continue;
       // lstat: không liệt kê symlink (có thể trỏ ra ngoài thư mục nhận).
-      const stat = await fsp.lstat(path.join(downloadDir, name)).catch(() => null);
+      const stat = await fsp.lstat(fullPath).catch(() => null);
       if (stat?.isFile()) items.push({ name, size: stat.size, mtime: stat.mtime.toISOString() });
     }
     items.sort((a, b) => b.mtime.localeCompare(a.mtime));
@@ -608,6 +875,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const filePath = path.join(downloadDir, safe);
     if (!isPathInside(downloadDir, filePath)) {
       return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
+    }
+    if (activeUploads.has(filePath)) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file" });
     }
     // lstat + realpath: symlink trong thư mục nhận không được trỏ ra ngoài.
     const stat = await fsp.lstat(filePath).catch(() => null);
@@ -668,6 +938,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.post<{ Body: { text?: string } }>("/api/clipboard", async (req, reply) => {
     const device = authDevice(req);
     if (!device && !isLocalhost(req)) {
+      logStructuredError(
+        req.log,
+        {
+          event: "auth.rejected",
+          code: "UNAUTHORIZED",
+          statusCode: 401,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
       return reply
         .code(401)
         .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
@@ -680,32 +962,73 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       text,
       device?.name ?? "Máy tính",
       device ? "device" : "desktop",
-      device?.id,
+      device ? device.id : "__desktop__",
     );
     return { ok: true, data: { ...result.item, deduped: result.deduped, systemClipboard: result.system } };
   });
 
-  app.get("/api/clipboard", async (req, reply) => {
+  app.get<{ Querystring: { q?: string } }>("/api/clipboard", async (req, reply) => {
     if (!authDevice(req) && !isLocalhost(req)) {
+      logStructuredError(
+        req.log,
+        {
+          event: "auth.rejected",
+          code: "UNAUTHORIZED",
+          statusCode: 401,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
       return reply
         .code(401)
         .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
     }
+    const q = typeof req.query?.q === "string" ? req.query.q : "";
+    const items = q.trim() ? clipboard.search(q) : clipboard.list();
     return {
       ok: true,
-      data: { items: clipboard.list(), text: clipboard.latest()?.text ?? "" },
+      data: { items, text: clipboard.latest()?.text ?? "" },
     };
   });
 
   // Kéo clipboard hệ thống của PC vào lịch sử (PC -> iPhone theo yêu cầu).
   app.post("/api/clipboard/pull", async (req, reply) => {
     if (!authDevice(req) && !isLocalhost(req)) {
+      logStructuredError(
+        req.log,
+        {
+          event: "auth.rejected",
+          code: "UNAUTHORIZED",
+          statusCode: 401,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
       return reply
         .code(401)
         .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
     }
     const read = await adapter.readClipboard();
     if (!read.ok) {
+      if (!read.unsupported) {
+        logStructuredError(
+          req.log,
+          {
+            event: "adapter.failed",
+            code: "CLIPBOARD_READ_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: read.error,
+          },
+          "error",
+        );
+      }
       return reply
         .code(read.unsupported ? 501 : 500)
         .send({ ok: false, error: read.error ?? "Không đọc được clipboard hệ thống", unsupported: Boolean(read.unsupported) });
@@ -813,6 +1136,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const result = await adapter.openFolder(downloadDir);
     if (!result.ok) {
+      if (!result.unsupported) {
+        logStructuredError(
+          req.log,
+          {
+            event: "adapter.failed",
+            code: "OPEN_FOLDER_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: result.error,
+          },
+          "error",
+        );
+      }
       return reply
         .code(result.unsupported ? 501 : 500)
         .send({ ok: false, error: result.error ?? "Không mở được thư mục", unsupported: Boolean(result.unsupported) });
@@ -835,6 +1173,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const result = await adapter.remote(action as RemoteAction);
     if (!result.ok) {
+      if (!result.unsupported) {
+        logStructuredError(
+          req.log,
+          {
+            event: "adapter.failed",
+            code: "REMOTE_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: result.error,
+          },
+          "error",
+        );
+      }
       return reply
         .code(result.unsupported ? 501 : 500)
         .send({ ok: false, error: result.error ?? "Điều khiển thất bại", unsupported: Boolean(result.unsupported) });

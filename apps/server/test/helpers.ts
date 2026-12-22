@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import request from "supertest";
 import type { RemoteAction } from "@airbridge/shared";
 import { createApp } from "../src/app.js";
+import type { LogStream } from "../src/logger.js";
 import type { ClipboardReadResult, PlatformAdapter, PlatformResult } from "../src/platform.js";
 
 export class FakeAdapter implements PlatformAdapter {
@@ -16,8 +17,12 @@ export class FakeAdapter implements PlatformAdapter {
   openedFolders: string[] = [];
   remoteActions: RemoteAction[] = [];
   failOpenUrl = false;
+  failReadClipboardError: string | null = null;
 
   async readClipboard(): Promise<ClipboardReadResult> {
+    if (this.failReadClipboardError) {
+      return { ok: false, error: this.failReadClipboardError };
+    }
     return { ok: true, text: this.systemClipboard };
   }
   async writeClipboard(text: string): Promise<PlatformResult> {
@@ -54,7 +59,7 @@ export interface TestContext {
 }
 
 export async function makeApp(
-  options: { pinTtlMs?: number; webDist?: string } = {},
+  options: { pinTtlMs?: number; webDist?: string; logStream?: LogStream } = {},
 ): Promise<Omit<TestContext, "token" | "deviceId" | "auth">> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "airbridge-test-"));
   const dataDir = path.join(root, "data");
@@ -67,6 +72,7 @@ export async function makeApp(
     clipboardPollMs: 0,
     ...(options.pinTtlMs !== undefined ? { pinTtlMs: options.pinTtlMs } : {}),
     ...(options.webDist ? { webDist: options.webDist } : {}),
+    ...(options.logStream ? { logStream: options.logStream } : {}),
   });
   await app.ready();
   return {
@@ -97,7 +103,7 @@ export async function pairDevice(
 }
 
 export async function makePairedApp(
-  options: { pinTtlMs?: number; webDist?: string } = {},
+  options: { pinTtlMs?: number; webDist?: string; logStream?: LogStream } = {},
 ): Promise<TestContext> {
   const base = await makeApp(options);
   const paired = await pairDevice(base.app);

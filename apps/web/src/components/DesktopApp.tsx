@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, formatTime, type ClipItem, type Device, type PairingCreate, type SettingsInfo } from '../api';
+import {
+  api, desktopWsUrl, formatTime,
+  type ClipItem, type Device, type PairingCreate, type SettingsInfo, type WsEvent,
+} from '../api';
+import { matchesClipSearch } from '../transfer';
+import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import { useToast } from './Toasts';
+import WsStatusBadge from './WsStatusBadge';
 
 function pairUrl(data: PairingCreate): string {
   const base = data.pairUrl || data.url || data.lanUrl || `${location.origin}/`;
@@ -19,9 +25,14 @@ export default function DesktopApp() {
   const [devicesError, setDevicesError] = useState('');
   const [now, setNow] = useState(Date.now());
   const [clipText, setClipText] = useState('');
+  const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
   const [settingsInfo, setSettingsInfo] = useState<SettingsInfo | null>(null);
   const [downloadDirInput, setDownloadDirInput] = useState('');
+  const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
+
+  const wsRef = useRef<ReconnectingWsHandle | null>(null);
+  const clipInputRef = useRef<HTMLTextAreaElement>(null);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -51,45 +62,101 @@ export default function DesktopApp() {
     catch (e) { setDevicesError(e instanceof Error ? e.message : 'Không tải được danh sách thiết bị'); }
   }, []);
 
+  const copyText = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Đã copy vào clipboard PC', 'ok');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      toast(ok ? 'Đã copy vào clipboard PC' : 'Không copy tự động được — hãy chọn đoạn chữ rồi bấm Ctrl+C', ok ? 'ok' : 'error');
+    }
+  }, [toast]);
+
+  const quickPaste = useCallback(async () => {
+    if (!navigator.clipboard?.readText) {
+      clipInputRef.current?.focus();
+      toast('Trình duyệt không hỗ trợ đọc clipboard — hãy bấm Ctrl+V hoặc dùng “Kéo clipboard PC”', 'error');
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        toast('Clipboard hiện đang trống', 'info');
+        return;
+      }
+      setClipText(text);
+      clipInputRef.current?.focus();
+      toast('Đã dán nhanh từ clipboard', 'ok');
+    } catch {
+      clipInputRef.current?.focus();
+      toast('Trình duyệt chặn đọc clipboard — hãy bấm Ctrl+V vào ô nhập hoặc bấm “Kéo clipboard PC”', 'error');
+    }
+  }, [toast]);
+
   useEffect(() => {
     api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
     void loadDevices();
     void loadClip();
     void loadSettings();
     const poll = setInterval(() => { void loadDevices(); void loadClip(); }, 8000);
-    // WebSocket localhost: nhận sự kiện mở link / file mới / ghép đôi từ iPhone.
-    let ws: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
-    const connect = () => {
-      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(String(ev.data)) as { type?: string; url?: string; from?: string; file?: { name?: string }; device?: { name?: string } };
-          if (msg.type === 'open-link' && msg.url) {
-            const opened = window.open(msg.url, '_blank', 'noopener');
-            if (opened) toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok');
-            else toast(`Trình duyệt chặn cửa sổ mới — hãy cho phép popup cho trang này, hoặc mở tay: ${msg.url}`, 'error');
+
+    // WebSocket localhost tự nối lại với exponential backoff.
+    const handle = createReconnectingWs({
+      getUrl: desktopWsUrl,
+      onStatus: setWsStatus,
+      onOpen: () => {
+        void loadDevices();
+        void loadClip();
+        void loadSettings();
+      },
+      onUnauthorized: () => {
+        toast('Trang desktop chỉ hoạt động trên chính máy tính chạy AirBridge (localhost)', 'error');
+      },
+      onMessage: (raw) => {
+        let msg: WsEvent;
+        try { msg = JSON.parse(raw) as WsEvent; } catch { return; }
+        if (msg.type === 'open-link' && msg.url) {
+          const opened = window.open(msg.url, '_blank', 'noopener');
+          if (opened) toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok');
+          else toast(`Trình duyệt chặn cửa sổ mới — hãy cho phép popup cho trang này, hoặc mở tay: ${msg.url}`, 'error');
+        } else if (msg.type === 'upload') {
+          toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
+        } else if (msg.type === 'camera') {
+          toast(`📸 Ảnh chụp mới: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
+        } else if (msg.type === 'pairing') {
+          toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok');
+          void loadDevices();
+        } else if (msg.type === 'clipboard') {
+          const text = msg.item?.text ?? '';
+          const preview = text.length > 70 ? `${text.slice(0, 70)}…` : text;
+          if (msg.item?.source === 'system') {
+            toast(`📋 Đã cập nhật clipboard PC: ${preview}`, 'info');
+          } else {
+            const from = msg.item?.from || 'thiết bị khác';
+            toast(
+              `📋 Clipboard từ ${from}: ${preview}`,
+              'ok',
+              text ? { label: 'Copy', onClick: () => void copyText(text) } : undefined,
+            );
           }
-          else if (msg.type === 'upload') toast(`📥 Nhận file: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
-          else if (msg.type === 'camera') toast(`📸 Ảnh chụp mới: ${msg.file?.name ?? ''} từ ${msg.from ?? 'iPhone'}`, 'ok');
-          else if (msg.type === 'pairing') { toast(`📱 Đã ghép đôi: ${msg.device?.name ?? 'thiết bị mới'}`, 'ok'); void loadDevices(); }
-          else if (msg.type === 'clipboard') { toast('📋 Có văn bản mới từ iPhone (đã ghi vào clipboard PC)', 'ok'); void loadClip(); }
-        } catch { /* bỏ qua */ }
-      };
-      ws.onclose = (e) => {
-        // 4401: trang không phải localhost nên không có quyền desktop; đừng nối lại vô hạn.
-        if (e.code === 4401) {
-          toast('Trang desktop chỉ hoạt động trên chính máy tính chạy AirBridge (localhost)', 'error');
-          return;
+          void loadClip();
         }
-        if (!closed) retry = setTimeout(connect, 3000);
-      };
-    };
-    connect();
+      },
+    });
+    wsRef.current = handle;
+
     const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => { closed = true; clearInterval(poll); clearInterval(tick); clearTimeout(retry); ws?.close(); };
-  }, [loadDevices, loadClip, loadSettings]);
+    return () => {
+      clearInterval(poll);
+      clearInterval(tick);
+      handle.close();
+      wsRef.current = null;
+    };
+  }, [loadDevices, loadClip, loadSettings, copyText, toast]);
 
   async function createPin() {
     setCreating(true);
@@ -117,6 +184,11 @@ export default function DesktopApp() {
     } catch (e) { toast(e instanceof Error ? e.message : 'Thu hồi thất bại', 'error'); }
   }
 
+  const filteredClipItems = useMemo(
+    () => clipItems.filter((item) => matchesClipSearch(item, clipQuery)),
+    [clipItems, clipQuery],
+  );
+
   const expiresIn = pairing?.expiresAt
     ? Math.max(0, Math.round((new Date(pairing.expiresAt).getTime() - now) / 1000))
     : null;
@@ -133,7 +205,10 @@ export default function DesktopApp() {
             <p className="text-sm text-slate-400">{serverName ? `Máy chủ: ${serverName}` : 'Kết nối iPhone qua mạng LAN'}</p>
           </div>
         </div>
-        <a href="/" className="btn-soft text-sm">Mở giao diện điện thoại →</a>
+        <div className="flex flex-wrap items-center gap-3">
+          <WsStatusBadge status={wsStatus} onReconnect={() => wsRef.current?.reconnectNow()} />
+          <a href="/" className="btn-soft text-sm">Mở giao diện điện thoại →</a>
+        </div>
       </header>
 
       <div className="mt-5 grid gap-5 md:grid-cols-2">
@@ -221,30 +296,70 @@ export default function DesktopApp() {
         <section className="glass rounded-[2rem] p-6">
           <h2 className="text-xl font-bold">Clipboard hai chiều</h2>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-            Văn bản iPhone gửi lên được ghi thẳng vào clipboard Windows. Gửi ngược lại: dán vào ô dưới,
-            hoặc copy trên PC rồi bấm “Kéo clipboard PC vào lịch sử”.
+            Văn bản iPhone gửi lên được ghi thẳng vào clipboard Windows. Gửi ngược lại: bấm Dán nhanh,
+            hoặc copy trên PC rồi bấm “Kéo clipboard PC”.
           </p>
-          <textarea className="field mt-4 resize-y" rows={3} placeholder="Nội dung gửi sang iPhone…"
+          <textarea ref={clipInputRef} className="field mt-4 resize-y" rows={3} placeholder="Nội dung gửi sang iPhone…"
             value={clipText} onChange={(e) => setClipText(e.target.value)} />
           <div className="mt-3 flex flex-wrap gap-2.5">
             <button className="btn-primary flex-1" disabled={!clipText.trim()} onClick={() => void (async () => {
               try { await api.sendClipboard(clipText); setClipText(''); toast('Đã gửi sang iPhone', 'ok'); void loadClip(); }
               catch (e) { toast(e instanceof Error ? e.message : 'Gửi thất bại', 'error'); }
             })()}>Gửi sang iPhone</button>
-            <button className="btn-soft" onClick={() => void (async () => {
+            <button className="btn-soft" onClick={() => void quickPaste()}>📋 Dán nhanh</button>
+            <button className="btn-ghost" onClick={() => void (async () => {
               try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard PC vào lịch sử' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
               catch (e) { toast(e instanceof Error ? e.message : 'Không đọc được clipboard PC', 'error'); }
-            })()}>Kéo clipboard PC</button>
+            })()}>⬇ Kéo clipboard PC</button>
           </div>
-          <ul className="mt-4 space-y-2.5">
-            {clipItems.slice(0, 10).map((item, i) => (
-              <li key={`${String(item.at)}-${i}`} className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
-                <span className="block whitespace-pre-wrap break-words text-sm">{item.text}</span>
-                <span className="mt-1 block text-xs text-slate-400">{item.from ? `${item.from} · ` : ''}{formatTime(item.at)}</span>
+
+          <div className="mt-5 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-200">Lịch sử ({clipItems.length}/50)</h3>
+            {clipQuery.trim() && (
+              <span className="text-xs text-sky-300">Khớp {filteredClipItems.length}/{clipItems.length}</span>
+            )}
+          </div>
+          <div className="relative mt-2">
+            <input
+              type="search"
+              aria-label="Tìm trong lịch sử clipboard"
+              className="field !py-2 !pr-9 text-sm"
+              placeholder="🔍 Tìm trong lịch sử clipboard…"
+              value={clipQuery}
+              onChange={(e) => setClipQuery(e.target.value)}
+            />
+            {clipQuery && (
+              <button
+                type="button"
+                aria-label="Xóa từ khóa tìm kiếm"
+                onClick={() => setClipQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg px-1.5 py-0.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {clipItems.length === 0 && <p className="mt-3 text-sm text-slate-400">Chưa có nội dung clipboard nào.</p>}
+          {clipItems.length > 0 && filteredClipItems.length === 0 && (
+            <p className="mt-3 text-sm text-slate-400">Không thấy mục nào khớp “{clipQuery}”.</p>
+          )}
+          <ul className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1">
+            {filteredClipItems.map((item, i) => (
+              <li key={`${String(item.at)}-${i}`}>
+                <button
+                  type="button"
+                  onClick={() => void copyText(item.text)}
+                  className="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:bg-white/10 active:scale-[.99]"
+                >
+                  <span className="block whitespace-pre-wrap break-words text-sm">{item.text}</span>
+                  <span className="mt-1 block text-xs text-slate-400">
+                    {item.from ? `${item.from} · ` : ''}{formatTime(item.at)} · bấm để copy
+                  </span>
+                </button>
               </li>
             ))}
           </ul>
-          {clipItems.length === 0 && <p className="mt-3 text-sm text-slate-400">Chưa có nội dung clipboard nào.</p>}
         </section>
 
         <section className="glass rounded-[2rem] p-6">

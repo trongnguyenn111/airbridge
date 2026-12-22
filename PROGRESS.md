@@ -39,3 +39,12 @@ Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chư
 - [x] UI: lỗi HEIC hiện rõ, popup mở link bị chặn báo rõ, SW không cache URL chứa PIN/token, icon PNG cho PWA
 - [x] Test Vitest+Supertest 37/37 (thêm 14 test hồi quy) + smoke 27/27 + typecheck/lint/build sạch (Linux); bản deploy standalone chạy thật health/desktop/manifest/icon 200
 - [ ] Đo trên Windows thật + iPhone thật + .exe thật + GitHub Actions thật (chưa đo — chưa push, cần máy thật)
+
+## Unreleased (sau v1.0.1 — 22/12/2026)
+- [x] Truyền file PWA: hiển thị tốc độ (`MB/s`) + thời gian còn lại ước tính (ETA) khi upload và download; hàng đợi nhiều file tuần tự rõ trạng thái từng file (`Đang chờ` / `Đang gửi` / `Hoàn tất` / `Đã hủy` / `Lỗi`), nút hủy từng file / hủy tất cả / gửi lại; giữ liên kết tải trực tiếp dự phòng cho file rất lớn trên Safari
+- [x] Hủy upload phía server: `AbortController` + đóng stream trước khi xóa file dở, ẩn file đang ghi khỏi `/api/files`, không phát WS `upload` khi hủy
+- [x] Clipboard: nút Dán nhanh trên PWA + `/desktop`, toast kèm nút Copy khi nhận từ máy kia (sửa không dội ngược về chính desktop), lịch sử tìm kiếm được tiếng Việt không dấu (UI + `GET /api/clipboard?q=`), giữ nguyên giới hạn Safari HTTP LAN
+- [x] Độ ổn định: WebSocket tự kết nối lại với exponential backoff + jitter (1s → 30s) trên cả PWA và `/desktop`, hiển thị rõ trạng thái kết nối + đếm ngược + nút Nối lại ngay; server ghi log lỗi JSON có cấu trúc tối thiểu (`apps/server/src/logger.ts`), không log token/PIN
+- [x] Tài liệu: thêm `docs/DEMO.md` (kịch bản quay video demo 2 phút + checklist máy thật còn nợ), cập nhật `CHANGELOG.md` (Unreleased) + `PROGRESS.md`
+- [x] Test Vitest+Supertest 47/47 (+10 test mới ở `v102.test.ts`) + smoke HTTP thật 29/29 (+2 mục mới) + typecheck/lint/build exit 0 (Linux; không thêm dependency mới)
+- [ ] Đo trên Windows thật + iPhone thật + .exe thật + GitHub Actions thật (chưa đo — xem checklist chi tiết tại `docs/DEMO.md`)
