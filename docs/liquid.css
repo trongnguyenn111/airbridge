@@ -1,0 +1,21 @@
+/* Liquid Glass — trắng/đen/xám trong suốt */
+:root{--glass-bg:rgba(255,255,255,.08);--glass-bg2:rgba(255,255,255,.13);--glass-brd:rgba(255,255,255,.28);--glass-hi:rgba(255,255,255,.55)}
+body{background:#000!important;background-image:radial-gradient(60% 40% at 20% 0%,rgba(255,255,255,.14),transparent 60%),radial-gradient(50% 35% at 85% 15%,rgba(255,255,255,.09),transparent 60%)!important;background-attachment:fixed}
+.glass-panel,.hero-card,.stat-card,.count-box,.stack-card,.snap-story,.card,.step,.tool-card,.filter-panel,.modal-card,.site-header,.langs,.topbar{
+ background:linear-gradient(135deg,var(--glass-bg2),var(--glass-bg) 45%,rgba(255,255,255,.04))!important;
+ -webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);
+ border:1px solid var(--glass-brd)!important;border-radius:28px!important;
+ box-shadow:inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 rgba(255,255,255,.12),0 18px 40px rgba(0,0,0,.55)!important}
+.stack-card:last-child{background:linear-gradient(135deg,rgba(255,255,255,.92),rgba(230,230,230,.85))!important;color:#000!important}
+.btn,.nav-pill,.pwa-pill,.chip,button,input,select{
+ background:linear-gradient(135deg,rgba(255,255,255,.18),rgba(255,255,255,.07))!important;color:#fff!important;
+ -webkit-backdrop-filter:blur(16px) saturate(150%);backdrop-filter:blur(16px) saturate(150%);
+ border:1px solid var(--glass-brd)!important;border-radius:999px!important;
+ box-shadow:inset 0 1px 0 var(--glass-hi),0 8px 20px rgba(0,0,0,.4)!important}
+.btn.primary,.btn-install{background:linear-gradient(135deg,#fff,#d9d9d9)!important;color:#000!important}
+img{border-radius:24px}
+*{accent-color:#fff}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+body,a,p,span,li,.eyebrow,.tag,.note{color:#e8e8e8!important}
+h1,h2,h3,strong{color:#fff!important}
+img,.brand-icon{filter:grayscale(1) contrast(1.05)}
