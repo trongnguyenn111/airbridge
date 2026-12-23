@@ -21,7 +21,7 @@
 
 </div>
 
-> **Phiên bản & trạng thái nói thẳng:** Bản **v1.3.0 đã phát hành chính thức ngày 23/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) kèm `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB). Mã nguồn hiện tại đang ở mốc **v1.4.0 (đang phát triển, chưa phát hành)**, bổ sung mDNS `.local` thuần Node + tắt/khởi động lại PC từ xa (vòng 1) và **Gửi file khác mạng mã hóa đầu-cuối (E2EE) qua relay WebSocket tự host** (vòng 2 — thiết kế được **Opus 5.5 / Arena Router** review, **0 dependency mới**). Kiểm thử tự động chạy xanh trên Linux (**Vitest 127/127**, **smoke HTTP thật 50/50**, **Rust relay `cargo test` 26/26**); **máy Windows Dell thật, iPhone thật (gồm iOS Safari `.local`, cảm ứng, `docs/remote.html`) và mạng 4G/CGNAT thật qua relay WSS công khai vẫn chưa đo thực tế** (không khẳng định 100%).
+> **Phiên bản & trạng thái nói thẳng:** Bản **v1.3.0 đã phát hành chính thức ngày 23/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) kèm `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB). Mã nguồn hiện tại đang ở mốc **v1.4.0 (đang phát triển, chưa phát hành)**, bổ sung mDNS `.local` thuần Node + tắt/khởi động lại PC từ xa (vòng 1) và **Gửi file khác mạng mã hóa đầu-cuối (E2EE) qua relay WebSocket tự host** (vòng 2 — thiết kế được **Opus 5.5 / Arena Router** review, **0 dependency mới**). Kiểm thử tự động chạy xanh trên Linux (**Vitest 133/133**, **smoke HTTP thật 51/51**, **Rust relay `cargo test` 26/26**); **máy Windows Dell thật, iPhone thật (gồm iOS Safari `.local`, cảm ứng, `docs/remote.html`), Android Chrome thật và mạng 4G/CGNAT thật qua relay WSS công khai vẫn chưa đo thực tế** (không khẳng định 100%).
 
 AirBridge kết nối **iPhone không jailbreak** với **máy Windows** qua Wi-Fi nhà — không tài khoản
 đám mây, không cần server công khai. Quét mã QR ghép đôi một lần bằng Camera iPhone (hoặc mở nhanh
@@ -54,8 +54,9 @@ Khi cần gửi file từ ngoài mạng nhà, v1.4.0 (đang phát triển) bổ 
 | Nền tảng | Cách cài / chạy | Trạng thái |
 |---|---|---|
 | Windows x64 (v1.3.0 đã phát hành 23/12/2026) | Tải [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~92,3 MB) hoặc [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~84,5 MB) | CI build trên `windows-latest`; chưa đo trên máy Dell/Windows thật |
-| Mọi PC (v1.4.0 từ mã nguồn, chưa phát hành) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (typecheck + lint + Vitest 127/127 + smoke 50/50 + Rust `cargo test` 26/26) |
+| Mọi PC (v1.4.0 từ mã nguồn, chưa phát hành) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (typecheck + lint + Vitest 133/133 + smoke 51/51 + Rust `cargo test` 26/26) |
 | iPhone | Không cần cài app: quét QR bằng Camera mở Safari (cùng Wi-Fi nhà), hoặc quét QR gửi từ xa qua relay WSS tự host | Chưa đo trên iPhone thật & mạng 4G thật |
+| Android (Chrome) | Cùng giao diện web như iPhone (API web chuẩn File/XHR/fetch, không cài app): quét QR bằng camera điện thoại mở Chrome cùng Wi-Fi; tên thiết bị mặc định tự nhận “Android” | **Chưa đo trên máy Android thật** — dùng chung đường code với iOS Safari, mới qua kiểm thử tự động; tính năng riêng iOS (Phím tắt/Back Tap, đổi HEIC) không áp dụng |
 
 ```bash
 git clone https://github.com/trongnguyenn111/airbridge.git
@@ -71,6 +72,7 @@ pnpm start
 1. **Gửi từ iPhone:** Chọn ảnh, video, tài liệu hoặc ghi chú/link trên iPhone rồi gửi sang máy tính.
 2. **Xem gọn theo từng nhóm:** Mở mục **Hộp thư** trên PC hoặc iPhone — file tự phân vào 6 nhóm (Ảnh, Video, Tài liệu, Âm thanh, File nén, Khác), tự báo nếu trùng nội dung (không bao giờ tự xóa file), còn file chương trình/chạy lệnh sẽ có cảnh báo và bị chặn mở trực tiếp.
 3. **Thao tác một chạm:** Xem trước ảnh/file chữ, mở file hoặc mở thư mục trên PC, sao chép/mở link web, hoặc lưu ghi chú thành file `.txt`. Các quy tắc thư mục con chi tiết nằm gọn trong **Cài đặt nâng cao**.
+4. **“Đã gửi” ≠ “Đã lưu trên PC” (vòng 3):** đạt 100% mới nghĩa là byte đã rời điện thoại — giao diện hiện **“Chờ PC xác nhận…”** cho tới khi server trả biên nhận (`receipt.saved: true`) sau khi ghi file xong, lúc đó mới hiện **“Đã lưu trên PC”** kèm đường dẫn. Lịch sử truyền (chỉ metadata, không lưu nội dung file) hiện cùng phân biệt này và có nút **Gửi lại** 1 chạm khi file còn trong phiên mở trang.
 
 ### 🎛️ Điều khiển PC & Nguồn từ xa (v1.2.0 – v1.4.0)
 1. **Bật trên máy tính:** Ở trang `/desktop`, bấm nút bật **Điều khiển PC bằng iPhone** (mặc định **TẮT** để bảo vệ máy).
@@ -161,7 +163,7 @@ Monorepo pnpm, TypeScript strict toàn bộ:
 ```bash
 pnpm typecheck   # tsc strict mọi gói
 pnpm lint        # eslint
-pnpm test        # build shared+server+web, Vitest (127) + smoke HTTP thật (50)
+pnpm test        # build shared+server+web, Vitest (133) + smoke HTTP thật (51)
 pnpm build       # shared + server + web + desktop
 ```
 
@@ -172,4 +174,4 @@ Tài liệu: [ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) 
 - **Có cần jailbreak hay tài khoản đám mây không?** Không. iPhone nguyên bản, không cần cài app, không cần tài khoản đám mây.
 - **Gửi khác mạng có server miễn phí dùng luôn không?** Không. Dự án không vận hành relay công khai — bạn tự chạy `scripts/relay.mjs` hoặc `crates/airbridge-relay` trên máy chủ riêng có HTTPS/WSS (hoặc dùng VPN cá nhân như WireGuard/Tailscale).
 - **iPhone không kết nối được tới PC trong Wi-Fi nhà?** Kiểm tra cùng Wi-Fi nhà, tắt VPN, cho phép Windows Firewall cổng `8765` mạng *Private*.
-- **Đã test trên Dell Windows, iPhone và 4G thật chưa?** Chưa: hiện mới qua kiểm thử tự động trên Linux (Vitest 127/127, smoke 50/50, Rust relay `cargo test` 26/26, gồm truyền 10 MiB E2EE qua relay cục bộ và đo UI 390px Chromium headless), cần đo máy thật theo checklist [docs/DEMO.md](docs/DEMO.md).
+- **Đã test trên Dell Windows, iPhone và 4G thật chưa?** Chưa: hiện mới qua kiểm thử tự động trên Linux (Vitest 133/133, smoke 51/51, Rust relay `cargo test` 26/26, gồm truyền 10 MiB E2EE qua relay cục bộ và đo UI 390px Chromium headless), cần đo máy thật theo checklist [docs/DEMO.md](docs/DEMO.md).

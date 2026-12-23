@@ -100,6 +100,8 @@ const upload = await json("/api/upload", { method: "POST", headers: auth, body: 
 const uploadSec = (performance.now() - t0) / 1000;
 check("upload 20MB (loopback)", upload.status === 200 && upload.body.data.files[0].size === size,
   `${(size / 1048576 / uploadSec).toFixed(1)} MB/s loopback trong ${uploadSec.toFixed(2)}s`);
+check("receipt Đã lưu trên PC (r3)", upload.body.data.receipt?.saved === true && typeof upload.body.data.receipt.relativePath === "string",
+  `relativePath=${upload.body.data.receipt?.relativePath}`);
 const savedName = upload.body.data.files[0].name;
 
 const t1 = performance.now();

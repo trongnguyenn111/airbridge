@@ -170,6 +170,26 @@ export interface TransferItem {
   conversionError?: string;
 }
 
+/**
+ * Biên nhận server trả SAU KHI đã ghi file xong vào thư mục AirBridge/Hộp thư trên PC
+ * (vòng r3, trường tùy chọn bổ sung — client cũ bỏ qua, không phá tương thích).
+ * `saved: true` là điều kiện duy nhất để UI được hiện "Đã lưu trên PC";
+ * gửi hết byte (100%) hoặc file còn chờ duyệt (`saved: false`) chưa phải đã lưu.
+ */
+export interface SavedReceipt {
+  saved: boolean;
+  /** Thời điểm server xác nhận ghi xong (ISO), chỉ có khi saved=true. */
+  savedAt?: string;
+  /** Đường dẫn tương đối trong thư mục AirBridge của file chính. */
+  relativePath?: string;
+  inboxId?: string;
+  size?: number;
+  sha256?: string;
+  checksumStatus?: ChecksumStatus;
+  /** Vì sao chưa lưu (vd "pending-approval" khi file khách chờ chủ PC duyệt). */
+  state?: string;
+}
+
 export type ClipboardSource = "device" | "desktop" | "shortcut" | "system";
 
 export interface ClipboardItem {

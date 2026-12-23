@@ -215,16 +215,16 @@ export default function GuestApp() {
                     checksumStatus: cs,
                     dangerous: firstItem?.dangerous,
                     note: isPending
-                      ? 'Đã gửi sang PC — chờ chủ máy bấm Duyệt'
-                      : 'Đã vào Hộp thư trên PC',
+                      ? 'Đã gửi sang PC — chờ chủ máy bấm Duyệt (chưa vào Hộp thư)'
+                      : 'Đã lưu trên PC (Hộp thư)',
                   }
                 : x,
             ),
           );
           toast(
             isPending
-              ? `⏳ Đã gửi ${file.name} — chờ chủ PC bấm duyệt`
-              : `✅ Đã gửi ${file.name} vào Hộp thư PC`,
+              ? `⏳ Đã gửi ${file.name} — chờ chủ PC bấm duyệt (chưa vào Hộp thư)`
+              : `✅ Đã lưu trên PC: ${file.name} (Hộp thư)`,
             'ok',
           );
           void loadInfo();
@@ -435,7 +435,7 @@ export default function GuestApp() {
                             : u.state === 'pending'
                               ? '⏳ Chờ chủ PC duyệt'
                               : u.state === 'accepted'
-                                ? '✅ Đã gửi xong'
+                                ? '✅ Đã lưu trên PC'
                                 : u.state === 'mismatch'
                                   ? '⚠️ File bị lỗi'
                                   : '⚠️ Gửi lỗi'}

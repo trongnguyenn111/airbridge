@@ -143,3 +143,77 @@ export function matchesClipSearch(item: { text: string; from?: string }, query: 
   const folded = normalizeVietnamese(trimmed);
   return normalizeVietnamese(item.text).includes(folded) || normalizeVietnamese(from).includes(folded);
 }
+
+/** Biên nhận server (r3): chỉ `saved: true` mới được coi là "Đã lưu trên PC". */
+export interface SavedReceiptLike {
+  saved?: unknown;
+  savedAt?: unknown;
+  relativePath?: unknown;
+  state?: unknown;
+}
+
+export interface ReceiptVerdict {
+  /** true chỉ khi server xác nhận đã ghi xong (receipt.saved === true). */
+  savedOnPc: boolean;
+  savedPath?: string;
+  savedAt?: string;
+  /** Lý do chưa lưu do server báo (vd pending-approval), nếu có. */
+  pendingState?: string;
+}
+
+/**
+ * Đọc biên nhận từ `data` của phản hồi upload.
+ * Server mới trả `receipt`; server cũ (chưa có receipt) chỉ trả `files[]` SAU KHI đã ghi xong
+ * nên danh sách file không rỗng vẫn là xác nhận đã lưu (tương thích ngược).
+ * Không có cả hai -> chưa xác nhận, tuyệt đối không hiện "Đã lưu trên PC".
+ */
+export function interpretSavedReceipt(data: unknown): ReceiptVerdict {
+  if (typeof data !== 'object' || data === null) return { savedOnPc: false };
+  const rec = data as { receipt?: SavedReceiptLike; files?: unknown };
+  const receipt = rec.receipt;
+  if (receipt && typeof receipt === 'object') {
+    if (receipt.saved === true) {
+      return {
+        savedOnPc: true,
+        ...(typeof receipt.relativePath === 'string' && receipt.relativePath
+          ? { savedPath: receipt.relativePath }
+          : {}),
+        ...(typeof receipt.savedAt === 'string' && receipt.savedAt ? { savedAt: receipt.savedAt } : {}),
+      };
+    }
+    return {
+      savedOnPc: false,
+      ...(typeof receipt.state === 'string' && receipt.state ? { pendingState: receipt.state } : {}),
+    };
+  }
+  if (Array.isArray(rec.files) && rec.files.length > 0) {
+    const first = rec.files[0] as { relativePath?: unknown; name?: unknown } | null;
+    const savedPath =
+      first && typeof first.relativePath === 'string' && first.relativePath
+        ? first.relativePath
+        : first && typeof first.name === 'string' && first.name
+          ? first.name
+          : undefined;
+    return { savedOnPc: true, ...(savedPath ? { savedPath } : {}) };
+  }
+  return { savedOnPc: false };
+}
+
+export type SentVsSavedPhase = 'sending' | 'sent-waiting-pc' | 'saved-on-pc' | 'sent-unconfirmed';
+
+/**
+ * Nhãn phân biệt "Đã gửi" (byte đã rời điện thoại) với "Đã lưu trên PC" (server xác nhận ghi xong).
+ * Gửi đạt 100% nhưng chưa có biên nhận -> "chờ PC xác nhận", không bao giờ hiện "Đã lưu".
+ */
+export function sentVsSavedLabel(phase: SentVsSavedPhase, pct = 0): string {
+  switch (phase) {
+    case 'sending':
+      return pct >= 100 ? 'Đã gửi hết — chờ PC xác nhận…' : `Đang gửi ${pct}%`;
+    case 'sent-waiting-pc':
+      return 'Đã gửi hết — chờ PC xác nhận đã lưu…';
+    case 'saved-on-pc':
+      return '✅ Đã lưu trên PC';
+    case 'sent-unconfirmed':
+      return 'Đã gửi — chưa có xác nhận đã lưu trên PC';
+  }
+}

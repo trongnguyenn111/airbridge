@@ -8,7 +8,7 @@ import { computeBackoffMs, type BackoffOptions } from './backoff.js';
 import { TransferCancelledError } from './download-resume.js';
 import { ApiError, createNetworkError, httpStatusMessage, isBrowserOffline } from './errors.js';
 import { getClientSha256MaxBytes, IncrementalSha256 } from './sha256.js';
-import { TransferMeter, type TransferMetrics } from './transfer.js';
+import { interpretSavedReceipt, TransferMeter, type TransferMetrics } from './transfer.js';
 
 export const RESUMABLE_STORAGE_KEY = 'airbridge_resumable_uploads';
 export const DEFAULT_UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -159,6 +159,9 @@ export interface ResumableUploadResult<TFile = unknown> {
   checksumStatus: UploadChecksumStatus;
   resumedCount: number;
   clientHashSkipped: boolean;
+  /** true chỉ khi server xác nhận đã ghi xong (receipt) — UI mới được hiện "Đã lưu trên PC". */
+  savedOnPc: boolean;
+  savedPath?: string;
 }
 
 interface Envelope<T> {
@@ -450,12 +453,15 @@ export async function uploadFileResumable<TFile = unknown>(
       resumedCount: totalResumed,
     });
 
+    const verdict = interpretSavedReceipt(completeBody.data);
     return {
       files: completeBody.data.files ?? [],
       sha256: completeBody.data.sha256 ?? expectedSha256 ?? '',
       checksumStatus: completeBody.data.checksumStatus ?? (expectedSha256 ? 'verified' : 'unverified'),
       resumedCount: totalResumed,
       clientHashSkipped,
+      savedOnPc: verdict.savedOnPc,
+      ...(verdict.savedPath ? { savedPath: verdict.savedPath } : {}),
     };
   } catch (err) {
     if (err instanceof TransferCancelledError && uploadId) {

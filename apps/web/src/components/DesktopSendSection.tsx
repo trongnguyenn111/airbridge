@@ -66,7 +66,7 @@ export default function DesktopSendSection({
             : `Đã đưa vào Hộp thư cho ${res.targetDeviceName} — mở AirBridge trên iPhone để tải`;
         setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, pct: 100, state: 'done', note } : x)));
         onSent?.(file.name, file.size);
-        toast(`📤 Đã gửi ${file.name} sang ${res.targetDeviceName}`, 'ok');
+        toast(`📤 Đã lưu trên PC: ${file.name} — ${res.onlineTargets > 0 ? `đã báo sang ${res.targetDeviceName}` : `${res.targetDeviceName} chưa trực tuyến, mở AirBridge để tải`}`, 'ok');
       } catch (err) {
         const msg = toVietnameseError(err, 'Không gửi được file sang iPhone');
         setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, state: 'error', note: msg } : x)));
@@ -176,7 +176,13 @@ export default function DesktopSendSection({
               <div className="flex items-center justify-between gap-2">
                 <span className="min-w-0 flex-1 truncate font-medium text-slate-100">{j.name}</span>
                 <span className="shrink-0 text-xs font-semibold text-slate-200">
-                  {j.state === 'sending' ? `${j.pct}%` : j.state === 'done' ? '✅ Đã gửi' : '⚠️ Lỗi'}
+                  {j.state === 'sending'
+                    ? j.pct >= 100
+                      ? '⏳ Chờ PC xác nhận…'
+                      : `${j.pct}%`
+                    : j.state === 'done'
+                      ? '✅ Đã lưu trên PC'
+                      : '⚠️ Lỗi'}
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-300">

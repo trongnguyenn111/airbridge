@@ -18,6 +18,10 @@ export interface TransferHistoryEntry {
   at: string;
   status: TransferStatus;
   checksumStatus?: TransferChecksumStatus;
+  /** Chỉ true khi server đã xác nhận ghi xong (receipt) — phân biệt "Đã gửi" với "Đã lưu trên PC". */
+  savedOnPc?: boolean;
+  /** Đường dẫn tương đối trên PC do server báo (metadata, không phải nội dung file). */
+  savedPath?: string;
 }
 
 export interface NewTransferHistoryInput {
@@ -26,6 +30,8 @@ export interface NewTransferHistoryInput {
   size: number;
   status: TransferStatus;
   checksumStatus?: TransferChecksumStatus;
+  savedOnPc?: boolean;
+  savedPath?: string;
   at?: string;
   id?: string;
 }
@@ -96,6 +102,10 @@ export function sanitizeHistoryEntries(
       at,
       status: rec.status,
       ...(isValidChecksumStatus(rec.checksumStatus) ? { checksumStatus: rec.checksumStatus } : {}),
+      ...(rec.savedOnPc === true ? { savedOnPc: true } : {}),
+      ...(typeof rec.savedPath === 'string' && rec.savedPath.trim()
+        ? { savedPath: rec.savedPath.slice(0, 500) }
+        : {}),
     });
   }
   return out;
@@ -117,6 +127,8 @@ export function prependHistoryEntry(
     at,
     status: input.status,
     ...(isValidChecksumStatus(input.checksumStatus) ? { checksumStatus: input.checksumStatus } : {}),
+    ...(input.savedOnPc === true ? { savedOnPc: true } : {}),
+    ...(input.savedPath?.trim() ? { savedPath: input.savedPath.slice(0, 500) } : {}),
   };
   return [entry, ...existing].slice(0, cap);
 }

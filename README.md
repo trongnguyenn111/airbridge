@@ -21,7 +21,7 @@
 
 </div>
 
-> **Version & honest status:** **v1.3.0 was released on Dec 23, 2026** on [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) with `AirBridge.Setup.1.3.0.exe` (~92.3 MB) and `AirBridge-Portable-1.3.0.exe` (~84.5 MB). The source tree is currently at **v1.4.0 (in development, unreleased)**, adding pure-Node mDNS `.local` discovery, remote PC shutdown/restart & cancel (Round 1), and an **end-to-end encrypted self-hosted remote relay** prototype for cross-network file sending (Round 2, architecture reviewed by **Opus 5.5 Arena Router**, 0 new dependencies). Automated checks pass on Linux (**Vitest 127/127**, **real-HTTP smoke 50/50**, **Rust relay `cargo test` 26/26**); **real Dell Windows hardware, real iPhone hardware (iOS Safari `.local`, touch, `docs/remote.html`), and real 4G/CGNAT over a public WSS relay are not yet measured** (not claiming 100%).
+> **Version & honest status:** **v1.3.0 was released on Dec 23, 2026** on [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) with `AirBridge.Setup.1.3.0.exe` (~92.3 MB) and `AirBridge-Portable-1.3.0.exe` (~84.5 MB). The source tree is currently at **v1.4.0 (in development, unreleased)**, adding pure-Node mDNS `.local` discovery, remote PC shutdown/restart & cancel (Round 1), and an **end-to-end encrypted self-hosted remote relay** prototype for cross-network file sending (Round 2, architecture reviewed by **Opus 5.5 Arena Router**, 0 new dependencies). Automated checks pass on Linux (**Vitest 133/133**, **real-HTTP smoke 51/51**, **Rust relay `cargo test` 26/26**); **real Dell Windows hardware, real iPhone hardware (iOS Safari `.local`, touch, `docs/remote.html`), real Android Chrome hardware, and real 4G/CGNAT over a public WSS relay are not yet measured** (not claiming 100%).
 
 AirBridge connects a **non-jailbroken iPhone** to a **Windows PC** over your home Wi-Fi — no cloud
 account, no public relay required. Pair once by scanning a QR code with your iPhone Camera (or open
@@ -55,8 +55,9 @@ with end-to-end encryption (P-256 ECDH + AES-256-GCM).
 | Platform | How to run | Status |
 |---|---|---|
 | Windows x64 (released v1.3.0, Dec 23, 2026) | [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~92.3 MB) or [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~84.5 MB) | Built by CI on `windows-latest`; not yet verified on a real Dell/Windows machine |
-| Any PC (v1.4.0 source, unreleased) | Node.js ≥ 20 + pnpm 10, then the commands below | Verified on Linux (typecheck + lint + Vitest 127/127 + smoke 50/50 + Rust `cargo test` 26/26) |
+| Any PC (v1.4.0 source, unreleased) | Node.js ≥ 20 + pnpm 10, then the commands below | Verified on Linux (typecheck + lint + Vitest 133/133 + smoke 51/51 + Rust `cargo test` 26/26) |
 | iPhone | No app install: scan QR with Camera to open Safari (same home Wi-Fi), or scan Remote QR with a self-hosted WSS relay | Not yet verified on a real iPhone / real 4G |
+| Android (Chrome) | Same web UI as iPhone (standard File/XHR/fetch APIs, no app install): scan QR with the phone camera to open Chrome on the same Wi-Fi; default device name auto-detects as “Android” | **Not yet measured on a real Android device** — code paths are shared with iOS Safari and covered by automated tests only; iOS-only extras (Shortcuts/Back Tap, HEIC conversion) do not apply |
 
 ```bash
 git clone https://github.com/trongnguyenn111/airbridge.git
@@ -72,6 +73,7 @@ pnpm start
 1. **Send from iPhone:** Pick photos, videos, documents, or notes/links in AirBridge and send them to your PC.
 2. **Browse organized items:** Open the **Inbox** tab on PC or iPhone — files are auto-grouped into 6 categories (Images, Videos, Documents, Audio, Archives, Other), duplicates are labeled without deleting anything, and executable/script files are flagged and blocked from direct execution.
 3. **Act with one tap:** Preview images/text, open safe files or their folder on the PC, copy/open web links, or save notes as `.txt` files. Detailed subfolder/HEIC/auto-open rules stay tucked inside **Advanced Settings**.
+4. **“Sent” ≠ “Saved on PC” (Round 3):** reaching 100% only means the bytes left your phone — the UI shows **“Waiting for PC confirmation…”** until the server replies with a receipt (`receipt.saved: true`) after the file is actually written, and only then **“Saved on PC”** with its path. Transfer history (metadata only, never file contents) shows the same distinction and offers one-tap **Resend** while the file is still in the current page session.
 
 ### 🎛️ PC Remote Control & Remote Power (v1.2.0 – v1.4.0)
 1. **Turn it on from the PC:** On `/desktop`, toggle **PC Remote Control** ON (it is **OFF by default** for safety).
@@ -162,7 +164,7 @@ pnpm monorepo, strict TypeScript throughout:
 ```bash
 pnpm typecheck   # tsc strict, all packages
 pnpm lint        # eslint
-pnpm test        # builds shared+server+web, Vitest (127) + real-HTTP smoke (50)
+pnpm test        # builds shared+server+web, Vitest (133) + real-HTTP smoke (51)
 pnpm build       # shared + server + web + desktop
 ```
 
@@ -173,4 +175,4 @@ Docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) · [PRO
 - **Do I need a jailbreak or cloud account?** No. Stock iPhone, home Wi-Fi only, no cloud account.
 - **Does cross-network sending have a free public server?** No. You self-host `scripts/relay.mjs` or `crates/airbridge-relay` on your own VPS/domain with HTTPS/WSS (or use a personal VPN like WireGuard/Tailscale).
 - **iPhone can't connect to PC on home Wi-Fi?** Make sure both are on the same home Wi-Fi, turn off VPN, and allow Windows Firewall TCP `8765` on the *Private* profile.
-- **Is it 100% tested on real hardware?** Not yet: automated checks pass on Linux (Vitest 127/127, smoke 50/50, Rust relay `cargo test` 26/26, including 10 MiB local E2EE relay transfer & 390px headless Chromium), while real Dell Windows / real iPhone / real 4G testing is still pending — see [docs/DEMO.md](docs/DEMO.md).
+- **Is it 100% tested on real hardware?** Not yet: automated checks pass on Linux (Vitest 133/133, smoke 51/51, Rust relay `cargo test` 26/26, including 10 MiB local E2EE relay transfer & 390px headless Chromium), while real Dell Windows / real iPhone / real 4G testing is still pending — see [docs/DEMO.md](docs/DEMO.md).

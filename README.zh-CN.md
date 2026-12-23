@@ -21,7 +21,7 @@
 
 </div>
 
-> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。自动化检查目前在 Linux 上全部通过（**Vitest 127/127**、**真实 HTTP smoke 50/50**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
+> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。自动化检查目前在 Linux 上全部通过（**Vitest 133/133**、**真实 HTTP smoke 51/51**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）、真实 Android Chrome 设备以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
 
 AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑**——无云账号、无需公共中转。
 用 iPhone 相机扫码配对一次（或在 v1.4.0 中直接打开 `http://<电脑名>.local:8765`），即可双向传输
@@ -52,8 +52,9 @@ AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑*
 | 平台 | 安装 / 运行方式 | 状态 |
 |---|---|---|
 | Windows x64（v1.3.0 已发布，2026-12-23） | 下载 [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（~92.3 MB）或 [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（~84.5 MB） | 由 CI 在 `windows-latest` 构建；尚未在真实 Dell/Windows 实机验证 |
-| 任意电脑（v1.4.0 源码，未发布） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 127/127 + smoke 50/50 + Rust `cargo test` 26/26） |
+| 任意电脑（v1.4.0 源码，未发布） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 133/133 + smoke 51/51 + Rust `cargo test` 26/26） |
 | iPhone | 无需装 App：同 Wi-Fi 下用相机扫码打开 Safari；跨网需配合自托管 WSS 中继 | 尚未在真实 iPhone 与真实 4G 环境实测 |
+| Android（Chrome） | 与 iPhone 共用同一套网页界面（标准 File/XHR/fetch API，无需装 App）：同 Wi-Fi 下用手机相机扫码在 Chrome 打开；默认设备名自动识别为 “Android” | **尚未在真实 Android 设备上实测**——与 iOS Safari 共用代码路径，目前仅通过自动化测试；iOS 专属功能（快捷指令/轻点背面、HEIC 转换）不适用 |
 
 ```bash
 git clone https://github.com/trongnguyenn111/airbridge.git
@@ -69,6 +70,7 @@ pnpm start
 1. **从 iPhone 发送：** 在 AirBridge 选择照片、视频、文档或文字/链接发到电脑。
 2. **自动归类查看：** 打开电脑或手机端的**收件箱**——文件自动分为 6 类（图片、视频、文档、音频、压缩包、其他），重复内容会标注提醒且绝不自动删除，可执行文件/脚本会标出警告并禁止直接运行。
 3. **一键处理：** 预览图片/文本、在电脑上安全打开文件或所在文件夹、复制/打开网页链接，或将笔记存为 `.txt`。详细子目录与规则折叠在**高级设置**中。
+4. **“已发送” ≠ “已保存到电脑”（第三轮）：** 达到 100% 仅表示数据已离开手机——界面显示**“等待电脑确认…”**，直到服务器在文件真正写入后返回回执（`receipt.saved: true`），才显示**“已保存到电脑”**及路径。传输历史（仅元数据，绝不保存文件内容）同样区分两者，并在文件仍在当前页面会话中时提供一键**重新发送**。
 
 ### 🎛️ 用 iPhone 远程控制电脑与电源（v1.2.0 – v1.4.0）
 1. **在电脑上开启开关：** 在 `/desktop` 页面开启**远程控制电脑**开关（默认**关闭**以保证安全）。
@@ -159,7 +161,7 @@ pnpm monorepo，全仓 TypeScript strict：
 ```bash
 pnpm typecheck   # 全仓 tsc strict
 pnpm lint        # eslint
-pnpm test        # 构建 shared+server+web，运行 Vitest（127）+ 真实 HTTP smoke（50）
+pnpm test        # 构建 shared+server+web，运行 Vitest（133）+ 真实 HTTP smoke（51）
 pnpm build       # shared + server + web + desktop
 ```
 
@@ -170,4 +172,4 @@ pnpm build       # shared + server + web + desktop
 - **需要越狱或云账号吗？** 不需要。原装 iPhone，无需安装 App，无云账号。
 - **跨网发送有免费公共中继吗？** 没有。项目不运营公共中继，需在个人 VPS 上自托管 `scripts/relay.mjs` 或 `crates/airbridge-relay` 并配置 HTTPS/WSS（或配合个人 WireGuard/Tailscale VPN）。
 - **家庭 Wi-Fi 下 iPhone 连不上电脑？** 确认同一家庭 Wi-Fi、关闭 VPN，并在*专用*网络放行 Windows 防火墙 TCP `8765`。
-- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 127/127、smoke 50/50、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。
+- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 133/133、smoke 51/51、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。

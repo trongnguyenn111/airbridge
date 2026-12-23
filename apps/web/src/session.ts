@@ -105,3 +105,23 @@ export function saveMobileTab(tab: MobileTab, storage?: SessionStorageLike | nul
     /* trình duyệt chặn storage */
   }
 }
+
+export type PhoneKind = 'iphone' | 'android' | 'other';
+
+/**
+ * Nhận diện loại điện thoại từ user-agent để đặt tên thiết bị mặc định và chữ hướng dẫn đúng máy.
+ * Chỉ là gợi ý hiển thị — mọi luồng gửi file dùng API web chuẩn (File/XHR/fetch) chung cho
+ * iOS Safari và Android Chrome; Android thật chưa đo (xem README/CHANGELOG).
+ */
+export function detectPhoneKind(userAgent: string): PhoneKind {
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return 'iphone';
+  if (/Android/i.test(userAgent)) return 'android';
+  return 'other';
+}
+
+export function defaultDeviceName(userAgent: string): string {
+  const kind = detectPhoneKind(userAgent);
+  if (kind === 'android') return 'Android';
+  if (kind === 'iphone') return 'iPhone';
+  return 'Điện thoại';
+}

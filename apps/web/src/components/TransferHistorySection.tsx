@@ -5,6 +5,10 @@ import { MAX_TRANSFER_HISTORY, type TransferHistoryEntry } from '../history';
 interface TransferHistorySectionProps {
   entries: TransferHistoryEntry[];
   onClear: () => void;
+  /** Gửi lại 1 chạm (chỉ khi File còn trong phiên mở trang — xem resendableIds). */
+  onResend?: (entry: TransferHistoryEntry) => void;
+  /** ID các mục còn File trong bộ nhớ phiên này nên gửi lại được ngay. */
+  resendableIds?: ReadonlySet<string>;
   /** Mô tả ngắn gọn tuỳ trang (PWA hoặc desktop). */
   subtitle?: string;
   /** Gấp gọn mặc định để màn hình chính thoáng hơn. */
@@ -15,6 +19,8 @@ interface TransferHistorySectionProps {
 export default function TransferHistorySection({
   entries,
   onClear,
+  onResend,
+  resendableIds,
   subtitle,
   collapsible = false,
   className = '',
@@ -45,11 +51,15 @@ export default function TransferHistorySection({
               const statusBadge =
                 item.checksumStatus === 'mismatch'
                   ? { label: '⚠️ File bị lỗi', cls: 'border-amber-400/45 bg-amber-500/20 text-amber-100' }
-                  : item.status === 'done'
-                    ? { label: '✅ Xong', cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
-                    : item.status === 'cancelled'
-                      ? { label: 'Đã hủy', cls: 'border-amber-400/35 bg-amber-500/15 text-amber-100' }
-                      : { label: 'Lỗi', cls: 'border-rose-400/35 bg-rose-500/15 text-rose-100' };
+                  : item.status === 'done' && item.direction === 'upload' && item.savedOnPc
+                    ? { label: '✅ Đã lưu trên PC', cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
+                    : item.status === 'done' && item.direction === 'upload'
+                      ? { label: 'Đã gửi (chưa xác nhận lưu)', cls: 'border-amber-400/35 bg-amber-500/15 text-amber-100' }
+                      : item.status === 'done'
+                        ? { label: '✅ Xong', cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
+                        : item.status === 'cancelled'
+                          ? { label: 'Đã hủy', cls: 'border-amber-400/35 bg-amber-500/15 text-amber-100' }
+                          : { label: 'Lỗi', cls: 'border-rose-400/35 bg-rose-500/15 text-rose-100' };
               const integrityBadge =
                 item.checksumStatus === 'verified'
                   ? { label: '✓ Nguyên vẹn', cls: 'border-cyan-400/35 bg-cyan-500/15 text-cyan-100' }
@@ -71,9 +81,20 @@ export default function TransferHistorySection({
                     </div>
                     <p className="mt-1 text-xs text-slate-300">
                       {formatBytes(item.size)} · {formatTime(item.at)}
+                      {item.savedOnPc && item.savedPath ? ` · ${item.savedPath}` : ''}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    {onResend && item.direction === 'upload' && resendableIds?.has(item.id) && (
+                      <button
+                        type="button"
+                        onClick={() => onResend(item)}
+                        className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-xs"
+                        aria-label={`Gửi lại ${item.fileName}`}
+                      >
+                        ↻ Gửi lại
+                      </button>
+                    )}
                     {integrityBadge && (
                       <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${integrityBadge.cls}`}>
                         {integrityBadge.label}
@@ -88,7 +109,9 @@ export default function TransferHistorySection({
             })}
           </ul>
           <p className="mt-3 text-xs text-slate-400">
-            Chỉ lưu tên file và thời gian trên trình duyệt này (tối đa {MAX_TRANSFER_HISTORY} mục).
+            Chỉ lưu tên file, thời gian và trạng thái đã lưu trên PC (tối đa {MAX_TRANSFER_HISTORY} mục) —
+            không lưu nội dung file. Nút Gửi lại chỉ hiện khi file còn trong phiên mở trang này;
+            tải lại trang thì chọn lại file để gửi.
           </p>
         </>
       )}

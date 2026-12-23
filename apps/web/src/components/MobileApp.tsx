@@ -11,9 +11,9 @@ import {
   type TransferChecksumStatus, type TransferDirection, type TransferHistoryEntry, type TransferStatus,
 } from '../history';
 import { isExpiredPinError } from '../pairing';
-import { decideBootstrapSession, loadSavedMobileTab, saveMobileTab, type MobileTab } from '../session';
+import { decideBootstrapSession, defaultDeviceName, loadSavedMobileTab, saveMobileTab, type MobileTab } from '../session';
 import { matchDesktopShortcut } from '../shortcuts';
-import { formatEta, formatSpeed, matchesClipSearch } from '../transfer';
+import { formatEta, formatSpeed, matchesClipSearch, sentVsSavedLabel } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
@@ -39,6 +39,9 @@ interface UploadJob {
   resumedCount?: number;
   error?: string;
   warning?: string;
+  /** Chỉ true khi server xác nhận ghi xong (receipt) — mới hiện "Đã lưu trên PC". */
+  savedOnPc?: boolean;
+  savedPath?: string;
   convertedName?: string;
   duplicateOf?: string;
   dangerous?: boolean;
@@ -81,7 +84,9 @@ export default function MobileApp() {
   const [tab, setTab] = useState<Tab>(() => loadSavedMobileTab());
 
   const [pin, setPin] = useState(() => new URLSearchParams(location.search).get('pair')?.replace(/\D/g, '').slice(0, 6) ?? '');
-  const [deviceName, setDeviceName] = useState(auth.deviceName ?? 'iPhone');
+  const [deviceName, setDeviceName] = useState(
+    auth.deviceName ?? defaultDeviceName(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+  );
   const [pairing, setPairing] = useState(false);
   const [pairError, setPairError] = useState('');
 
@@ -110,6 +115,10 @@ export default function MobileApp() {
 
   const jobSeq = useRef(0);
   const jobFilesRef = useRef<Map<number, File>>(new Map());
+  // Gửi lại 1 chạm từ lịch sử: chỉ giữ tham chiếu File trong phiên này (không lưu nội dung,
+  // không qua localStorage). Tải lại trang là trình duyệt không cho đọc lại file cũ -> nút tự ẩn.
+  const historyFilesRef = useRef<Map<string, File>>(new Map());
+  const [resendableHistoryIds, setResendableHistoryIds] = useState<ReadonlySet<string>>(new Set());
   const pendingQueueRef = useRef<number[]>([]);
   const queueRunningRef = useRef(false);
   const queuePausedRef = useRef(false);
@@ -141,22 +150,38 @@ export default function MobileApp() {
       size: number,
       txStatus: TransferStatus,
       checksumStatus?: TransferChecksumStatus,
+      opts?: { savedOnPc?: boolean; savedPath?: string; file?: File },
     ) => {
-      setTransferHistory(
-        appendTransferHistory({
-          fileName,
-          direction,
-          size,
-          status: txStatus,
-          ...(checksumStatus ? { checksumStatus } : {}),
-        }),
-      );
+      const next = appendTransferHistory({
+        fileName,
+        direction,
+        size,
+        status: txStatus,
+        ...(checksumStatus ? { checksumStatus } : {}),
+        ...(opts?.savedOnPc ? { savedOnPc: true } : {}),
+        ...(opts?.savedPath ? { savedPath: opts.savedPath } : {}),
+      });
+      setTransferHistory(next);
+      const entryId = next[0]?.id;
+      if (entryId && direction === 'upload' && opts?.file) {
+        const cache = historyFilesRef.current;
+        cache.set(entryId, opts.file);
+        // Trần 20 file giữ trong phiên để không phình bộ nhớ trên điện thoại.
+        while (cache.size > 20) {
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          cache.delete(oldest);
+        }
+        setResendableHistoryIds(new Set(cache.keys()));
+      }
     },
     [],
   );
 
   const handleClearHistory = useCallback(() => {
     clearTransferHistory();
+    historyFilesRef.current.clear();
+    setResendableHistoryIds(new Set());
     setTransferHistory([]);
     toast('Đã xóa lịch sử truyền', 'ok');
   }, [toast]);
@@ -530,6 +555,8 @@ export default function MobileApp() {
                     pct: 100,
                     etaSec: 0,
                     state: 'done',
+                    savedOnPc: result.savedOnPc,
+                    savedPath: result.savedPath,
                     checksumStatus: result.checksumStatus,
                     resumedCount: result.resumedCount,
                     statusNote: result.clientHashSkipped
@@ -543,22 +570,30 @@ export default function MobileApp() {
                 : x,
             ),
           );
-          if (convError) {
-            toast(`Đã gửi ${file.name} (chưa đổi sang JPG được, ảnh gốc vẫn giữ nguyên)`, 'info');
+          // Chỉ nói "Đã lưu trên PC" khi server xác nhận ghi xong (receipt); chưa có xác nhận
+          // thì nói thẳng là đã gửi nhưng chưa xác nhận, không báo thành công quá tay.
+          if (!result.savedOnPc) {
+            toast(`Đã gửi ${file.name} — chưa có xác nhận đã lưu trên PC, hãy kiểm tra Hộp thư PC`, 'info');
+          } else if (convError) {
+            toast(`Đã lưu trên PC: ${file.name} (chưa đổi sang JPG được, ảnh gốc vẫn giữ nguyên)`, 'info');
           } else if (dupOf) {
-            toast(`Đã gửi ${file.name} (trùng nội dung với ${dupOf} — vẫn giữ cả 2 bản)`, 'info');
+            toast(`Đã lưu trên PC: ${file.name} (trùng nội dung với ${dupOf} — vẫn giữ cả 2 bản)`, 'info');
           } else if (result.resumedCount > 0) {
             toast(
-              `Đã gửi xong ${file.name} (tự gửi tiếp sau khi rớt mạng${result.checksumStatus === 'verified' ? ' · file nguyên vẹn' : ''})`,
+              `Đã lưu trên PC: ${file.name} (tự gửi tiếp sau khi rớt mạng${result.checksumStatus === 'verified' ? ' · file nguyên vẹn' : ''})`,
               'ok',
             );
           } else {
             toast(
-              `Đã gửi ${file.name} sang PC${result.checksumStatus === 'verified' ? ' · đã kiểm tra file nguyên vẹn' : ''}`,
+              `Đã lưu trên PC: ${file.name}${result.checksumStatus === 'verified' ? ' · đã kiểm tra file nguyên vẹn' : ''}`,
               'ok',
             );
           }
-          recordTransfer(file.name, 'upload', file.size, 'done', result.checksumStatus);
+          recordTransfer(file.name, 'upload', file.size, 'done', result.checksumStatus, {
+            savedOnPc: result.savedOnPc,
+            savedPath: result.savedPath,
+            file,
+          });
         } catch (err) {
           if (err instanceof TransferCancelledError) {
             setJobs((prev) =>
@@ -568,7 +603,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'cancelled');
+            recordTransfer(file.name, 'upload', file.size, 'cancelled', undefined, { file });
             toast(`Đã hủy gửi ${file.name}`, 'info');
           } else if (err instanceof ChecksumMismatchError) {
             setJobs((prev) =>
@@ -586,7 +621,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'error', 'mismatch');
+            recordTransfer(file.name, 'upload', file.size, 'error', 'mismatch', { file });
             toast(`⚠️ ${file.name} bị lỗi khi gửi — hãy bấm Gửi lại`, 'error');
           } else if (isUnauthorizedError(err)) {
             const message = toVietnameseError(err);
@@ -597,7 +632,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'error');
+            recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
             handleAuthLoss(message);
             break;
           } else {
@@ -609,7 +644,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'error');
+            recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
             toast(`Gửi ${file.name} thất bại: ${message}`, 'error');
             if (isNetworkError(err) && pendingQueueRef.current.length > 0) {
               queuePausedRef.current = true;
@@ -738,6 +773,16 @@ export default function MobileApp() {
       ),
     );
     void processQueue();
+  }
+
+  function resendFromHistory(entry: TransferHistoryEntry) {
+    const file = historyFilesRef.current.get(entry.id);
+    if (!file) {
+      toast('File này không còn trong phiên mở trang — hãy chọn lại file để gửi', 'info');
+      return;
+    }
+    sendFiles([file]);
+    toast(`Đang gửi lại ${entry.fileName}…`, 'info');
   }
 
   function clearFinishedJobs() {
@@ -1101,7 +1146,7 @@ export default function MobileApp() {
             </li>
             <li className="flex items-start gap-3">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-xs font-bold text-sky-100">2</span>
-              <span>Quét <strong>mã QR</strong> bằng Camera iPhone, hoặc nhập 6 số vào ô bên dưới.</span>
+              <span>Quét <strong>mã QR</strong> bằng camera điện thoại (iPhone/Android), hoặc nhập 6 số vào ô bên dưới.</span>
             </li>
             <li className="flex items-start gap-3">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-xs font-bold text-sky-100">3</span>
@@ -1214,15 +1259,26 @@ export default function MobileApp() {
                   if (!file || cameraUploading) return;
                   setCameraUploading(true);
                   void uploadCamera(file)
-                    .then((savedFiles) => {
+                    .then(({ files: savedFiles, savedOnPc, savedPath }) => {
                       const convError = savedFiles.find((f) => f.conversionError);
-                      recordTransfer(file.name, 'upload', file.size, 'done');
-                      toast(convError ? '📸 Đã gửi ảnh gốc lên PC (chưa đổi sang JPG được)' : '📸 Đã chụp và gửi thẳng lên PC', convError ? 'info' : 'ok');
+                      recordTransfer(file.name, 'upload', file.size, 'done', undefined, {
+                        savedOnPc,
+                        savedPath,
+                        file,
+                      });
+                      toast(
+                        !savedOnPc
+                          ? '📸 Đã gửi ảnh — chưa có xác nhận đã lưu trên PC'
+                          : convError
+                            ? '📸 Đã lưu ảnh gốc trên PC (chưa đổi sang JPG được)'
+                            : '📸 Đã lưu ảnh vừa chụp trên PC',
+                        convError || !savedOnPc ? 'info' : 'ok',
+                      );
                       void loadFiles();
                       void loadInbox();
                     })
                     .catch((err) => {
-                      recordTransfer(file.name, 'upload', file.size, 'error');
+                      recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
                       if (isUnauthorizedError(err)) {
                         handleAuthLoss(toVietnameseError(err));
                         return;
@@ -1261,7 +1317,7 @@ export default function MobileApp() {
               </div>
 
               <p className="mt-3 text-xs leading-relaxed text-slate-300">
-                Ảnh iPhone (HEIC) tự tạo thêm bản JPG trên PC để mở dễ hơn, ảnh gốc vẫn giữ nguyên.
+                Ảnh HEIC (thường từ iPhone) tự tạo thêm bản JPG trên PC để mở dễ hơn, ảnh gốc vẫn giữ nguyên.
               </p>
 
               {queuePaused && queueStats.queued > 0 && (
@@ -1320,16 +1376,27 @@ export default function MobileApp() {
                     {jobs.map((j) => {
                       const badge =
                         j.state === 'uploading'
-                          ? { text: `⬆️ ${j.pct}%`, cls: 'bg-sky-500/20 text-sky-100 border-sky-400/35' }
+                          ? {
+                              text: j.pct >= 100 ? `⏳ ${sentVsSavedLabel('sent-waiting-pc')}` : `⬆️ ${j.pct}%`,
+                              cls: 'bg-sky-500/20 text-sky-100 border-sky-400/35',
+                            }
                           : j.state === 'verifying'
-                            ? { text: '🔍 Đang kiểm tra…', cls: 'bg-cyan-500/20 text-cyan-100 border-cyan-400/35' }
+                            ? { text: `⏳ ${sentVsSavedLabel('sent-waiting-pc')}`, cls: 'bg-cyan-500/20 text-cyan-100 border-cyan-400/35' }
                             : j.state === 'queued'
                               ? { text: '⏳ Đang chờ', cls: 'bg-white/10 text-slate-200 border-white/15' }
                               : j.state === 'done'
-                                ? {
-                                    text: j.checksumStatus === 'verified' ? '✅ Nguyên vẹn' : '✅ Đã gửi',
-                                    cls: 'bg-emerald-500/20 text-emerald-100 border-emerald-400/35',
-                                  }
+                                ? j.savedOnPc
+                                  ? {
+                                      text:
+                                        j.checksumStatus === 'verified'
+                                          ? '✅ Đã lưu trên PC · Nguyên vẹn'
+                                          : sentVsSavedLabel('saved-on-pc'),
+                                      cls: 'bg-emerald-500/20 text-emerald-100 border-emerald-400/35',
+                                    }
+                                  : {
+                                      text: `⚠️ ${sentVsSavedLabel('sent-unconfirmed')}`,
+                                      cls: 'bg-amber-500/20 text-amber-100 border-amber-400/45',
+                                    }
                                 : j.state === 'mismatch'
                                   ? { text: '⚠️ File bị lỗi', cls: 'bg-amber-500/20 text-amber-100 border-amber-400/45' }
                                   : j.state === 'cancelled'
@@ -1368,6 +1435,7 @@ export default function MobileApp() {
                                 ? `${formatBytes(j.loaded)} / ${formatBytes(j.size)}`
                                 : formatBytes(j.size)}
                               {j.state === 'done' && j.checksumStatus === 'verified' ? ' · Đã kiểm tra file nguyên vẹn' : ''}
+                              {j.state === 'done' && j.savedOnPc && j.savedPath ? ` · ${j.savedPath}` : ''}
                             </span>
                             {j.state === 'uploading' && (
                               <span className={j.statusNote ? 'text-amber-200' : 'text-sky-200'}>
@@ -1375,7 +1443,7 @@ export default function MobileApp() {
                               </span>
                             )}
                             {j.state === 'verifying' && (
-                              <span className="text-cyan-200">Đang kiểm tra file nguyên vẹn…</span>
+                              <span className="text-cyan-200">Đã gửi hết — PC đang kiểm tra và ghi file…</span>
                             )}
                             {j.state === 'done' && j.convertedName && (
                               <span className="text-emerald-200">+ bản JPG: {j.convertedName}</span>
@@ -1627,6 +1695,8 @@ export default function MobileApp() {
             <TransferHistorySection
               entries={transferHistory}
               onClear={handleClearHistory}
+              onResend={resendFromHistory}
+              resendableIds={resendableHistoryIds}
               collapsible
               subtitle="Lưu các file bạn vừa gửi hoặc tải trên máy này."
               className="mt-4"

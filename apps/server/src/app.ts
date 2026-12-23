@@ -28,6 +28,7 @@ import type {
   MdnsStatus,
   RemoteRelayLimits,
   RemoteRelayStatus,
+  SavedReceipt,
   TransferItem,
   WsEvent,
 } from "@airbridge/shared";
@@ -2530,12 +2531,31 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { files: saved };
   }
 
+  /**
+   * Biên nhận "đã lưu trên PC" (r3): chỉ tạo từ danh sách file ĐÃ ghi xong + đã vào Hộp thư
+   * (ingestCommittedFile đã chạy xong trước khi tới đây). Trường bổ sung tùy chọn,
+   * client cũ bỏ qua nên không phá tương thích.
+   */
+  function savedReceipt(files: TransferItem[]): SavedReceipt {
+    const first = files[0];
+    if (!first) return { saved: false, state: "no-file" };
+    return {
+      saved: true,
+      savedAt: new Date().toISOString(),
+      relativePath: first.relativePath ?? first.name,
+      ...(first.inboxId ? { inboxId: first.inboxId } : {}),
+      size: first.size,
+      ...(first.sha256 ? { sha256: first.sha256 } : {}),
+      ...(first.checksumStatus ? { checksumStatus: first.checksumStatus } : {}),
+    };
+  }
+
   app.post("/api/upload", async (req, reply) => {
     const device = await requireAuthDraining(req, reply);
     if (!device) return;
     const outcome = await handleUpload(req, reply, device, "upload");
     if (!outcome) return;
-    return { ok: true, data: { files: outcome.files } };
+    return { ok: true, data: { files: outcome.files, receipt: savedReceipt(outcome.files) } };
   });
 
   async function collectFilesRecursive(
@@ -3173,7 +3193,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (!device) return;
     const outcome = await handleUpload(req, reply, device, "camera");
     if (!outcome) return;
-    return { ok: true, data: { files: outcome.files } };
+    return { ok: true, data: { files: outcome.files, receipt: savedReceipt(outcome.files) } };
   });
 
   // ---- Cài đặt: xem cần auth/localhost, sửa chỉ localhost (chủ máy) ----
@@ -3695,6 +3715,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           files: ingested.files,
           sha256: actualSha256,
           checksumStatus,
+          receipt: savedReceipt(ingested.files),
         },
       };
     },
@@ -3856,6 +3877,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       data: {
         files: ingested.files,
         item: ingested.inboxItems[0],
+        receipt: savedReceipt(ingested.files),
       },
     };
   });
@@ -4614,6 +4636,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         data: requireApproval
           ? {
               status: "pending",
+              receipt: { saved: false, state: "pending-approval" } satisfies SavedReceipt,
               note: "Đã gửi file vào khu cách ly — đang chờ chủ PC duyệt",
               items: pendingResults.map((p) => ({
                 id: p.id,
@@ -4625,7 +4648,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             }
           : {
               status: "accepted",
-              note: "Đã gửi vào Hộp thư PC",
+              receipt: {
+                saved: acceptedResults.length > 0,
+                savedAt: new Date().toISOString(),
+                ...(acceptedResults[0] ? { size: acceptedResults[0].size } : {}),
+              } satisfies SavedReceipt,
+              note: "Đã lưu trên PC (Hộp thư)",
               files: acceptedResults,
             },
       };
@@ -5060,6 +5088,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ok: true,
       data: {
         files: saved,
+        receipt: savedReceipt(saved),
         targetDeviceId: targetDevice?.id ?? null,
         targetDeviceName: targetDevice?.name ?? "Tất cả thiết bị đã ghép",
         onlineTargets: targetDevice

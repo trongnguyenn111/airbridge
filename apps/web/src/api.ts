@@ -26,7 +26,7 @@ import {
   TEXT_PREVIEW_MAX_BYTES,
   type DecodedTextPreview,
 } from './preview';
-import { TransferMeter, formatBytesValue, type TransferMetrics } from './transfer';
+import { interpretSavedReceipt, TransferMeter, formatBytesValue, type TransferMetrics } from './transfer';
 
 export {
   ApiError,
@@ -924,8 +924,10 @@ export async function fetchTextPreview(
   return decodeTextPreviewBytes(combined, totalHint, TEXT_PREVIEW_MAX_BYTES);
 }
 
-/** Instant Camera-to-PC: gửi ảnh vừa chụp lên PC. */
-export async function uploadCamera(file: File): Promise<FileItem[]> {
+/** Instant Camera-to-PC: gửi ảnh vừa chụp lên PC. savedOnPc chỉ true khi server xác nhận ghi xong. */
+export async function uploadCamera(
+  file: File,
+): Promise<{ files: FileItem[]; savedOnPc: boolean; savedPath?: string }> {
   const form = new FormData();
   form.append('file', file);
   let res: Response;
@@ -943,7 +945,12 @@ export async function uploadCamera(file: File): Promise<FileItem[]> {
   if (!res.ok || body?.ok === false) {
     throw new ApiError(httpStatusMessage(res.status, body?.error || body?.message), { status: res.status });
   }
-  return body?.data?.files ?? [];
+  const verdict = interpretSavedReceipt(body?.data);
+  return {
+    files: body?.data?.files ?? [],
+    savedOnPc: verdict.savedOnPc,
+    ...(verdict.savedPath ? { savedPath: verdict.savedPath } : {}),
+  };
 }
 
 /** Thẻ <a> không gửi được header nên token đi qua query (dự phòng cho file rất lớn / tải trực tiếp). */
