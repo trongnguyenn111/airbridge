@@ -1,0 +1,15 @@
+# Chuẩn hóa xuống dòng: mọi file text check out bằng LF trên MỌI hệ điều hành (kể cả runner Windows
+# của GitHub Actions vốn bật core.autocrlf=true).
+#
+# Lý do: scripts/relay.mjs mở đầu bằng hashbang "#!/usr/bin/env node". Vitest (vite-node) inline file
+# .mjs ngoài node_modules qua ssrTransform của Vite; regex nhận diện hashbang của Vite là /^#!.*\n/
+# nên KHÔNG khớp khi dòng kết thúc bằng CRLF -> code export được chèn LÊN TRƯỚC hashbang -> hashbang
+# nằm giữa thân hàm -> "SyntaxError: Invalid or unexpected token" (CI Windows run 51393300456).
+* text=auto eol=lf
+
+# File nhị phân: không bao giờ chuyển đổi xuống dòng
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.heic binary
