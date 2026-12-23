@@ -20,5 +20,19 @@ export default defineConfig({
       '/ws': { target: 'ws://localhost:8765', ws: true },
     },
   },
-  build: { outDir: 'dist' },
+  // reportCompressedSize tắt: khỏi nén gzip chỉ để in báo cáo kích thước.
+  // react-vendor tách riêng: hash không đổi khi code app đổi, nên cache
+  // immutable phía server (staticCacheControl) giữ được qua các bản cập nhật.
+  build: {
+    outDir: 'dist',
+    reportCompressedSize: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor';
+          return undefined;
+        },
+      },
+    },
+  },
 });

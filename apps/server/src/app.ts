@@ -169,6 +169,19 @@ interface SocketLike {
   on: (event: "close" | "pong", listener: () => void) => void;
 }
 
+/**
+ * Cache cho file tĩnh web: asset trong `assets/` có hash nội dung trong tên
+ * (Vite) nên cache 1 năm immutable — mở lại trang không tải/kiểm tra lại JS/CSS.
+ * Mọi file còn lại (index.html, sw.js, manifest, icon) là `no-cache` để bản
+ * mới luôn được nhận ngay. Đường dẫn Windows dùng `\` nên chuẩn hóa trước.
+ */
+export function staticCacheControl(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  return normalized.includes("/assets/")
+    ? "public, max-age=31536000, immutable"
+    : "no-cache";
+}
+
 /** Ưu tiên IP LAN riêng (192.168 > 10 > 172.16/12), tránh link-local/VPN lạ khi máy nhiều card mạng. */
 export function pickLanIp(addresses: string[]): string {
   const rank = (ip: string): number => {
@@ -5506,7 +5519,17 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
   const hasWebDist = Boolean(options.webDist && fs.existsSync(options.webDist));
   if (hasWebDist && options.webDist) {
-    await app.register(fastifyStatic, { root: options.webDist, prefix: "/" });
+    await app.register(fastifyStatic, {
+      root: options.webDist,
+      prefix: "/",
+      // Tắt Cache-Control mặc định của `send` (max-age=0 cho mọi file) để
+      // setHeaders bên dưới là nguồn duy nhất — nếu không, header của `send`
+      // ghi đè sau setHeaders. Xem staticCacheControl.
+      cacheControl: false,
+      setHeaders: (res, filePath) => {
+        res.setHeader("Cache-Control", staticCacheControl(filePath));
+      },
+    });
   } else {
     app.get("/", async () => ({
       ok: true,

@@ -527,14 +527,38 @@ check("tạo phiên QR gửi từ xa khi đang tắt bị chặn 403", relayCrea
 
 // 15. v1.4.0 Vòng 7: nén ảnh JPG/HEIC tùy chọn phía web (mặc định giữ gốc) +
 // ước tính dung lượng trước gửi — kiểm tra bundle web thật server đang phục vụ.
-const homeHtml = await (await fetch(BASE + "/")).text();
+const homeRes = await fetch(BASE + "/");
+const homeHtml = await homeRes.text();
 const assetMatch = homeHtml.match(/assets\/[^"']+\.js/);
-let bundleHasOptimize = false;
+// Vòng 14: web tách chunk theo route (Mobile/Desktop/Guest + react-vendor +
+// chunk dùng chung) nên "bundle" là mọi file JS reachable từ entry — duyệt
+// theo tham chiếu "./<chunk>.js" trong từng file, tối đa 32 file.
+const bundleFiles = [];
+let bundleText = "";
+let entryText = "";
+let entryCacheControl = "";
 if (assetMatch) {
-  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
-  bundleHasOptimize =
-    bundle.includes("Giữ gốc") && bundle.includes("Nén vừa") && bundle.includes("ước tính");
+  const queue = [assetMatch[0]];
+  const seen = new Set(queue);
+  while (queue.length && bundleFiles.length < 32) {
+    const file = queue.shift();
+    const res = await fetch(`${BASE}/${file}`);
+    if (!res.ok) continue;
+    const text = await res.text();
+    bundleFiles.push(file);
+    bundleText += text;
+    if (file === assetMatch[0]) {
+      entryText = text;
+      entryCacheControl = res.headers.get("cache-control") ?? "";
+    }
+    for (const m of text.matchAll(/"\.\/([A-Za-z0-9_-]+\.js)"/g)) {
+      const next = `assets/${m[1]}`;
+      if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+  }
 }
+const bundleHasOptimize =
+  bundleText.includes("Giữ gốc") && bundleText.includes("Nén vừa") && bundleText.includes("ước tính");
 check("web có chọn nén ảnh JPG/HEIC + ước tính trước gửi (r7)", bundleHasOptimize);
 
 // 16. v1.4.0 Vòng 8: tìm/lọc Hộp thư không dấu + ngày + đuôi, xóa hàng loạt
@@ -642,14 +666,10 @@ const r11On = await json("/api/settings", {
   headers: { "content-type": "application/json" },
   body: JSON.stringify({ desktopNotifications: true, globalShortcutEnabled: true }),
 });
-let bundleHasR11 = false;
-if (assetMatch) {
-  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
-  bundleHasR11 =
-    bundle.includes("Thả file để gửi sang iPhone") &&
-    bundle.includes("Ctrl+Alt+A") &&
-    bundle.includes("Thông báo desktop khi nhận file xong");
-}
+const bundleHasR11 =
+  bundleText.includes("Thả file để gửi sang iPhone") &&
+  bundleText.includes("Ctrl+Alt+A") &&
+  bundleText.includes("Thông báo desktop khi nhận file xong");
 check(
   "phím tắt Ctrl+Alt+A + thả file toàn cửa sổ + thông báo nhận xong mặc định bật, tắt/bật được (r11)",
   r11Before.body?.data?.settings?.desktopNotifications === true &&
@@ -665,13 +685,9 @@ check(
 // 20. v1.4.0 Vòng 12: giao diện sáng/tối theo hệ thống + chọn tay lưu local
 // — HTML khởi tạo trước khi vẽ (khóa airbridge.theme), bundle có bộ chọn
 // Hệ thống/Sáng/Tối.
-let bundleHasR12 = false;
-if (assetMatch) {
-  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
-  bundleHasR12 =
-    bundle.includes("Hệ thống") && bundle.includes("airbridge.theme") &&
-    bundle.includes("Chế độ giao diện sáng tối");
-}
+const bundleHasR12 =
+  bundleText.includes("Hệ thống") && bundleText.includes("airbridge.theme") &&
+  bundleText.includes("Chế độ giao diện sáng tối");
 check(
   "giao diện sáng/tối theo hệ thống + chọn tay lưu local (r12)",
   homeHtml.includes("airbridge.theme") &&
@@ -683,21 +699,33 @@ check(
 // 21. v1.4.0 Vòng 13: i18n UI chính Việt/Anh/Trung + chọn ngôn ngữ lưu local
 // — HTML khởi tạo lang trước khi vẽ (khóa airbridge.language), bundle có bộ
 // chọn + chuỗi cả 3 thứ tiếng.
-let bundleHasR13 = false;
-if (assetMatch) {
-  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
-  bundleHasR13 =
-    bundle.includes("airbridge.language") &&
-    bundle.includes("Tiếng Việt") &&
-    bundle.includes("Send files") &&
-    bundle.includes("发送文件");
-}
+const bundleHasR13 =
+  bundleText.includes("airbridge.language") &&
+  bundleText.includes("Tiếng Việt") &&
+  bundleText.includes("Send files") &&
+  bundleText.includes("发送文件");
 check(
   "i18n Việt/Anh/Trung UI chính + chọn ngôn ngữ lưu local (r13)",
   homeHtml.includes("airbridge.language") &&
     homeHtml.includes("documentElement.lang") &&
     bundleHasR13,
   `html=${homeHtml.includes("airbridge.language")} bundle=${bundleHasR13}`,
+);
+
+// 22. v1.4.0 Vòng 14: hiệu năng bundle/startup — tách chunk theo route
+// (entry không chứa code desktop), asset hash cache immutable 1 năm,
+// index.html no-cache để nhận bản mới ngay.
+check(
+  "tách chunk theo route + asset immutable/index no-cache (r14)",
+  bundleFiles.length >= 5 &&
+    bundleFiles.some((f) => f.includes("DesktopApp-")) &&
+    bundleFiles.some((f) => f.includes("MobileApp-")) &&
+    bundleFiles.some((f) => f.includes("GuestApp-")) &&
+    bundleFiles.some((f) => f.includes("react-vendor-")) &&
+    !entryText.includes("Ctrl+Alt+A") && bundleText.includes("Ctrl+Alt+A") &&
+    entryCacheControl === "public, max-age=31536000, immutable" &&
+    (homeRes.headers.get("cache-control") ?? "") === "no-cache",
+  `chunks=${bundleFiles.length} entryCache=${entryCacheControl} homeCache=${homeRes.headers.get("cache-control")}`,
 );
 
 const failed = results.filter((r) => !r.ok);

@@ -21,7 +21,7 @@
 
 </div>
 
-> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。自动化检查目前在 Linux 上全部通过（**Vitest 242/242**、**真实 HTTP smoke 61/61**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）、真实 Android Chrome 设备以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
+> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。自动化检查目前在 Linux 上全部通过（**Vitest 249/249**、**真实 HTTP smoke 62/62**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）、真实 Android Chrome 设备以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
 
 AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑**——无云账号、无需公共中转。
 用 iPhone 相机扫码配对一次（或在 v1.4.0 中直接打开 `http://<电脑名>.local:8765`），即可双向传输
@@ -52,7 +52,7 @@ AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑*
 | 平台 | 安装 / 运行方式 | 状态 |
 |---|---|---|
 | Windows x64（v1.3.0 已发布，2026-12-23） | 下载 [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（~92.3 MB）或 [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（~84.5 MB） | 由 CI 在 `windows-latest` 构建；尚未在真实 Dell/Windows 实机验证 |
-| 任意电脑（v1.4.0 源码，未发布） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 242/242 + smoke 61/61 + Rust `cargo test` 26/26） |
+| 任意电脑（v1.4.0 源码，未发布） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 249/249 + smoke 62/62 + Rust `cargo test` 26/26） |
 | iPhone | 无需装 App：同 Wi-Fi 下用相机扫码打开 Safari；跨网需配合自托管 WSS 中继 | 尚未在真实 iPhone 与真实 4G 环境实测 |
 | Android（Chrome） | 与 iPhone 共用同一套网页界面（标准 File/XHR/fetch API，无需装 App）：同 Wi-Fi 下用手机相机扫码在 Chrome 打开；默认设备名自动识别为 “Android” | **尚未在真实 Android 设备上实测**——与 iOS Safari 共用代码路径，目前仅通过自动化测试；iOS 专属功能（快捷指令/轻点背面、HEIC 转换）不适用 |
 
@@ -115,6 +115,7 @@ pnpm start
 - ⌨️ **桌面快捷键 + 任意位置拖放 + 接收完成通知（第十一轮，零新增依赖）** — 拖放区、拖到托盘、发送完成通知与页面内快捷键（`/`、`Ctrl+K`、`Esc`）此前已有，本轮补齐缺失部分：Electron 应用的**全局快捷键 `Ctrl+Alt+A`** 可在任意位置打开/隐藏紧凑拖放窗（若按键被其他应用占用，托盘菜单会明确提示而非静默失效，且不会在每次轮询时抢回按键）；**在桌面网页/Electron 窗口任意位置拖放文件**，全窗口覆盖层提示并发送到已配对设备（拖到区域外不再让浏览器打开文件而离开页面；向输入框拖文字不受影响）；**`Ctrl+O`** 选择要发送的文件；以及**接收完成时的桌面通知**——Electron 监听 localhost WebSocket，即使只在托盘运行也会通知，密集到达的多个文件合并为一条通知，点击打开收件箱；浏览器页面仅在标签页隐藏/失焦且已授予通知权限时才通知，避免重复提醒。通知与全局快捷键默认均**开启**，可在**设置**或托盘菜单关闭。快捷键/通知/拖放尚未在 Dell/Windows 真机上实测。
 - 🌓 **浅色/深色主题——默认跟随系统 + 手动选择本地保存（第十二轮，零新增依赖）** — 此前界面只有固定深色；现在默认跟随系统 `prefers-color-scheme`，并在桌面、手机与访客页页眉提供**系统 / 浅色 / 深色**切换。手动选择仅保存在该浏览器自己的 `localStorage`（`airbridge.theme`，永不发送到服务器），在首帧绘制前生效、无颜色闪烁，跨标签页同步，且设为“系统”时会实时跟随系统变化；独立的远程发送页也跟随系统配色。文字/背景配色由 WCAG 对比度测试锁定（两种主题均 ≥ 4.5:1，包括主按钮渐变上的白字），所有按钮/下拉/展开区域触控目标至少 **44px**。尚未在 iPhone/Dell 真机上实测外观。
 - 🌐 **主界面 i18n——Tiếng Việt / English / 中文 + 语言选择本地保存（第十三轮，零新增依赖）** — 此前界面硬编码越南语（仅 README 三语）；现在主界面（页眉、标签页、配对、主要操作、连接状态、访客二维码页、主题/语言切换）默认跟随浏览器语言（`navigator.languages`：`vi*` → Tiếng Việt，`zh*` → 简体中文，其余为 English），并在桌面（包括紧凑拖放窗口）、手机与访客页页眉提供**跟随系统 / Tiếng Việt / English / 中文**切换。手动选择仅保存在该浏览器自己的 `localStorage`（`airbridge.language`，永不发送到服务器），在首帧绘制前设置 `<html lang>` 与 meta description，跨标签页同步，且设为“跟随系统”时跟随 `languagechange`；三份词典由测试锁定相同键集与 `{placeholder}` 集。高级区域深层字符串（服务器详细错误信息等）暂仍为越南语，将逐步翻译——不宣称 100% 翻译。尚未在 iPhone/Dell 真机上实测外观。
+- ⚡ **包体积/启动性能（第十四轮，零新增依赖，Linux 上实测前后对比）** — 此前网页是单个 545,319 字节 JS chunk（gzip 164,104），包含 Mobile+Desktop+Guest，手机也要下载桌面代码与二维码库。现在按路由用 `React.lazy` 拆分（另有独立 `react-vendor` chunk，应用代码更新时其 hash 不变）：各路由初始 JS 为 **Mobile 414,041 B / gzip 131,590（−24.1% / −19.8%）**、**Desktop 451,400 / 141,037（−17.2% / −14.0%）**、**Guest 295,166 / 97,170（−45.9% / −40.8%）**；全部 chunk 的 JS 总量为 545,984 B（拆分开销 +0.12%，如实注明）。带 hash 的 `assets/*` 以 `Cache-Control: public, max-age=31536000, immutable` 提供，`index.html`/`sw.js`/manifest 保持 `no-cache`。服务器启动时不再加载 `heic-convert`/libheif-js（首个 HEIC 文件时动态导入）：导入服务器 app 中位数 0.387s → 0.276s，Vitest 40.18s（242 个测试）→ 30.70s（249 个测试，collect 35.09s → 23.53s）。重复 `tsc` 类型检查使用增量缓存（web 约 8.0s → 约 2.5s，server 约 7.8s → 约 2.5s；emit 构建不使用增量）。iPhone/Dell 真机加载时间尚未实测。
 - 📡 **真 mDNS / DNS-SD `.local` 应答器（零依赖，`apps/server/src/mdns.ts`）** — 纯 Node UDP 组播（`224.0.0.251:5353`）广播 `<电脑名>.local` 与 `_airbridge._tcp.local`，带畸形报文防护、RFC 6762 探测与 `-2` 冲突重命名、应答限频、已知应答抑制（known-answer suppression）、仅限局域网/私网地址的 legacy unicast、退出时发送 `TTL=0` goodbye，以及绑定或组播发送 `EPERM` 失败时如实降级状态并回退局域网 IP；默认开启且可在**高级设置**关闭。
 - ⏻ **远程关机 / 重启电脑 + 取消关机（`platform.ts`、`remote.ts`、`RemoteControlSection.tsx`）** — 需 `remoteEnabled` 开启且已配对（未配对 `401`、访客 `403`），界面强制二次确认，固定白名单 `execFile` 参数（Linux 仅使用 1 分钟定时 `shutdown`，不回退立即执行的 `systemctl`），全局 1 次/60 秒限流（取消关机独立桶；因缺少权限或不支持导致的失败不消耗 60 秒配额），无敏感信息审计日志。
 
@@ -176,7 +177,7 @@ pnpm monorepo，全仓 TypeScript strict：
 ```bash
 pnpm typecheck   # 全仓 tsc strict
 pnpm lint        # eslint
-pnpm test        # 构建 shared+server+web，运行 Vitest（242）+ 真实 HTTP smoke（61）
+pnpm test        # 构建 shared+server+web，运行 Vitest（249）+ 真实 HTTP smoke（62）
 pnpm build       # shared + server + web + desktop
 ```
 
@@ -187,4 +188,4 @@ pnpm build       # shared + server + web + desktop
 - **需要越狱或云账号吗？** 不需要。原装 iPhone，无需安装 App，无云账号。
 - **跨网发送有免费公共中继吗？** 没有。项目不运营公共中继，需在个人 VPS 上自托管 `scripts/relay.mjs` 或 `crates/airbridge-relay` 并配置 HTTPS/WSS（或配合个人 WireGuard/Tailscale VPN）。
 - **家庭 Wi-Fi 下 iPhone 连不上电脑？** 确认同一家庭 Wi-Fi、关闭 VPN，并在*专用*网络放行 Windows 防火墙 TCP `8765`。
-- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 242/242、smoke 61/61、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。
+- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 249/249、smoke 62/62、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。
