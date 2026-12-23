@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import path from "node:path";
 import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,6 +26,7 @@ import {
   unregisterExplorerContextMenu,
   validateExePathForRegistry,
 } from "../../desktop/src/windows-integration.js";
+import { computeGuestDrainCap } from "../src/app.js";
 import { isDangerousFilename } from "../src/inbox.js";
 import { generateLocalTlsBundle, LocalTlsManager } from "../src/tls.js";
 import { makeApp, makePairedApp, pairDevice, type TestContext } from "./helpers.js";
@@ -660,6 +662,1159 @@ describe("1) QR Khách gửi file — bảo mật, cách ly, giới hạn & duy�
     expect(qFiles).toHaveLength(3);
   });
 
+  it("hồi quy Windows ECONNRESET: từ chối 413 giữa stream & trước multipart vẫn xả body có giới hạn, không reset TCP, không giữ lock, hoàn trả reserve và tôn trọng cap drain", async () => {
+    ctx = await makePairedApp({
+      uploadIdleTimeoutMs: 5000,
+      guestRateLimit: { uploadMax: 60, uploadWindowMs: 60_000, infoMax: 60, infoWindowMs: 60_000 },
+    });
+    await ctx.app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = ctx.app.server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const waitFor = async (
+      check: () => boolean | Promise<boolean>,
+      timeoutMs = 4000,
+      intervalMs = 15,
+    ): Promise<void> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await check()) return;
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+      throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+    };
+
+    const writeChunk = (stream: NodeJS.WritableStream, chunk: Buffer): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const onErr = (err: Error): void => {
+          stream.off("drain", onDrain);
+          reject(err);
+        };
+        const onDrain = (): void => {
+          stream.off("error", onErr);
+          resolve();
+        };
+        if (stream.write(chunk)) {
+          resolve();
+        } else {
+          stream.once("error", onErr);
+          stream.once("drain", onDrain);
+        }
+      });
+
+    const sumDirStats = async (dir: string): Promise<{ count: number; totalBytes: number }> => {
+      const entries = await fs.readdir(dir).catch(() => [] as string[]);
+      let totalBytes = 0;
+      for (const name of entries) {
+        const st = await fs.stat(path.join(dir, name)).catch(() => null);
+        if (st) totalBytes += st.size;
+      }
+      return { count: entries.length, totalBytes };
+    };
+
+    // 1. Giả lập client vẫn tiếp tục ghi sau khi chạm trần maxFileBytes (4 MB trên trần 1 MB,
+    // maxTotalMb=5 -> cap 6 MB) và chưa kịp đọc socket (sock.pause) — đồng bộ theo trạng thái
+    // file cách ly để chắc chắn server đã vào nhánh 413/drain trước khi client gửi 2.9 MB cuối.
+    const sFile = await request(ctx.app.server)
+      .post("/api/guest/sessions")
+      .send({ label: "Drain mid-stream", maxFileMb: 1, maxTotalMb: 5, maxFiles: 10 });
+    const tokFile = sFile.body.data.token as string;
+    const sidFile = sFile.body.data.session.id as string;
+    const qDirFile = path.join(ctx.dataDir, "guest-quarantine", sidFile);
+
+    const rawMidStream = await new Promise<{
+      raw: string;
+      hadErr: boolean;
+      errCode?: string;
+    }>((resolve, reject) => {
+      const boundary = "----MidStreamDrainBound";
+      const head = Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="oversize-4mb.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      );
+      const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+      const part0 = Buffer.alloc(512 * 1024, 0x40); // dưới 1 MB -> chắc chắn tạo file tạm
+      const part1 = Buffer.alloc(700 * 1024, 0x41); // vượt trần 1 MB -> kích hoạt 413 + xóa file tạm
+      const part2 = Buffer.alloc(1400 * 1024, 0x42);
+      const part3 = Buffer.alloc(1500 * 1024, 0x43);
+      const totalLen =
+        head.length + part0.length + part1.length + part2.length + part3.length + tail.length;
+      const reqHdr = Buffer.from(
+        `POST /api/guest/public/upload HTTP/1.1\r\n` +
+          `Host: 127.0.0.1:${addr.port}\r\n` +
+          `X-Guest-Token: ${tokFile}\r\n` +
+          `Content-Type: multipart/form-data; boundary=${boundary}\r\n` +
+          `Content-Length: ${totalLen}\r\n` +
+          `Connection: close\r\n\r\n`,
+      );
+
+      let raw = "";
+      let errCode: string | undefined;
+      const sock = net.connect(addr.port, "127.0.0.1", () => {
+        void (async () => {
+          try {
+            sock.pause();
+            await writeChunk(sock, reqHdr);
+            await writeChunk(sock, head);
+            await writeChunk(sock, part0);
+            await waitFor(async () => (await sumDirStats(qDirFile)).count === 1);
+            await writeChunk(sock, part1);
+            await waitFor(async () => (await sumDirStats(qDirFile)).count === 0);
+            await writeChunk(sock, part2);
+            await writeChunk(sock, part3);
+            await new Promise<void>((doneWrite, failWrite) => {
+              sock.write(tail, (err) => (err ? failWrite(err) : doneWrite()));
+            });
+            if (!sock.destroyed) sock.resume();
+          } catch (err) {
+            sock.destroy();
+            reject(err);
+          }
+        })();
+      });
+      sock.on("data", (chunk) => {
+        raw += chunk.toString("utf8");
+      });
+      sock.on("error", (err: NodeJS.ErrnoException) => {
+        errCode = err.code ?? err.message;
+      });
+      sock.on("close", (hadErr) => {
+        resolve({ raw, hadErr, ...(errCode ? { errCode } : {}) });
+      });
+    });
+
+    expect(rawMidStream.hadErr).toBe(false);
+    expect(rawMidStream.errCode).toBeUndefined();
+    expect(rawMidStream.raw).toContain("HTTP/1.1 413");
+    const midJson = JSON.parse(rawMidStream.raw.split("\r\n\r\n")[1] ?? "{}") as {
+      ok: boolean;
+      error: string;
+    };
+    expect(midJson.ok).toBe(false);
+    expect(midJson.error).toContain("1 MB/file");
+
+    const qFileAfter = await sumDirStats(qDirFile);
+    expect(qFileAfter).toEqual({ count: 0, totalBytes: 0 });
+    const infoFileAfter = await request(ctx.app.server)
+      .get("/api/guest/public/info")
+      .set("X-Guest-Token", tokFile);
+    expect(infoFileAfter.body.data.usage).toEqual({ filesCount: 0, totalBytes: 0, textCount: 0 });
+
+    // 2. Không giữ lock trong lúc drain chậm (đồng bộ sự kiện, không phụ thuộc độ trễ timer):
+    // slowReq giữ lock (tạo file 512 KB) -> gửi tiếp 600 KB chạm 1 MB (xóa file, nhả lock, dừng
+    // chờ phần thân còn lại trong drain) -> giữ lại phần thân còn lại cho tới khi fastRes (64 KB)
+    // hoàn tất 200 rồi mới gửi nốt tail của slowReq và nhận 413.
+    const slowBoundary = "----SlowDrainLockBound";
+    const slowHead = Buffer.from(
+      `--${slowBoundary}\r\nContent-Disposition: form-data; name="file"; filename="slow-2mb.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    );
+    const slowTail = Buffer.from(`\r\n--${slowBoundary}--\r\n`);
+    const slowPart0 = Buffer.alloc(512 * 1024, 0x50);
+    const slowPart1 = Buffer.alloc(600 * 1024, 0x51);
+    const slowRest = Buffer.alloc(2 * 1024 * 1024 - slowPart0.length - slowPart1.length, 0x52);
+    let slowSettled = false;
+    let slowReq!: http.ClientRequest;
+
+    const slowPromise = new Promise<number>((resolve, reject) => {
+      slowReq = http.request(
+        {
+          host: "127.0.0.1",
+          port: addr.port,
+          path: "/api/guest/public/upload",
+          method: "POST",
+          headers: {
+            "X-Guest-Token": tokFile,
+            "Content-Type": `multipart/form-data; boundary=${slowBoundary}`,
+            "Content-Length": String(
+              slowHead.length + slowPart0.length + slowPart1.length + slowRest.length + slowTail.length,
+            ),
+          },
+        },
+        (res) => {
+          res.resume();
+          res.once("end", () => {
+            slowSettled = true;
+            resolve(res.statusCode ?? 0);
+          });
+        },
+      );
+      slowReq.on("error", reject);
+    });
+
+    await writeChunk(slowReq, slowHead);
+    await writeChunk(slowReq, slowPart0);
+    await waitFor(async () => (await sumDirStats(qDirFile)).count === 1);
+    await writeChunk(slowReq, slowPart1);
+    await waitFor(async () => (await sumDirStats(qDirFile)).count === 0);
+    expect(slowSettled).toBe(false);
+
+    const fastForm = new FormData();
+    fastForm.append("file", new Blob([new Uint8Array(Buffer.alloc(64 * 1024, 0x53))]), "fast-ok.bin");
+    const fastRes = await fetch(`${baseUrl}/api/guest/public/upload`, {
+      method: "POST",
+      headers: { "X-Guest-Token": tokFile },
+      body: fastForm,
+    });
+    await fastRes.arrayBuffer();
+    expect(fastRes.status).toBe(200);
+    // Chứng minh chặt: fastRes hoàn tất 200 trong khi slowReq VẪN đang ở giữa giai đoạn drain!
+    expect(slowSettled).toBe(false);
+
+    await writeChunk(slowReq, slowRest);
+    slowReq.end(slowTail);
+    const slowStatus = await slowPromise;
+    expect(slowStatus).toBe(413);
+    expect(slowSettled).toBe(true);
+    expect(await sumDirStats(qDirFile)).toEqual({ count: 1, totalBytes: 64 * 1024 });
+
+    // 3. Tái sử dụng cùng socket keep-alive sau khi chạm trần tổng (mid-stream 413) & preCheck 413:
+    // tổng 5 MB (maxFileMb=3, cap = maxTotalBytes + 1 MB = 6 MB): gửi 3 MB (ok) -> gửi 3 MB
+    // (chạm maxTotalBytes giữa stream -> 413, hoàn reserve) -> gửi 2 MB (ok, đầy 5 MB)
+    // -> gửi 3 MB (chạm preCheck -> 413) — tất cả trên cùng 1 kết nối keep-alive!
+    const sTotal = await request(ctx.app.server)
+      .post("/api/guest/sessions")
+      .send({ label: "Drain total + KA", maxFileMb: 3, maxTotalMb: 5, maxFiles: 10 });
+    const tokTotal = sTotal.body.data.token as string;
+    const sidTotal = sTotal.body.data.session.id as string;
+
+    const kaAgent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sendOnAgent = (
+      filename: string,
+      data: Buffer,
+    ): Promise<{ status: number; conn: string | undefined }> =>
+      new Promise((resolve, reject) => {
+        const boundary = "----KaDrainBound";
+        const head = Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+        );
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: addr.port,
+            path: "/api/guest/public/upload",
+            method: "POST",
+            agent: kaAgent,
+            headers: {
+              "X-Guest-Token": tokTotal,
+              "Content-Type": `multipart/form-data; boundary=${boundary}`,
+              "Content-Length": String(head.length + data.length + tail.length),
+            },
+          },
+          (res) => {
+            res.resume();
+            res.once("end", () =>
+              resolve({ status: res.statusCode ?? 0, conn: res.headers.connection }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.write(head);
+        req.write(data);
+        req.end(tail);
+      });
+
+    try {
+      const r1 = await sendOnAgent("ok-3mb.bin", Buffer.alloc(3 * 1024 * 1024, 0x11));
+      const r2 = await sendOnAgent("over-total-3mb.bin", Buffer.alloc(3 * 1024 * 1024, 0x22));
+      const r3 = await sendOnAgent("fill-2mb.bin", Buffer.alloc(2 * 1024 * 1024, 0x33));
+      const r4 = await sendOnAgent("precheck-3mb.bin", Buffer.alloc(3 * 1024 * 1024, 0x44));
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(413);
+      expect(r2.conn).not.toBe("close");
+      expect(r3.status).toBe(200);
+      expect(r4.status).toBe(413);
+      expect(r4.conn).not.toBe("close");
+    } finally {
+      kaAgent.destroy();
+    }
+
+    const qTotalAfter = await sumDirStats(path.join(ctx.dataDir, "guest-quarantine", sidTotal));
+    expect(qTotalAfter).toEqual({ count: 2, totalBytes: 5 * 1024 * 1024 });
+
+    // 4. Vượt cap drain theo trần mới (maxTotalBytes + 1 MB = 6 MB cho phiên maxTotalMb=5, maxFileMb=3):
+    // gửi Content-Length 8 MB (> 6 MB cap mới, dù < 16 MB cap cũ) -> trả 413 + Connection: close ngay, không đọc vô hạn.
+    expect(
+      computeGuestDrainCap({ maxFileBytes: 3 * 1024 * 1024, maxTotalBytes: 5 * 1024 * 1024 }),
+    ).toBe(6 * 1024 * 1024);
+
+    const overCap = await new Promise<{ status: number; conn: string | undefined }>((resolve, reject) => {
+      const boundary = "----OverCapBound";
+      const guard = setTimeout(() => reject(new Error("over-cap request hung")), 3000);
+      guard.unref();
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: addr.port,
+          path: "/api/guest/public/upload",
+          method: "POST",
+          headers: {
+            "X-Guest-Token": tokTotal,
+            "Content-Type": `multipart/form-data; boundary=${boundary}`,
+            "Content-Length": String(8 * 1024 * 1024),
+          },
+        },
+        (res) => {
+          res.resume();
+          res.once("end", () => {
+            clearTimeout(guard);
+            req.destroy();
+            resolve({ status: res.statusCode ?? 0, conn: res.headers.connection });
+          });
+        },
+      );
+      req.on("error", () => undefined);
+      req.write(Buffer.alloc(16 * 1024, 0x77));
+    });
+    expect(overCap.status).toBe(413);
+    expect(overCap.conn).toBe("close");
+  });
+
+  it("hồi quy maxFile 50MB: tổng phiên gần đầy gửi 45MB nhận 413 đọc được không reset, đĩa không vượt trần, hoàn trả reserve và RAM/thời gian hợp lý", async () => {
+    expect(
+      computeGuestDrainCap({ maxFileBytes: 50 * 1024 * 1024, maxTotalBytes: 200 * 1024 * 1024 }),
+    ).toBe(201 * 1024 * 1024);
+    expect(
+      computeGuestDrainCap({ maxFileBytes: 50 * 1024 * 1024, maxTotalBytes: 50 * 1024 * 1024 }),
+    ).toBe(51 * 1024 * 1024);
+
+    ctx = await makePairedApp({
+      guestRateLimit: { uploadMax: 60, uploadWindowMs: 60_000, infoMax: 60, infoWindowMs: 60_000 },
+    });
+    await ctx.app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = ctx.app.server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+
+    const sumDirStats = async (dir: string): Promise<{ count: number; totalBytes: number }> => {
+      const entries = await fs.readdir(dir).catch(() => [] as string[]);
+      let totalBytes = 0;
+      for (const name of entries) {
+        const st = await fs.stat(path.join(dir, name)).catch(() => null);
+        if (st) totalBytes += st.size;
+      }
+      return { count: entries.length, totalBytes };
+    };
+
+    // maxFileMb=50 (mặc định), maxTotalMb=50 (cap drain = 51 MB > 45 MB): đổ sẵn 48 MB (còn 2 MB trống)
+    const created = await request(ctx.app.server)
+      .post("/api/guest/sessions")
+      .send({ label: "Hồi quy 50MB gần đầy", maxFileMb: 50, maxTotalMb: 50, maxFiles: 10 });
+    expect(created.status).toBe(200);
+    const guestToken = created.body.data.token as string;
+    const sessionId = created.body.data.session.id as string;
+    const qDir = path.join(ctx.dataDir, "guest-quarantine", sessionId);
+
+    const kaAgent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const streamGuestUpload = (
+      filename: string,
+      totalBytes: number,
+      fillByte: number,
+    ): Promise<{
+      status: number;
+      conn: string | undefined;
+      body: string;
+      peakHeapDelta: number;
+      elapsedMs: number;
+    }> =>
+      new Promise((resolve, reject) => {
+        const boundary = "----Guest50MBStreamBound";
+        const head = Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+        );
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+        const heapBefore = process.memoryUsage().heapUsed;
+        let peakHeapDelta = 0;
+        const startedAt = Date.now();
+
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: addr.port,
+            path: "/api/guest/public/upload",
+            method: "POST",
+            agent: kaAgent,
+            headers: {
+              "X-Guest-Token": guestToken,
+              "Content-Type": `multipart/form-data; boundary=${boundary}`,
+              "Content-Length": String(head.length + totalBytes + tail.length),
+            },
+          },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (d) => {
+              body += d;
+            });
+            res.once("end", () => {
+              resolve({
+                status: res.statusCode ?? 0,
+                conn: res.headers.connection,
+                body,
+                peakHeapDelta,
+                elapsedMs: Date.now() - startedAt,
+              });
+            });
+            res.once("error", reject);
+          },
+        );
+        req.on("error", reject);
+
+        void (async () => {
+          try {
+            const chunk = Buffer.alloc(256 * 1024, fillByte);
+            req.write(head);
+            let remaining = totalBytes;
+            let iter = 0;
+            while (remaining > 0) {
+              const slice = remaining >= chunk.length ? chunk : chunk.subarray(0, remaining);
+              remaining -= slice.length;
+              if (!req.write(slice)) {
+                await new Promise<void>((r) => req.once("drain", r));
+              }
+              iter += 1;
+              if (iter % 16 === 0) {
+                const delta = process.memoryUsage().heapUsed - heapBefore;
+                if (delta > peakHeapDelta) peakHeapDelta = delta;
+              }
+            }
+            req.end(tail);
+          } catch (err) {
+            req.destroy(err instanceof Error ? err : new Error(String(err)));
+            reject(err);
+          }
+        })();
+      });
+
+    try {
+      // 1. Nạp 48 MB hợp lệ (tổng gần đầy 48/50 MB, chỉ còn 2 MB)
+      const fill48 = await streamGuestUpload("fill-48mb.bin", 48 * 1024 * 1024, 0x31);
+      expect(fill48.status).toBe(200);
+      expect(await sumDirStats(qDir)).toEqual({ count: 1, totalBytes: 48 * 1024 * 1024 });
+
+      // 2. Gửi file 45 MB (<= maxFile 50 MB, > cap 32 MB cũ): chạm tổng 50 MB sau ~2 MB,
+      // server xóa file dở, nhả reserve & xả sạch ~43 MB còn lại -> nhận 413 đọc được, không reset, không Connection: close!
+      const reject45 = await streamGuestUpload("reject-45mb.bin", 45 * 1024 * 1024, 0x32);
+      expect(reject45.status).toBe(413);
+      expect(reject45.conn).not.toBe("close");
+      const parsed413 = JSON.parse(reject45.body) as { ok: boolean; error: string };
+      expect(parsed413.ok).toBe(false);
+      expect(parsed413.error).toContain("50 MB");
+      // O(1) streaming drain: heap delta thấp hơn hẳn 45 MB và thời gian hoàn tất hợp lý
+      expect(reject45.peakHeapDelta).toBeLessThan(32 * 1024 * 1024);
+      expect(reject45.elapsedMs).toBeLessThan(15_000);
+
+      // Đĩa không vượt trần & reserve hoàn trả trọn vẹn về 48 MB
+      expect(await sumDirStats(qDir)).toEqual({ count: 1, totalBytes: 48 * 1024 * 1024 });
+      const infoAfter413 = await request(ctx.app.server)
+        .get("/api/guest/public/info")
+        .set("X-Guest-Token", guestToken);
+      expect(infoAfter413.body.data.usage).toEqual({
+        filesCount: 1,
+        totalBytes: 48 * 1024 * 1024,
+        textCount: 0,
+      });
+
+      // 3. Gửi tiếp 1 MB hợp lệ trên CÙNG kết nối keep-alive -> 200 (chứng minh hoàn trả reserve + socket sạch)
+      const ok1 = await streamGuestUpload("followup-1mb.bin", 1 * 1024 * 1024, 0x33);
+      expect(ok1.status).toBe(200);
+      expect(await sumDirStats(qDir)).toEqual({ count: 2, totalBytes: 49 * 1024 * 1024 });
+    } finally {
+      kaAgent.destroy();
+    }
+  });
+
+  it("hồi quy requireAuthDraining: 401 trên /api/upload, /api/camera, /api/shortcuts/* và PUT chunk xả có giới hạn 4 MB, không reset và cắt Connection: close khi vượt trần", async () => {
+    ctx = await makePairedApp({ uploadIdleTimeoutMs: 5000 });
+    await ctx.app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = ctx.app.server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+
+    const expectedError = "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi";
+    const sendRawUnauth = (opts: {
+      method: "POST" | "PUT";
+      path: string;
+      contentType: string;
+      body: Buffer;
+    }): Promise<{ status: number; conn: string | undefined; json: { ok: boolean; error: string } }> =>
+      new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: addr.port,
+            path: opts.path,
+            method: opts.method,
+            headers: {
+              Authorization: "Bearer invalid-or-revoked-token",
+              "Content-Type": opts.contentType,
+              "Content-Length": String(opts.body.length),
+              ...(opts.method === "PUT" ? { "X-Chunk-Offset": "0" } : {}),
+            },
+          },
+          (res) => {
+            let raw = "";
+            res.setEncoding("utf8");
+            res.on("data", (d) => {
+              raw += d;
+            });
+            res.once("end", () => {
+              resolve({
+                status: res.statusCode ?? 0,
+                conn: res.headers.connection,
+                json: JSON.parse(raw) as { ok: boolean; error: string },
+              });
+            });
+            res.once("error", reject);
+          },
+        );
+        req.on("error", reject);
+        req.end(opts.body);
+      });
+
+    // 1. 4 route multipart chia sẻ handleUpload: body 1 MB (<= 4 MB cap) trả 401 sạch, giữ đúng message
+    const boundary = "----UnauthMultipartBound";
+    const mpBody = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="unauth.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ),
+      Buffer.alloc(1024 * 1024, 0x61),
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    for (const routePath of [
+      "/api/upload",
+      "/api/camera",
+      "/api/shortcuts/upload",
+      "/api/shortcuts/camera",
+    ]) {
+      const res = await sendRawUnauth({
+        method: "POST",
+        path: routePath,
+        contentType: `multipart/form-data; boundary=${boundary}`,
+        body: mpBody,
+      });
+      expect(res.status, routePath).toBe(401);
+      expect(res.conn, routePath).not.toBe("close");
+      expect(res.json, routePath).toEqual({ ok: false, error: expectedError });
+    }
+    expect(await fs.readdir(ctx.downloadDir)).toEqual([]);
+
+    // 2. PUT /api/uploads/:id/chunk: body 2 MB (= chunk mặc định <= 4 MB cap) trả 401 sạch, không reset
+    const chunkRes = await sendRawUnauth({
+      method: "PUT",
+      path: `/api/uploads/${crypto.randomUUID()}/chunk`,
+      contentType: "application/octet-stream",
+      body: Buffer.alloc(2 * 1024 * 1024, 0x62),
+    });
+    expect(chunkRes.status).toBe(401);
+    expect(chunkRes.conn).not.toBe("close");
+    expect(chunkRes.json).toEqual({ ok: false, error: expectedError });
+
+    // 3. Quá trần chưa xác thực (> 4 MB, gửi Content-Length 10 MB) trên cả /api/upload lẫn PUT chunk -> 401 + Connection: close ngay
+    for (const cfg of [
+      {
+        method: "POST" as const,
+        path: "/api/upload",
+        contentType: `multipart/form-data; boundary=${boundary}`,
+      },
+      {
+        method: "PUT" as const,
+        path: `/api/uploads/${crypto.randomUUID()}/chunk`,
+        contentType: "application/octet-stream",
+      },
+    ]) {
+      const overUnauth = await new Promise<{
+        status: number;
+        conn: string | undefined;
+        json: { ok: boolean; error: string };
+      }>((resolve, reject) => {
+        const guard = setTimeout(() => reject(new Error(`${cfg.path} unauth over-cap hung`)), 3000);
+        guard.unref();
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: addr.port,
+            path: cfg.path,
+            method: cfg.method,
+            headers: {
+              Authorization: "Bearer invalid-or-revoked-token",
+              "Content-Type": cfg.contentType,
+              "Content-Length": String(10 * 1024 * 1024),
+              ...(cfg.method === "PUT" ? { "X-Chunk-Offset": "0" } : {}),
+            },
+          },
+          (res) => {
+            let raw = "";
+            res.setEncoding("utf8");
+            res.on("data", (d) => {
+              raw += d;
+            });
+            res.once("end", () => {
+              clearTimeout(guard);
+              req.destroy();
+              resolve({
+                status: res.statusCode ?? 0,
+                conn: res.headers.connection,
+                json: JSON.parse(raw) as { ok: boolean; error: string },
+              });
+            });
+          },
+        );
+        req.on("error", () => undefined);
+        req.write(Buffer.alloc(16 * 1024, 0x63));
+      });
+      expect(overUnauth.status, cfg.path).toBe(401);
+      expect(overUnauth.conn, cfg.path).toBe("close");
+      expect(overUnauth.json, cfg.path).toEqual({ ok: false, error: expectedError });
+    }
+  });
+
+  it("hồi quy bypass multipart field lớn: field không filename vượt cap bị 413/không nuốt vô hạn/usage đĩa sạch; field nhỏ hợp lệ vẫn 200 (cả khách lẫn paired /api/upload)", async () => {
+    ctx = await makePairedApp({
+      uploadIdleTimeoutMs: 5000,
+      guestRateLimit: { uploadMax: 60, uploadWindowMs: 60_000, infoMax: 60, infoWindowMs: 60_000 },
+    });
+    await ctx.app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = ctx.app.server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+
+    const sumDirStats = async (dir: string): Promise<{ count: number; totalBytes: number }> => {
+      const entries = await fs.readdir(dir).catch(() => [] as string[]);
+      let totalBytes = 0;
+      for (const name of entries) {
+        const st = await fs.stat(path.join(dir, name)).catch(() => null);
+        if (st) totalBytes += st.size;
+      }
+      return { count: entries.length, totalBytes };
+    };
+
+    // Phiên khách maxFile=1MB, maxTotal=5MB -> cap drain = 6 MB, overhead phi-file <= 1 MB
+    const created = await request(ctx.app.server)
+      .post("/api/guest/sessions")
+      .send({ label: "Chặn field lớn", maxFileMb: 1, maxTotalMb: 5, maxFiles: 10 });
+    expect(created.status).toBe(200);
+    const guestToken = created.body.data.token as string;
+    const sessionId = created.body.data.session.id as string;
+    const qDir = path.join(ctx.dataDir, "guest-quarantine", sessionId);
+
+    const streamFieldPlusFile = (opts: {
+      path: string;
+      headers: Record<string, string>;
+      fieldBytes: number;
+      fileBytes: number;
+      chunked: boolean;
+      filename?: string;
+      /**
+       * Với test vượt cap: dừng bơm sau mốc byte này (giữ thân request chưa đóng) và đợi phản hồi
+       * 413 + Connection: close sớm từ server, tránh client tự đẩy thêm vào socket đã FIN gây EPIPE.
+       */
+      stopWritingAfterBytes?: number;
+      /** Tạm dừng giữa chừng (sau khi gửi pauseAfterBytes) rồi đợi releasePause mới gửi phần còn lại. */
+      pauseAfterBytes?: number;
+      onPaused?: () => void;
+      releasePause?: Promise<void>;
+    }): Promise<{
+      status: number;
+      conn: string | undefined;
+      body: string;
+      bytesWrittenByClient: number;
+      stoppedEarly: boolean;
+    }> =>
+      new Promise((resolve, reject) => {
+        const boundary = "----FieldBypassBound";
+        const fieldHead = Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="note"\r\nContent-Type: text/plain\r\n\r\n`,
+        );
+        const fileHead = Buffer.from(
+          `\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${opts.filename ?? "small.txt"}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+        );
+        const fileBuf = Buffer.alloc(opts.fileBytes, 0x46);
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+        const totalLen =
+          fieldHead.length + opts.fieldBytes + fileHead.length + fileBuf.length + tail.length;
+
+        let settled = false;
+        let stopWriting = false;
+        let bytesWrittenByClient = 0;
+        let stoppedEarly = false;
+        let reqErrCode: string | undefined;
+
+        const guard = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            req.destroy();
+            reject(new Error(`streamFieldPlusFile(${opts.path}) hung`));
+          }
+        }, 10_000);
+        guard.unref();
+
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: addr.port,
+            path: opts.path,
+            method: "POST",
+            headers: {
+              ...opts.headers,
+              "Content-Type": `multipart/form-data; boundary=${boundary}`,
+              ...(opts.chunked ? {} : { "Content-Length": String(totalLen) }),
+            },
+          },
+          (res) => {
+            stopWriting = true;
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (d) => {
+              body += d;
+            });
+            res.once("end", () => {
+              if (!settled) {
+                settled = true;
+                clearTimeout(guard);
+                req.destroy();
+                resolve({
+                  status: res.statusCode ?? 0,
+                  conn: res.headers.connection,
+                  body,
+                  bytesWrittenByClient,
+                  stoppedEarly,
+                });
+              }
+            });
+          },
+        );
+        req.on("error", (err: NodeJS.ErrnoException) => {
+          reqErrCode = err.code ?? err.message;
+          stopWriting = true;
+          stoppedEarly = true;
+        });
+        req.once("close", () => {
+          stopWriting = true;
+          if (!settled) {
+            settled = true;
+            clearTimeout(guard);
+            reject(
+              new Error(
+                `streamFieldPlusFile(${opts.path}) closed without response (err=${reqErrCode ?? "none"}, sent=${bytesWrittenByClient})`,
+              ),
+            );
+          }
+        });
+
+        void (async () => {
+          const chunk = Buffer.alloc(64 * 1024, 0x41);
+          let didPause = false;
+          const sendPiece = async (buf: Buffer): Promise<boolean> => {
+            if (stopWriting || req.destroyed) {
+              stoppedEarly = true;
+              return false;
+            }
+            bytesWrittenByClient += buf.length;
+            if (!req.write(buf)) {
+              await new Promise<void>((r) => {
+                const done = (): void => {
+                  req.off("drain", done);
+                  req.off("close", done);
+                  req.off("error", done);
+                  r();
+                };
+                req.once("drain", done);
+                req.once("close", done);
+                req.once("error", done);
+              });
+            }
+            if (stopWriting || req.destroyed) {
+              stoppedEarly = true;
+              return false;
+            }
+            if (
+              !didPause &&
+              opts.pauseAfterBytes !== undefined &&
+              bytesWrittenByClient >= opts.pauseAfterBytes
+            ) {
+              didPause = true;
+              opts.onPaused?.();
+              await opts.releasePause;
+            }
+            return !stopWriting && !req.destroyed;
+          };
+
+          if (!(await sendPiece(fieldHead))) return;
+          let rem = opts.fieldBytes;
+          while (rem > 0) {
+            if (
+              opts.stopWritingAfterBytes !== undefined &&
+              bytesWrittenByClient >= opts.stopWritingAfterBytes
+            ) {
+              // Giữ kết nối mở chờ server cắt theo cap (nếu server không cắt thì guard 10s sẽ báo fail).
+              stoppedEarly = true;
+              return;
+            }
+            const slice = rem >= chunk.length ? chunk : chunk.subarray(0, rem);
+            rem -= slice.length;
+            if (!(await sendPiece(slice))) return;
+          }
+          if (!(await sendPiece(fileHead))) return;
+          if (!(await sendPiece(fileBuf))) return;
+          if (!stopWriting && !req.destroyed) {
+            bytesWrittenByClient += tail.length;
+            req.end(tail);
+          } else {
+            stoppedEarly = true;
+          }
+        })();
+      });
+
+    // 1. Guest: field 20 MB + file nhỏ với Content-Length (vượt cap 6 MB) -> chặn ngay trước khóa,
+    // trả 413 + Connection: close khi client mới gửi 64 KB (không nuốt 20 MB), 0 file trên đĩa.
+    const guestFieldCL = await streamFieldPlusFile({
+      path: "/api/guest/public/upload",
+      headers: { "X-Guest-Token": guestToken },
+      fieldBytes: 20 * 1024 * 1024,
+      fileBytes: 1024,
+      chunked: false,
+      filename: "bypass-cl.txt",
+      stopWritingAfterBytes: 64 * 1024,
+    });
+    expect(guestFieldCL.status).toBe(413);
+    expect(guestFieldCL.conn).toBe("close");
+    expect(JSON.parse(guestFieldCL.body)).toMatchObject({ ok: false });
+    expect(guestFieldCL.bytesWrittenByClient).toBeLessThan(256 * 1024);
+
+    // 2. Guest: field 20 MB + file nhỏ với Transfer-Encoding: chunked (không có Content-Length)
+    // -> đẩy qua mốc 6 MB (6.25 MB) rồi giữ thân request mở: bộ đếm byte thô phải cắt ngay tại cap 6 MB
+    // và trả 413 + Connection: close mà KHÔNG cần nhận 13.75 MB còn lại!
+    const guestFieldChunked = await streamFieldPlusFile({
+      path: "/api/guest/public/upload",
+      headers: { "X-Guest-Token": guestToken },
+      fieldBytes: 20 * 1024 * 1024,
+      fileBytes: 1024,
+      chunked: true,
+      filename: "bypass-chunked.txt",
+      stopWritingAfterBytes: 6 * 1024 * 1024 + 256 * 1024,
+    });
+    expect(guestFieldChunked.status).toBe(413);
+    expect(guestFieldChunked.conn).toBe("close");
+    expect(JSON.parse(guestFieldChunked.body)).toMatchObject({ ok: false });
+    expect(guestFieldChunked.bytesWrittenByClient).toBeLessThan(7 * 1024 * 1024);
+
+    // Đĩa & usage phiên khách vẫn hoàn toàn sạch (0 file, 0 byte) sau cả 2 probe field 20 MB
+    expect(await sumDirStats(qDir)).toEqual({ count: 0, totalBytes: 0 });
+    const infoClean = await request(ctx.app.server)
+      .get("/api/guest/public/info")
+      .set("X-Guest-Token", guestToken);
+    expect(infoClean.body.data.usage).toEqual({ filesCount: 0, totalBytes: 0, textCount: 0 });
+
+    // 3 & 4. Guest: field 2.5 MB (> 1 MB overhead, <= 6 MB cap drain) tạm dừng ở 1.5 MB (lúc này server
+    // đã chặn overhead 1 MB, NHẢ KHÓA và đang drain): trong lúc đang drain, upload hợp lệ có field phụ
+    // nhỏ (8 KB) + file 32 KB trên CÙNG phiên phải đi qua ngay với 200 OK; sau đó gửi nốt phần còn lại
+    // của field 2.5 MB -> nhận 413 đọc được KHÔNG Connection: close và không reset!
+    let resolvePaused!: () => void;
+    const pausedReached = new Promise<void>((r) => {
+      resolvePaused = r;
+    });
+    let releaseFieldDrain!: () => void;
+    const releaseFieldDrainPromise = new Promise<void>((r) => {
+      releaseFieldDrain = r;
+    });
+
+    const guestFieldInCapPromise = streamFieldPlusFile({
+      path: "/api/guest/public/upload",
+      headers: { "X-Guest-Token": guestToken },
+      fieldBytes: 2560 * 1024,
+      fileBytes: 1024,
+      chunked: false,
+      filename: "overhead-in-cap.txt",
+      pauseAfterBytes: 1536 * 1024,
+      onPaused: () => resolvePaused(),
+      releasePause: releaseFieldDrainPromise,
+    });
+    await pausedReached;
+
+    const guestValidWithField = await streamFieldPlusFile({
+      path: "/api/guest/public/upload",
+      headers: { "X-Guest-Token": guestToken },
+      fieldBytes: 8 * 1024,
+      fileBytes: 32 * 1024,
+      chunked: false,
+      filename: "valid-with-note.txt",
+    });
+    expect(guestValidWithField.status).toBe(200);
+
+    releaseFieldDrain();
+    const guestFieldInCap = await guestFieldInCapPromise;
+    expect(guestFieldInCap.status).toBe(413);
+    expect(guestFieldInCap.conn).not.toBe("close");
+    expect(guestFieldInCap.stoppedEarly).toBe(false);
+    expect(JSON.parse(guestFieldInCap.body)).toMatchObject({ ok: false });
+
+    // Đĩa & usage chỉ ghi nhận đúng file hợp lệ 32 KB
+    expect(await sumDirStats(qDir)).toEqual({ count: 1, totalBytes: 32 * 1024 });
+    const infoAfterValid = await request(ctx.app.server)
+      .get("/api/guest/public/info")
+      .set("X-Guest-Token", guestToken);
+    expect(infoAfterValid.body.data.usage).toEqual({
+      filesCount: 1,
+      totalBytes: 32 * 1024,
+      textCount: 0,
+    });
+
+    // 5. Paired /api/upload: field 25 MB chunked (> 2 MB overhead và > 16 MB drain cap), dừng bơm
+    // ở 16.25 MB giữ thân mở -> server cắt ngay tại 16 MB và trả 413 + Connection: close, 0 file trên đĩa;
+    // sau đó field phụ nhỏ (8 KB) + file 16 KB vẫn 200 OK!
+    const pairedFieldOver = await streamFieldPlusFile({
+      path: "/api/upload",
+      headers: { ...ctx.auth },
+      fieldBytes: 25 * 1024 * 1024,
+      fileBytes: 1024,
+      chunked: true,
+      filename: "paired-bypass.txt",
+      stopWritingAfterBytes: 16 * 1024 * 1024 + 256 * 1024,
+    });
+    expect(pairedFieldOver.status).toBe(413);
+    expect(pairedFieldOver.conn).toBe("close");
+    expect(pairedFieldOver.bytesWrittenByClient).toBeLessThan(17 * 1024 * 1024);
+    expect(await sumDirStats(ctx.downloadDir)).toEqual({ count: 0, totalBytes: 0 });
+
+    const pairedValidWithField = await streamFieldPlusFile({
+      path: "/api/upload",
+      headers: { ...ctx.auth },
+      fieldBytes: 8 * 1024,
+      fileBytes: 16 * 1024,
+      chunked: false,
+      filename: "paired-ok-with-field.txt",
+    });
+    expect(pairedValidWithField.status).toBe(200);
+    expect(await sumDirStats(ctx.downloadDir)).toEqual({ count: 1, totalBytes: 16 * 1024 });
+  });
+
+  it("hồi quy vòng đời >50 multipart field (guest & paired): trả 413/400 đọc được không treo, dọn sạch file/reserve/lock và phiên dùng lại được ngay", async () => {
+    ctx = await makePairedApp({
+      uploadIdleTimeoutMs: 5000,
+      guestRateLimit: { uploadMax: 60, uploadWindowMs: 60_000, infoMax: 60, infoWindowMs: 60_000 },
+    });
+    await ctx.app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = ctx.app.server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const buildManyFieldsMultipart = (
+      fieldCount: number,
+      fileFirst: boolean,
+      filename: string,
+    ): { boundary: string; body: Buffer } => {
+      const boundary = "----ManyFieldsLifecycleBound";
+      const chunks: string[] = [];
+      const filePart =
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
+        `Content-Type: text/plain\r\n\r\n` +
+        `noi-dung-file-nho\r\n`;
+      if (fileFirst) chunks.push(filePart);
+      for (let i = 0; i < fieldCount; i += 1) {
+        chunks.push(
+          `--${boundary}\r\nContent-Disposition: form-data; name="f${i}"\r\n\r\nval-${i}\r\n`,
+        );
+      }
+      if (!fileFirst) chunks.push(filePart);
+      chunks.push(`--${boundary}--\r\n`);
+      return { boundary, body: Buffer.from(chunks.join(""), "utf8") };
+    };
+
+    // 1. Paired /api/upload: cả (55 field + file) lẫn (file + 60 field) đều trả 400 đọc được, không reset, không file mồ côi
+    for (const [count, fileFirst, name] of [
+      [55, false, "orphan-after-fields.txt"],
+      [60, true, "orphan-before-fields.txt"],
+    ] as const) {
+      const { boundary, body } = buildManyFieldsMultipart(count, fileFirst, name);
+      const res = await fetch(`${baseUrl}/api/upload`, {
+        method: "POST",
+        headers: {
+          ...ctx.auth,
+          "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        },
+        body: new Uint8Array(body),
+      });
+      expect(res.status, `paired ${count} fileFirst=${fileFirst}`).toBe(400);
+      const json = (await res.json()) as { ok: boolean; error: string };
+      expect(json.ok).toBe(false);
+      expect(json.error).toBeTruthy();
+    }
+    expect(await fs.readdir(ctx.downloadDir)).toEqual([]);
+
+    // Paired upload hợp lệ ngay sau đó vẫn hoạt động bình thường
+    const pairedOk = await request(ctx.app.server)
+      .post("/api/upload")
+      .set(ctx.auth)
+      .attach("file", Buffer.from("ok-sau-55-field"), "paired-after-fields.txt");
+    expect(pairedOk.status).toBe(200);
+    expect(await fs.readdir(ctx.downloadDir)).toEqual(["paired-after-fields.txt"]);
+
+    // 2. Guest /api/guest/public/upload: cả (55 field + file) lẫn (file + 60 field) đều trả 413 đọc được,
+    // không file mồ côi, usage về 0, nhả khóa phiên để upload hợp lệ tiếp theo đi qua 200 ngay lập tức!
+    const created = await request(ctx.app.server)
+      .post("/api/guest/sessions")
+      .send({ label: "Vòng đời >50 field", maxFileMb: 1, maxTotalMb: 5, maxFiles: 10 });
+    expect(created.status).toBe(200);
+    const guestToken = created.body.data.token as string;
+    const sessionId = created.body.data.session.id as string;
+    const qDir = path.join(ctx.dataDir, "guest-quarantine", sessionId);
+
+    for (const [count, fileFirst, name] of [
+      [55, false, "guest-after-fields.txt"],
+      [60, true, "guest-before-fields.txt"],
+    ] as const) {
+      const { boundary, body } = buildManyFieldsMultipart(count, fileFirst, name);
+      const res = await fetch(`${baseUrl}/api/guest/public/upload`, {
+        method: "POST",
+        headers: {
+          "X-Guest-Token": guestToken,
+          "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        },
+        body: new Uint8Array(body),
+      });
+      expect(res.status, `guest ${count} fileFirst=${fileFirst}`).toBe(413);
+      const json = (await res.json()) as { ok: boolean; error: string };
+      expect(json.ok).toBe(false);
+      expect(json.error).toBeTruthy();
+    }
+
+    expect(await fs.readdir(qDir).catch(() => [])).toEqual([]);
+    const infoClean = await request(ctx.app.server)
+      .get("/api/guest/public/info")
+      .set("X-Guest-Token", guestToken);
+    expect(infoClean.body.data.usage).toEqual({ filesCount: 0, totalBytes: 0, textCount: 0 });
+
+    // Phiên khách vẫn dùng lại được ngay (không kẹt lock, không kẹt filesCount)
+    const okForm = new FormData();
+    okForm.append("file", new Blob([Buffer.from("hop-le-sau-60-field")]), "guest-ok-after.txt");
+    const guestOk = await fetch(`${baseUrl}/api/guest/public/upload`, {
+      method: "POST",
+      headers: { "X-Guest-Token": guestToken },
+      body: okForm,
+    });
+    expect(guestOk.status).toBe(200);
+    await guestOk.arrayBuffer();
+    expect(await fs.readdir(qDir)).toEqual(["guest-ok-after.txt"]);
+    const infoAfter = await request(ctx.app.server)
+      .get("/api/guest/public/info")
+      .set("X-Guest-Token", guestToken);
+    expect(infoAfter.body.data.usage).toEqual({
+      filesCount: 1,
+      totalBytes: Buffer.byteLength("hop-le-sau-60-field"),
+      textCount: 0,
+    });
+  });
+
+  it("hồi quy shutdown: app.close() khi đang drain giữa chừng (guest field 2.5MB dừng ở 1.5MB & unauth 401) hoàn tất nhanh, không AVV_ERR_READY_TIMEOUT", async () => {
+    // 1. app.close() khi guest upload đang ở giữa sendEarlyReject drain (idle timeout 60s để chắc chắn không ăn may nhờ idle)
+    const appA = await makePairedApp({
+      uploadIdleTimeoutMs: 60_000,
+      guestRateLimit: { uploadMax: 60, uploadWindowMs: 60_000, infoMax: 60, infoWindowMs: 60_000 },
+    });
+    let danglingReqA: http.ClientRequest | null = null;
+    try {
+      await appA.app.listen({ port: 0, host: "127.0.0.1" });
+      const addrA = appA.app.server.address();
+      if (!addrA || typeof addrA === "string") throw new Error("no address");
+
+      const created = await request(appA.app.server)
+        .post("/api/guest/sessions")
+        .send({ label: "Close mid-drain", maxFileMb: 1, maxTotalMb: 5, maxFiles: 10 });
+      const guestToken = created.body.data.token as string;
+
+      const boundary = "----CloseMidDrainBound";
+      const fieldHead = Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="note"\r\nContent-Type: text/plain\r\n\r\n`,
+      );
+      const fileHead = Buffer.from(
+        `\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="small.txt"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      );
+      const tail = Buffer.from(`ok\r\n--${boundary}--\r\n`);
+      const fieldBytes = 2560 * 1024;
+      const totalLen = fieldHead.length + fieldBytes + fileHead.length + tail.length;
+
+      danglingReqA = http.request(
+        {
+          host: "127.0.0.1",
+          port: addrA.port,
+          path: "/api/guest/public/upload",
+          method: "POST",
+          headers: {
+            "X-Guest-Token": guestToken,
+            "Content-Type": `multipart/form-data; boundary=${boundary}`,
+            "Content-Length": String(totalLen),
+          },
+        },
+        (res) => {
+          res.resume();
+        },
+      );
+      danglingReqA.on("error", () => undefined);
+      danglingReqA.write(fieldHead);
+      await new Promise<void>((resolve) => {
+        danglingReqA!.write(Buffer.alloc(1536 * 1024, 0x41), () => resolve());
+      });
+
+      // Đồng bộ chắc chắn server đã vượt overhead 1 MB, nhả lock và đang đứng trong drainRequestBodyBounded:
+      // 1 request hợp lệ cùng phiên đi qua 200 chứng minh request 2.5MB đã vào giai đoạn drain.
+      const probeForm = new FormData();
+      probeForm.append("file", new Blob([Buffer.from("probe")]), "probe.txt");
+      const probeRes = await fetch(`http://127.0.0.1:${addrA.port}/api/guest/public/upload`, {
+        method: "POST",
+        headers: { "X-Guest-Token": guestToken },
+        body: probeForm,
+      });
+      expect(probeRes.status).toBe(200);
+      await probeRes.arrayBuffer();
+
+      const tCloseA = Date.now();
+      await appA.app.close();
+      expect(Date.now() - tCloseA).toBeLessThan(3000);
+    } finally {
+      danglingReqA?.destroy();
+      await appA.cleanup().catch(() => undefined);
+    }
+
+    // 2. app.close() khi requireAuthDraining (localAbort drain trên 401 /api/upload) đang đứng chờ body
+    const appB = await makePairedApp({ uploadIdleTimeoutMs: 60_000 });
+    let danglingReqB: http.ClientRequest | null = null;
+    try {
+      await appB.app.listen({ port: 0, host: "127.0.0.1" });
+      const addrB = appB.app.server.address();
+      if (!addrB || typeof addrB === "string") throw new Error("no address");
+
+      const boundary = "----CloseUnauthDrainBound";
+      danglingReqB = http.request(
+        {
+          host: "127.0.0.1",
+          port: addrB.port,
+          path: "/api/upload",
+          method: "POST",
+          headers: {
+            Authorization: "Bearer revoked-token-close-test",
+            "Content-Type": `multipart/form-data; boundary=${boundary}`,
+            "Content-Length": String(2 * 1024 * 1024),
+          },
+        },
+        (res) => {
+          res.resume();
+        },
+      );
+      danglingReqB.on("error", () => undefined);
+      await new Promise<void>((resolve) => {
+        danglingReqB!.write(Buffer.alloc(256 * 1024, 0x42), () => resolve());
+      });
+      // Đợi nhẹ để request vào tới requireAuthDraining -> drainRequestBodyBounded
+      await new Promise((r) => setTimeout(r, 80));
+
+      const tCloseB = Date.now();
+      await appB.app.close();
+      expect(Date.now() - tCloseB).toBeLessThan(3000);
+    } finally {
+      danglingReqB?.destroy();
+      await appB.cleanup().catch(() => undefined);
+    }
+  });
+
   it("hồi quy bảo mật: file .msix và các gói/script Windows mới gắn cảnh báo, không tự mở và chặn open 403 (cả upload thường lẫn duyệt từ khách)", async () => {
     ctx = await makePairedApp();
     await request(ctx.app.server).put("/api/settings").send({ inboxAutoOpenFiles: true });
@@ -963,6 +2118,72 @@ describe("2) Đứt mạng gửi tiếp (Resumable Chunked Upload) + kiểm tra 
       expectedSha256: "0".repeat(64),
     });
     expect(dlBad.checksumStatus).toBe("mismatch");
+  });
+
+  it("hồi quy chunk overflow: PUT /api/uploads/:id/chunk vượt kích thước chunk trả 413 đọc được, cắt sạch .part về offset cũ và gửi tiếp thành công", async () => {
+    ctx = await makePairedApp();
+    await ctx.app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = ctx.app.server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const totalSize = 128 * 1024;
+    const chunkSize = 64 * 1024;
+    const payload = crypto.randomBytes(totalSize);
+    const expectedHash = crypto.createHash("sha256").update(payload).digest("hex");
+
+    const initRes = await request(ctx.app.server)
+      .post("/api/uploads/init")
+      .set(ctx.auth)
+      .send({ filename: "chunk-overflow.bin", size: totalSize, chunkSize });
+    expect(initRes.status).toBe(200);
+    const uploadId = initRes.body.data.uploadId as string;
+
+    // Gửi chunk 2 MB khi chunkSize chỉ 64 KB -> phải nhận 413 đọc được (không ECONNRESET / không treo app.close)
+    const overflowRes = await fetch(`${baseUrl}/api/uploads/${uploadId}/chunk`, {
+      method: "PUT",
+      headers: {
+        ...ctx.auth,
+        "Content-Type": "application/octet-stream",
+        "X-Chunk-Offset": "0",
+      },
+      body: new Uint8Array(Buffer.alloc(2 * 1024 * 1024, 0x55)),
+    });
+    expect(overflowRes.status).toBe(413);
+    const overflowBody = (await overflowRes.json()) as {
+      ok: boolean;
+      data?: { offset: number };
+    };
+    expect(overflowBody.ok).toBe(false);
+    expect(overflowBody.data?.offset).toBe(0);
+
+    // Offset trên server và file .part vẫn sạch ở 0 -> gửi đủ 2 chunk hợp lệ hoàn tất verified!
+    const st = await request(ctx.app.server).get(`/api/uploads/${uploadId}`).set(ctx.auth);
+    expect(st.status).toBe(200);
+    expect(st.body.data.offset).toBe(0);
+
+    for (let off = 0; off < totalSize; off += chunkSize) {
+      const okChunk = await fetch(`${baseUrl}/api/uploads/${uploadId}/chunk`, {
+        method: "PUT",
+        headers: {
+          ...ctx.auth,
+          "Content-Type": "application/octet-stream",
+          "X-Chunk-Offset": String(off),
+        },
+        body: new Uint8Array(payload.subarray(off, off + chunkSize)),
+      });
+      expect(okChunk.status).toBe(200);
+      await okChunk.arrayBuffer();
+    }
+
+    const doneRes = await request(ctx.app.server)
+      .post(`/api/uploads/${uploadId}/complete`)
+      .set(ctx.auth)
+      .send({ expectedSha256: expectedHash });
+    expect(doneRes.status).toBe(200);
+    expect(doneRes.body.data.checksumStatus).toBe("verified");
+    const onDisk = await fs.readFile(path.join(ctx.downloadDir, "chunk-overflow.bin"));
+    expect(onDisk.equals(payload)).toBe(true);
   });
 });
 

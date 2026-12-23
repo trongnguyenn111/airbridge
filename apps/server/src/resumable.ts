@@ -7,8 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { Readable } from "node:stream";
-import { Transform } from "node:stream";
+import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type {
   ChecksumStatus,
@@ -80,7 +79,7 @@ export function isValidUploadId(id: string): boolean {
 
 export type ChunkWriteResult =
   | { ok: true; offset: number; received: number; remaining: number }
-  | { ok: false; status: number; error: string; offset?: number };
+  | { ok: false; status: number; error: string; offset?: number; receivedBytes?: number };
 
 export class ResumableUploadManager {
   readonly uploadsDir: string;
@@ -231,30 +230,24 @@ export class ResumableUploadManager {
     now = Date.now(),
   ): Promise<ChunkWriteResult> {
     if (!isValidUploadId(id)) {
-      stream.resume();
       return { ok: false, status: 404, error: "Mã phiên gửi không hợp lệ" };
     }
     return this.withLock(id, async () => {
       const rec = await this.load(id);
       if (!rec) {
-        stream.resume();
         return { ok: false, status: 404, error: "Không tìm thấy phiên gửi nối tiếp" };
       }
       if (rec.deviceId !== deviceId) {
-        stream.resume();
         return { ok: false, status: 403, error: "Phiên gửi này thuộc về thiết bị khác" };
       }
       if (now > rec.expiresAt) {
-        stream.resume();
         await this.cleanupRecord(id);
         return { ok: false, status: 410, error: "Phiên gửi nối tiếp đã hết hạn" };
       }
       if (rec.status !== "uploading") {
-        stream.resume();
         return { ok: false, status: 409, error: "Phiên gửi không ở trạng thái nhận dữ liệu", offset: rec.offset };
       }
       if (!Number.isSafeInteger(expectedOffset) || expectedOffset < 0 || expectedOffset !== rec.offset) {
-        stream.resume();
         return {
           ok: false,
           status: 409,
@@ -273,21 +266,46 @@ export class ResumableUploadManager {
         start: rec.offset,
         highWaterMark: 256 * 1024,
       });
+      // Đẩy qua PassThrough trung gian để khi CHUNK_OVERFLOW có thể ngắt ống (unpipe)
+      // mà KHÔNG hủy req.raw — tầng HTTP tiếp tục xả phần body dư có giới hạn rồi mới trả 413.
+      const bridge = new PassThrough({ highWaterMark: 256 * 1024 });
+      const onStreamError = (err: Error): void => {
+        if (!bridge.destroyed) bridge.destroy(err);
+      };
+      const onStreamAborted = (): void => {
+        if (!bridge.destroyed) bridge.destroy(new Error("CHUNK_ABORTED"));
+      };
+      const onStreamClose = (): void => {
+        if (!stream.readableEnded && !bridge.destroyed) {
+          bridge.destroy(new Error("CHUNK_ABORTED"));
+        }
+      };
+      stream.once("error", onStreamError);
+      stream.once("aborted", onStreamAborted);
+      stream.once("close", onStreamClose);
+      if (stream.readableEnded) {
+        bridge.end();
+      } else {
+        stream.pipe(bridge);
+      }
+
       const limiter = new Transform({
         highWaterMark: 256 * 1024,
         transform(chunk: Buffer, _enc, cb) {
-          written += chunk.length;
-          if (written > maxAllowed) {
+          if (written + chunk.length > maxAllowed) {
             overflow = true;
+            stream.unpipe(bridge);
+            stream.pause();
             cb(new Error("CHUNK_OVERFLOW"));
             return;
           }
+          written += chunk.length;
           cb(null, chunk);
         },
       });
 
       try {
-        await pipeline(stream, limiter, writeStream, ...(signal ? [{ signal }] : []));
+        await pipeline(bridge, limiter, writeStream, ...(signal ? [{ signal }] : []));
         await new Promise<void>((resolve) => {
           if (writeStream.closed) resolve();
           else {
@@ -298,6 +316,7 @@ export class ResumableUploadManager {
         await handle.sync().catch(() => undefined);
         await handle.close().catch(() => undefined);
       } catch (err) {
+        stream.unpipe(bridge);
         if (!writeStream.destroyed) writeStream.destroy();
         await handle.close().catch(() => undefined);
         // Cắt file .part về đúng mốc offset đã xác nhận trước chunk lỗi -> nối tiếp an toàn tuyệt đối!
@@ -308,9 +327,15 @@ export class ResumableUploadManager {
             status: 413,
             error: "Đoạn dữ liệu vượt quá kích thước chunk hoặc dung lượng file khai báo",
             offset: rec.offset,
+            receivedBytes: written,
           };
         }
         throw err;
+      } finally {
+        stream.unpipe(bridge);
+        stream.off("error", onStreamError);
+        stream.off("aborted", onStreamAborted);
+        stream.off("close", onStreamClose);
       }
 
       rec.offset += written;

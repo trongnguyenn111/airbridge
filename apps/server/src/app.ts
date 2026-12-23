@@ -76,6 +76,7 @@ import {
 } from "./remote.js";
 import {
   CHECKSUM_MISMATCH_WARNING,
+  RESUMABLE_MAX_CHUNK_BYTES,
   RESUMABLE_MAX_FILE_BYTES,
   ResumableUploadManager,
   hashFileStreaming,
@@ -195,6 +196,67 @@ export function parseHttpUrl(raw: unknown): URL | null {
 
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const MAX_FILENAME_BYTES = 200;
+/**
+ * Xả (drain/discard) phần thân request còn lại khi từ chối sớm (413/429/400/401/410) để client
+ * (đặc biệt Windows/Winsock + undici) đọc được nguyên vẹn HTTP status thay vì gặp TCP RST
+ * (ECONNRESET): nếu server đóng socket khi client còn đang ghi body, Winsock hủy luôn response
+ * đang chờ đọc. Xả KHÔNG ghi đĩa, không giữ lock/reserve phiên, RAM O(1)/kết nối.
+ *
+ * Trần byte (vượt trần -> ngừng đọc + Connection: close, chấp nhận client có thể thấy reset):
+ * - Khách ĐÃ xác thực & đã được rate limiter cho qua: tổng byte thô trên req.raw (bao gồm cả
+ *   field part không có filename, filename rỗng, header/preamble multipart + phần xả thêm) tối đa
+ *   maxTotalBytes của phiên + 1 MB overhead multipart; riêng dữ liệu phi-file (overhead/field) bị
+ *   chặn ngay ở 1 MB (và tối đa 50 field) để không thể nhồi field lớn giữ khóa phiên.
+ *   maxTotalBytes >= maxFileBytes (guest.ts ép), nên trần này phủ mọi body có thể hợp lệ: 1 file
+ *   <= maxFileBytes (GuestApp gửi tuần tự 1 file) lẫn batch nhiều file (tổng hợp lệ không thể
+ *   vượt maxTotalBytes). Body lớn hơn trần chắc chắn không hợp lệ.
+ *   Đánh giá lạm dụng: mỗi request tới được bước xả đã bị GuestRateLimiter đếm (mặc định
+ *   10 upload/phút cho MỖI phiên VÀ MỖI IP) -> một token khách chỉ ép server đọc-bỏ tối đa
+ *   ~10 x (maxTotalBytes + 1 MB)/phút (mặc định ~2 GB/phút ≈ 34 MB/s; cấu hình trần 2048 MB thì
+ *   thực tế bị giới hạn bởi băng thông LAN). Đây đúng bằng lượng dữ liệu khách hợp lệ vốn được
+ *   phép đẩy lên; token do chủ PC cấp, TTL <= 60 phút, thu hồi tức thì. Đánh đổi: chấp nhận đọc-bỏ
+ *   tới ngần ấy byte để khách hợp lệ luôn nhận 413 đọc được thay vì ECONNRESET.
+ * - Chưa xác thực (401 trên /api/upload, /api/camera, /api/shortcuts/upload, /api/shortcuts/camera,
+ *   PUT /api/uploads/:id/chunk, /api/guest/public/upload), hết hạn (410), thu hồi, hoặc 429 rate
+ *   limit: trần nhỏ 4 MB (EARLY_REJECT_UNAUTH_DRAIN_BYTES). Các request này KHÔNG bị rate limiter
+ *   tính lượt (hoặc chưa có danh tính đáng tin) -> tuyệt đối không cấp trần lớn để tránh kẻ lạ trên
+ *   LAN ép server đọc-bỏ vô hạn (như Node _dump() mặc định) hoặc đi vòng qua rate limit.
+ *   Mức 4 MB vẫn phủ chunk nối tiếp mặc định (2 MB, gấp đôi) và ảnh chụp thông thường của thiết bị
+ *   vừa bị thu hồi. Đánh đổi: request chưa xác thực/429/410 có body > 4 MB bị cắt ngay với
+ *   Connection: close (trên Windows client có thể thấy lỗi mạng; lần gọi kế tiếp nhỏ như
+ *   /api/status hay GET /api/uploads/:id vẫn nhận 401/410/429 tiếng Việt rõ ràng).
+ * - Thiết bị đã ghép đôi (/api/upload, /api/camera, /api/shortcuts/upload, /api/shortcuts/camera)
+ *   bị từ chối vì vượt 4 GB/20 file: xả thêm tối đa 16 MB sau thời điểm từ chối.
+ * - Upload nối tiếp (PUT /api/uploads/:id/chunk) đã xác thực bị 400/403/404/409/410/413/415:
+ *   tổng (đã nhận + xả) tối đa 2 x chunk tối đa (16 MB) — phủ mọi chunk hợp lệ (<= 8 MB) lẫn chunk
+ *   vượt kích thước vừa phải.
+ *
+ * Thời gian: KHÔNG có trần tổng cố định (sẽ cắt client Wi-Fi chậm hợp lệ). Chống treo bằng 3 lớp:
+ * 1) Idle timeout dùng chung với watchdog upload thường (uploadIdleTimeoutMs, mặc định 60 s).
+ * 2) Hạn chót tỉ lệ theo số byte còn phải xả ở thông lượng sàn 32 KB/s (~256 kbit/s, thấp hơn
+ *    Wi-Fi yếu thực tế) cộng khoảng ân hạn max(30 s, idleTimeout) (kẹp <= 2^31-1 ms tránh tràn
+ *    setTimeout), khớp với biên chịu 1 lần khựng gần trọn idle rồi truyền tiếp >= 32 KB/s.
+ * 3) Giám sát thông lượng sàn định kỳ (mỗi 15 s sau cùng khoảng ân hạn max(30 s, idleTimeout)):
+ *    cắt sớm kiểu nhỏ giọt vài byte/phút (~75 s thay vì chờ hàng giờ với phiên maxTotalBytes lớn)
+ *    nhưng không bao giờ cắt client hợp lệ truyền >= 32 KB/s kể cả sau 1 lần khựng gần trọn idle.
+ */
+const GUEST_MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
+const GUEST_MAX_MULTIPART_FIELDS = 50;
+const PAIRED_MULTIPART_OVERHEAD_BYTES = 2 * 1024 * 1024;
+const PAIRED_MAX_MULTIPART_FIELDS = 50;
+const EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES = 16 * 1024 * 1024;
+const EARLY_REJECT_UNAUTH_DRAIN_BYTES = 4 * 1024 * 1024;
+const EARLY_REJECT_DRAIN_DEFAULT_IDLE_MS = 60_000;
+const EARLY_REJECT_DRAIN_DEADLINE_BASE_MS = 30_000;
+const EARLY_REJECT_DRAIN_MIN_THROUGHPUT_BYTES_PER_SEC = 32 * 1024;
+const EARLY_REJECT_DRAIN_THROUGHPUT_CHECK_INTERVAL_MS = 15_000;
+const EARLY_REJECT_DRAIN_MAX_TIMEOUT_MS = 2_147_483_647;
+const RESUMABLE_EARLY_REJECT_DRAIN_BYTES = RESUMABLE_MAX_CHUNK_BYTES * 2;
+
+/** Trần xả cho khách đã xác thực & đã qua rate limit: phủ mọi body có thể hợp lệ của phiên. */
+export function computeGuestDrainCap(limits: { maxFileBytes: number; maxTotalBytes: number }): number {
+  return Math.max(limits.maxFileBytes, limits.maxTotalBytes) + GUEST_MULTIPART_OVERHEAD_BYTES;
+}
 
 /** Làm sạch tên file nhận từ thiết bị: bỏ đường dẫn, ký tự cấm Windows, tên dành riêng, cắt độ dài. */
 export function sanitizeFilename(filename: string): string {
@@ -480,6 +542,343 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const saveGuestPending = (): Promise<void> =>
     writeJsonAtomic(guestPendingFile, guestPending.listStored());
 
+  interface DrainResult {
+    drained: boolean;
+    aborted: boolean;
+    drainedBytes: number;
+    exceededCap: boolean;
+    timedOut: boolean;
+  }
+
+  /**
+   * Tiêu thụ & vứt bỏ phần body còn lại của request một cách có giới hạn (byte cap + idle/total timeout).
+   * - Không ghi đĩa, không giữ lock phiên, không cho phép client ép server đọc vô hạn.
+   * - Nếu vượt cap (tính từ Content-Length còn lại hoặc đếm thực tế trên stream) hoặc quá hạn:
+   *   dừng đọc ngay để caller gắn Connection: close theo RFC 9112 §9.6.
+   */
+  async function drainRequestBodyBounded(
+    req: FastifyRequest,
+    opts: {
+      maxBytes: number;
+      alreadyReadBytes?: number;
+      alreadyExceededCap?: boolean;
+      signal?: AbortSignal;
+    },
+  ): Promise<DrainResult> {
+    const raw = req.raw;
+    if (raw.complete || raw.readableEnded) {
+      return { drained: true, aborted: false, drainedBytes: 0, exceededCap: false, timedOut: false };
+    }
+    if (raw.destroyed || raw.aborted || opts.signal?.aborted) {
+      return { drained: false, aborted: true, drainedBytes: 0, exceededCap: false, timedOut: false };
+    }
+    if (opts.alreadyExceededCap) {
+      raw.unpipe();
+      raw.pause();
+      return { drained: false, aborted: false, drainedBytes: 0, exceededCap: true, timedOut: false };
+    }
+
+    const maxBytes = Math.max(0, opts.maxBytes);
+    const alreadyReadBytes = Math.max(0, opts.alreadyReadBytes ?? 0);
+    const rawContentLength = req.headers["content-length"];
+    const declaredLength =
+      typeof rawContentLength === "string" && /^\d+$/.test(rawContentLength.trim())
+        ? Number(rawContentLength.trim())
+        : null;
+    if (
+      declaredLength !== null &&
+      (!Number.isSafeInteger(declaredLength) || declaredLength - alreadyReadBytes > maxBytes)
+    ) {
+      raw.unpipe();
+      raw.pause();
+      return { drained: false, aborted: false, drainedBytes: 0, exceededCap: true, timedOut: false };
+    }
+
+    // Idle timeout dùng chung hợp đồng với watchdog upload thường; hạn chót tỉ lệ và kiểm tra
+    // thông lượng định kỳ cùng dùng khoảng ân hạn throughputGraceMs = max(30 s, drainIdleMs)
+    // để khớp biên chịu 1 lần khựng gần trọn idle rồi truyền tiếp >= 32 KB/s.
+    const drainIdleMs =
+      uploadIdleTimeoutMs > 0 ? uploadIdleTimeoutMs : EARLY_REJECT_DRAIN_DEFAULT_IDLE_MS;
+    const expectedDrainBytes =
+      declaredLength !== null && Number.isSafeInteger(declaredLength)
+        ? Math.max(0, declaredLength - alreadyReadBytes)
+        : maxBytes;
+    const throughputGraceMs = Math.max(EARLY_REJECT_DRAIN_DEADLINE_BASE_MS, drainIdleMs);
+    const drainTotalMs = Math.min(
+      EARLY_REJECT_DRAIN_MAX_TIMEOUT_MS,
+      throughputGraceMs +
+        Math.ceil((expectedDrainBytes / EARLY_REJECT_DRAIN_MIN_THROUGHPUT_BYTES_PER_SEC) * 1000),
+    );
+    const drainStartMs = Date.now();
+
+    raw.unpipe();
+    return await new Promise<DrainResult>((resolve) => {
+      let settled = false;
+      let drainedBytes = 0;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      let totalTimer: ReturnType<typeof setTimeout> | null = null;
+      let throughputTimer: ReturnType<typeof setInterval> | null = null;
+
+      const finish = (result: DrainResult): void => {
+        if (settled) return;
+        settled = true;
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+        if (totalTimer) {
+          clearTimeout(totalTimer);
+          totalTimer = null;
+        }
+        if (throughputTimer) {
+          clearInterval(throughputTimer);
+          throughputTimer = null;
+        }
+        raw.off("data", onData);
+        raw.off("end", onEnd);
+        raw.off("aborted", onAborted);
+        raw.off("close", onClose);
+        raw.off("error", onError);
+        opts.signal?.removeEventListener("abort", onSignalAbort);
+        if (!result.drained && !raw.destroyed) {
+          raw.pause();
+        }
+        resolve(result);
+      };
+
+      const armIdle = (): void => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          finish({
+            drained: false,
+            aborted: false,
+            drainedBytes,
+            exceededCap: false,
+            timedOut: true,
+          });
+        }, drainIdleMs);
+        idleTimer.unref();
+      };
+
+      const onData = (chunk: Buffer | string): void => {
+        const len = typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+        drainedBytes += len;
+        if (drainedBytes > maxBytes) {
+          finish({
+            drained: false,
+            aborted: false,
+            drainedBytes,
+            exceededCap: true,
+            timedOut: false,
+          });
+          return;
+        }
+        armIdle();
+      };
+
+      const onEnd = (): void => {
+        finish({
+          drained: true,
+          aborted: false,
+          drainedBytes,
+          exceededCap: false,
+          timedOut: false,
+        });
+      };
+
+      const onAborted = (): void => {
+        finish({
+          drained: false,
+          aborted: true,
+          drainedBytes,
+          exceededCap: false,
+          timedOut: false,
+        });
+      };
+
+      const onClose = (): void => {
+        if (raw.complete || raw.readableEnded) {
+          onEnd();
+        } else {
+          onAborted();
+        }
+      };
+
+      const onError = (): void => {
+        onAborted();
+      };
+
+      const onSignalAbort = (): void => {
+        onAborted();
+      };
+
+      totalTimer = setTimeout(() => {
+        finish({
+          drained: false,
+          aborted: false,
+          drainedBytes,
+          exceededCap: false,
+          timedOut: true,
+        });
+      }, drainTotalMs);
+      totalTimer.unref();
+      if (drainTotalMs > throughputGraceMs + EARLY_REJECT_DRAIN_THROUGHPUT_CHECK_INTERVAL_MS) {
+        throughputTimer = setInterval(() => {
+          const elapsedMs = Date.now() - drainStartMs;
+          if (elapsedMs <= throughputGraceMs) return;
+          const minRequiredBytes = Math.floor(
+            ((elapsedMs - throughputGraceMs) / 1000) * EARLY_REJECT_DRAIN_MIN_THROUGHPUT_BYTES_PER_SEC,
+          );
+          if (drainedBytes < minRequiredBytes) {
+            finish({
+              drained: false,
+              aborted: false,
+              drainedBytes,
+              exceededCap: false,
+              timedOut: true,
+            });
+          }
+        }, EARLY_REJECT_DRAIN_THROUGHPUT_CHECK_INTERVAL_MS);
+        throughputTimer.unref();
+      }
+      armIdle();
+
+      raw.on("data", onData);
+      raw.once("end", onEnd);
+      raw.once("aborted", onAborted);
+      raw.once("close", onClose);
+      raw.once("error", onError);
+      opts.signal?.addEventListener("abort", onSignalAbort, { once: true });
+
+      if (raw.complete || raw.readableEnded) {
+        onEnd();
+        return;
+      }
+      raw.resume();
+    });
+  }
+
+  function finalizeAbortedReply(reply: FastifyReply): void {
+    if (!reply.sent) {
+      reply.hijack();
+      if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+        reply.raw.destroy();
+      }
+    }
+  }
+
+  function createAbortPromise(signal: AbortSignal): {
+    promise: Promise<never>;
+    cleanup: () => void;
+  } {
+    let onAbort: (() => void) | null = null;
+    const promise = new Promise<never>((_resolve, reject) => {
+      const fail = (): void => {
+        reject(new Error("UPLOAD_ABORTED"));
+      };
+      if (signal.aborted) {
+        fail();
+        return;
+      }
+      onAbort = fail;
+      signal.addEventListener("abort", fail, { once: true });
+    });
+    promise.catch(() => undefined);
+    return {
+      promise,
+      cleanup: () => {
+        if (onAbort) {
+          signal.removeEventListener("abort", onAbort);
+          onAbort = null;
+        }
+      },
+    };
+  }
+
+  /**
+   * Trả lỗi từ chối sớm cho endpoint upload: xả phần body còn lại trong trần cho phép trước khi
+   * gửi HTTP error để tránh TCP RST/ECONNRESET trên Windows; chỉ gắn Connection: close khi vượt
+   * trần xả / quá hạn / kết nối bị cắt.
+   * Trả Promise<void> (không trả thenable FastifyReply) để khi raw bị hủy lúc app.close() không
+   * bao giờ treo ở Reply.prototype.then -> kẹt finally/preClose (AVV_ERR_READY_TIMEOUT).
+   */
+  async function sendEarlyReject(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    opts: {
+      status: number;
+      payload: Record<string, unknown>;
+      maxDrainBytes: number;
+      alreadyReadBytes?: number;
+      alreadyExceededCap?: boolean;
+      signal?: AbortSignal;
+    },
+  ): Promise<void> {
+    if (reply.sent) return;
+
+    let localCleanup: (() => void) | null = null;
+    let drainSignal = opts.signal;
+
+    if (!drainSignal) {
+      const localAbort = new AbortController();
+      drainSignal = localAbort.signal;
+      const localTaskId = Symbol("early-reject-drain");
+      let resolveLocalDone!: () => void;
+      const localDone = new Promise<void>((resolve) => {
+        resolveLocalDone = resolve;
+      });
+      activeUploadTasks.set(localTaskId, {
+        abort: () => {
+          if (!localAbort.signal.aborted) {
+            localAbort.abort(new Error("SERVER_CLOSING"));
+          }
+          if (!req.raw.destroyed) {
+            req.raw.destroy();
+          }
+        },
+        done: localDone,
+      });
+      localCleanup = () => {
+        activeUploadTasks.delete(localTaskId);
+        resolveLocalDone();
+      };
+    }
+
+    let drain: DrainResult;
+    try {
+      drain = await drainRequestBodyBounded(req, {
+        maxBytes: opts.maxDrainBytes,
+        ...(opts.alreadyReadBytes !== undefined ? { alreadyReadBytes: opts.alreadyReadBytes } : {}),
+        ...(opts.alreadyExceededCap ? { alreadyExceededCap: true } : {}),
+        signal: drainSignal,
+      });
+    } finally {
+      localCleanup?.();
+    }
+
+    if (reply.sent) return;
+    if (!drain.drained) {
+      // RFC 9112 §9.6: body chưa đọc hết -> buộc đóng kết nối để tránh lệch khung HTTP/1.1
+      // keep-alive hoặc treo app.close().
+      req.raw.unpipe();
+      if (!req.raw.destroyed) {
+        req.raw.pause();
+      }
+      void reply.header("Connection", "close");
+      if (
+        req.raw.destroyed ||
+        req.raw.aborted ||
+        reply.raw.destroyed ||
+        reply.raw.writableEnded ||
+        drainSignal.aborted
+      ) {
+        finalizeAbortedReply(reply);
+        return;
+      }
+    }
+    void reply.code(opts.status).send(opts.payload);
+  }
+
   function extractGuestToken(req: FastifyRequest): string | undefined {
     const rawHeader = req.headers["x-guest-token"];
     if (typeof rawHeader === "string" && rawHeader.trim()) return rawHeader.trim();
@@ -489,11 +888,15 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return undefined;
   }
 
-  function requireActiveGuest(
+  async function requireActiveGuest(
     req: FastifyRequest,
     reply: FastifyReply,
     rateKind: "upload" | "info",
-  ): StoredGuestSession | null {
+  ): Promise<StoredGuestSession | null> {
+    const pathname = req.url.split("?")[0] ?? "";
+    const shouldDrainBody =
+      pathname === "/api/guest/public/upload" ||
+      Boolean(req.headers["content-type"]?.toLowerCase().includes("multipart/form-data"));
     const token = extractGuestToken(req);
     const check = guestSessions.validateActive(token);
     if (!check.ok) {
@@ -509,10 +912,15 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         },
         "warn",
       );
-      if (req.headers["content-type"]?.toLowerCase().includes("multipart/form-data")) {
-        void reply.header("Connection", "close");
+      if (shouldDrainBody) {
+        await sendEarlyReject(req, reply, {
+          status: check.status,
+          payload: { ok: false, error: check.error },
+          maxDrainBytes: EARLY_REJECT_UNAUTH_DRAIN_BYTES,
+        });
+      } else {
+        void reply.code(check.status).send({ ok: false, error: check.error });
       }
-      void reply.code(check.status).send({ ok: false, error: check.error });
       return null;
     }
     const sessionLimit = guestRateLimiter.check(`s:${check.session.id}`, rateKind);
@@ -536,13 +944,22 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         },
         "warn",
       );
-      if (req.headers["content-type"]?.toLowerCase().includes("multipart/form-data")) {
-        void reply.header("Connection", "close");
+      if (shouldDrainBody) {
+        await sendEarlyReject(req, reply, {
+          status: 429,
+          payload: {
+            ok: false,
+            error: "Khách gửi quá nhanh, vui lòng đợi một lát rồi thử lại",
+          },
+          // 429 không bị rate limiter tính lượt -> chỉ dùng trần nhỏ, tránh thành đường vòng qua rate limit.
+          maxDrainBytes: EARLY_REJECT_UNAUTH_DRAIN_BYTES,
+        });
+      } else {
+        void reply.code(429).send({
+          ok: false,
+          error: "Khách gửi quá nhanh, vui lòng đợi một lát rồi thử lại",
+        });
       }
-      void reply.code(429).send({
-        ok: false,
-        error: "Khách gửi quá nhanh, vui lòng đợi một lát rồi thử lại",
-      });
       return null;
     }
     return check.session;
@@ -616,6 +1033,42 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       void reply
         .code(401)
         .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
+      return null;
+    }
+    return device;
+  }
+
+  /**
+   * Biến thể requireAuth dành cho các route upload mang thân stream (multipart / octet-stream):
+   * giữ nguyên kiểm tra auth, log sự kiện, mã 401 và thông điệp lỗi nhưng xả phần thân còn lại
+   * có giới hạn (mặc định EARLY_REJECT_UNAUTH_DRAIN_BYTES = 4 MB) qua sendEarlyReject trước khi
+   * trả 401 để thiết bị bị thu hồi đọc được 401 trên Windows mà không bị TCP RST, đồng thời ngăn
+   * kẻ lạ trên LAN (chưa xác thực, không qua rate limit) ép server đọc-bỏ vô hạn như Node _dump().
+   */
+  async function requireAuthDraining(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    maxDrainBytes = EARLY_REJECT_UNAUTH_DRAIN_BYTES,
+  ): Promise<StoredDevice | null> {
+    const device = authDevice(req);
+    if (!device) {
+      logStructuredError(
+        req.log,
+        {
+          event: "auth.rejected",
+          code: "UNAUTHORIZED",
+          statusCode: 401,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
+      await sendEarlyReject(req, reply, {
+        status: 401,
+        payload: { ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" },
+        maxDrainBytes,
+      });
       return null;
     }
     return device;
@@ -1360,6 +1813,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     req.raw.on("end", onRawEnd);
     req.raw.on("aborted", markAborted);
     req.raw.on("close", onRawClose);
+    if (req.raw.aborted || (req.raw.destroyed && !req.raw.complete && !req.raw.readableEnded)) {
+      markAborted();
+    }
     activeUploadTasks.set(taskId, { abort: abortForShutdown, done: donePromise });
     armIdleTimer();
 
@@ -1373,16 +1829,76 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       return typeof e.message === "string" && /unexpected end of form|premature close|aborted/i.test(e.message);
     };
 
+    // Đếm byte thô trực tiếp trên req.raw để chặn bypass qua multipart field lớn hoặc part không tên
+    // file (busboy discard-read). writableHighWaterMark 64 KB trên idleTap giữ độ trễ ống nhỏ hơn
+    // rất nhiều so với PAIRED_MULTIPART_OVERHEAD_BYTES (2 MB).
+    let rawBytesRead = 0;
+    let fileBytesRead = 0;
+    let rawOverheadExceeded = false;
+    let activePartFile: Readable | null = null;
+    const rawLimitError = new Error("PAIRED_MULTIPART_OVERHEAD_LIMIT");
+    let rejectRawLimit: ((err: Error) => void) | null = null;
+    const rawLimitPromise = new Promise<never>((_resolve, reject) => {
+      rejectRawLimit = reject;
+    });
+    rawLimitPromise.catch(() => undefined);
+
+    const onRawData = (chunk: Buffer | string): void => {
+      armIdleTimer();
+      const len = typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+      rawBytesRead += len;
+      if (rawBytesRead - fileBytesRead > PAIRED_MULTIPART_OVERHEAD_BYTES) {
+        rawOverheadExceeded = true;
+        req.raw.off("data", onRawData);
+        req.raw.unpipe();
+        if (!req.raw.destroyed) req.raw.pause();
+        if (activePartFile && !activePartFile.destroyed) {
+          activePartFile.destroy(rawLimitError);
+        }
+        rejectRawLimit?.(rawLimitError);
+      }
+    };
+    const detachRawMonitor = (): void => {
+      req.raw.off("data", onRawData);
+    };
+    const abortRace = createAbortPromise(abortController.signal);
+    let sawPrematureDestroyedPart = false;
+
     try {
-      for await (const part of req.files()) {
+      const filesIter = req.files({
+        limits: {
+          fields: PAIRED_MAX_MULTIPART_FIELDS,
+          parts: 20 + PAIRED_MAX_MULTIPART_FIELDS,
+        },
+      });
+      let nextPartPromise = filesIter.next();
+      nextPartPromise.catch(() => undefined);
+      req.raw.on("data", onRawData);
+
+      while (true) {
+        const step = await Promise.race([nextPartPromise, rawLimitPromise, abortRace.promise]);
+        if (step.done) break;
+        const part = step.value;
         armIdleTimer();
         if (abortController.signal.aborted || req.raw.aborted) {
           part.file.resume();
           throw new Error("UPLOAD_ABORTED");
         }
+        if (part.file.destroyed && !part.file.readableEnded) {
+          // @fastify/multipart (fieldsLimit/partsLimit/filesLimit hoặc đóng sớm) đã hủy FileStream
+          // trước khi đọc: KHÔNG gọi pipeline() (treo trên Node 24) và KHÔNG tạo file mồ côi;
+          // bước next() kế tiếp sẽ lấy đúng lỗi FST_*_LIMIT trong hàng đợi.
+          sawPrematureDestroyedPart = true;
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
+          continue;
+        }
         if (!part.filename) {
-          // Bắt buộc xả luồng part rỗng để busboy không bị treo khi bỏ qua.
+          // Bắt buộc xả luồng part rỗng để busboy không bị treo khi bỏ qua; onRawData vẫn chặn
+          // nếu tổng byte phi-file vượt PAIRED_MULTIPART_OVERHEAD_BYTES.
           part.file.resume();
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
           continue;
         }
         const safeName = sanitizeFilename(part.filename);
@@ -1397,7 +1913,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           byDate: uploadSettings.inboxSubfolderByDate,
         });
         const destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+        if (rawOverheadExceeded) {
+          throw rawLimitError;
+        }
+        if (part.file.destroyed && !part.file.readableEnded) {
+          sawPrematureDestroyedPart = true;
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
+          continue;
+        }
         const { filePath: dest, handle } = await reserveUniquePath(destDir, safeName);
+        if (part.file.destroyed && !part.file.readableEnded) {
+          await closeAndRemove(dest, handle);
+          sawPrematureDestroyedPart = true;
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
+          continue;
+        }
         activeUploads.add(dest);
         const entry: WrittenUpload = {
           dest,
@@ -1410,13 +1942,17 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         const writeStream = handle.createWriteStream({ highWaterMark: 256 * 1024 });
         const hasher = crypto.createHash("sha256");
         const idleTap = new Transform({
-          highWaterMark: 256 * 1024,
+          writableHighWaterMark: 64 * 1024,
+          readableHighWaterMark: 256 * 1024,
           transform(chunk, _encoding, callback) {
             armIdleTimer();
-            hasher.update(chunk as Buffer);
+            const buf = chunk as Buffer;
+            fileBytesRead += buf.length;
+            hasher.update(buf);
             callback(null, chunk);
           },
         });
+        activePartFile = part.file;
         try {
           await pipeline(part.file, idleTap, writeStream, { signal: abortController.signal });
           await new Promise<void>((resolve) => {
@@ -1433,14 +1969,33 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           await closeAndRemove(dest, handle, writeStream);
           const idx = writtenEntries.indexOf(entry);
           if (idx >= 0) writtenEntries.splice(idx, 1);
+          if (
+            !rawOverheadExceeded &&
+            !abortController.signal.aborted &&
+            !req.raw.aborted &&
+            (err as { code?: string } | null)?.code === "ERR_STREAM_PREMATURE_CLOSE"
+          ) {
+            const peek = filesIter.next();
+            peek.catch(() => undefined);
+            await Promise.race([peek, rawLimitPromise, abortRace.promise]);
+          }
           throw err;
+        } finally {
+          activePartFile = null;
+        }
+        if (rawOverheadExceeded) {
+          await cleanupAllWritten();
+          throw rawLimitError;
         }
         if (abortController.signal.aborted || req.raw.aborted) {
           await cleanupAllWritten();
           throw new Error("UPLOAD_ABORTED");
         }
         if (part.file.truncated) {
+          detachRawMonitor();
+          req.raw.unpipe();
           await cleanupAllWritten();
+          clearIdleTimer();
           logStructuredError(
             req.log,
             {
@@ -1453,15 +2008,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             },
             "warn",
           );
-          void reply
-            .code(413)
-            .send({ ok: false, error: `File ${part.filename} vượt giới hạn dung lượng` });
+          await sendEarlyReject(req, reply, {
+            status: 413,
+            payload: { ok: false, error: `File ${part.filename} vượt giới hạn dung lượng` },
+            maxDrainBytes: EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES,
+            alreadyReadBytes: rawBytesRead,
+            signal: abortController.signal,
+          });
           return null;
         }
+        nextPartPromise = filesIter.next();
+        nextPartPromise.catch(() => undefined);
       }
 
+      detachRawMonitor();
+
       // Kiểm tra lần cuối sau khi busboy kết thúc toàn bộ multipart boundary.
-      if (abortController.signal.aborted || req.raw.aborted) {
+      if (sawPrematureDestroyedPart || abortController.signal.aborted || req.raw.aborted) {
         await cleanupAllWritten();
         throw new Error("UPLOAD_ABORTED");
       }
@@ -1538,6 +2101,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
       writtenEntries.length = 0;
     } catch (err) {
+      detachRawMonitor();
       await cleanupAllWritten();
       if (timedOut) {
         logStructuredError(
@@ -1555,7 +2119,37 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         );
         if (!reply.sent && !req.raw.destroyed) {
           void reply.code(408).send({ ok: false, error: "Quá thời gian chờ dữ liệu tải lên; đã dọn file dở" });
+        } else {
+          finalizeAbortedReply(reply);
         }
+        return null;
+      }
+      if (rawOverheadExceeded) {
+        req.raw.unpipe();
+        if (!req.raw.destroyed) req.raw.pause();
+        clearIdleTimer();
+        logStructuredError(
+          req.log,
+          {
+            event: "upload.too_large",
+            code: "MULTIPART_OVERHEAD_LIMIT",
+            statusCode: 413,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
+        await sendEarlyReject(req, reply, {
+          status: 413,
+          payload: { ok: false, error: "Phần dữ liệu phụ của yêu cầu tải lên vượt giới hạn dung lượng" },
+          maxDrainBytes: Math.max(0, EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES - rawBytesRead),
+          alreadyReadBytes: rawBytesRead,
+          ...(rawBytesRead > EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES
+            ? { alreadyExceededCap: true }
+            : {}),
+          signal: abortController.signal,
+        });
         return null;
       }
       if (isAbortedError(err)) {
@@ -1574,12 +2168,16 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         );
         if (!reply.sent && !req.raw.destroyed) {
           void reply.code(499).send({ ok: false, error: "Đã hủy tải lên" });
+        } else {
+          finalizeAbortedReply(reply);
         }
         return null;
       }
       if (reply.sent) return null;
       const code = (err as { code?: string }).code ?? "";
       if (code === "FST_REQ_FILE_TOO_LARGE") {
+        req.raw.unpipe();
+        clearIdleTimer();
         logStructuredError(
           req.log,
           {
@@ -1592,8 +2190,20 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           },
           "warn",
         );
-        void reply.code(413).send({ ok: false, error: "File vượt giới hạn dung lượng" });
-      } else if (code === "FST_FILES_LIMIT" || code === "FST_PARTS_LIMIT") {
+        await sendEarlyReject(req, reply, {
+          status: 413,
+          payload: { ok: false, error: "File vượt giới hạn dung lượng" },
+          maxDrainBytes: EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES,
+          alreadyReadBytes: rawBytesRead,
+          signal: abortController.signal,
+        });
+      } else if (
+        code === "FST_FILES_LIMIT" ||
+        code === "FST_PARTS_LIMIT" ||
+        code === "FST_FIELDS_LIMIT"
+      ) {
+        req.raw.unpipe();
+        clearIdleTimer();
         logStructuredError(
           req.log,
           {
@@ -1606,7 +2216,22 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           },
           "warn",
         );
-        void reply.code(400).send({ ok: false, error: "Gửi quá nhiều file trong một lần (tối đa 20)" });
+        await sendEarlyReject(req, reply, {
+          status: 400,
+          payload: {
+            ok: false,
+            error:
+              code === "FST_FIELDS_LIMIT"
+                ? `Gửi quá nhiều trường dữ liệu trong một lần (tối đa ${PAIRED_MAX_MULTIPART_FIELDS})`
+                : "Gửi quá nhiều file trong một lần (tối đa 20)",
+          },
+          maxDrainBytes: Math.max(0, EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES - rawBytesRead),
+          alreadyReadBytes: rawBytesRead,
+          ...(rawBytesRead > EARLY_REJECT_PAIRED_UPLOAD_DRAIN_BYTES
+            ? { alreadyExceededCap: true }
+            : {}),
+          signal: abortController.signal,
+        });
       } else {
         logStructuredError(
           req.log,
@@ -1625,6 +2250,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
       return null;
     } finally {
+      abortRace.cleanup();
+      detachRawMonitor();
       clearIdleTimer();
       req.raw.off("end", onRawEnd);
       req.raw.off("aborted", markAborted);
@@ -1640,10 +2267,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   app.post("/api/upload", async (req, reply) => {
-    const device = requireAuth(req, reply);
-    if (!device) return reply;
+    const device = await requireAuthDraining(req, reply);
+    if (!device) return;
     const outcome = await handleUpload(req, reply, device, "upload");
-    if (!outcome) return reply;
+    if (!outcome) return;
     return { ok: true, data: { files: outcome.files } };
   });
 
@@ -2278,10 +2905,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
   // Instant Camera-to-PC: chụp trên iPhone gửi thẳng lên PC.
   app.post("/api/camera", async (req, reply) => {
-    const device = requireAuth(req, reply);
-    if (!device) return reply;
+    const device = await requireAuthDraining(req, reply);
+    if (!device) return;
     const outcome = await handleUpload(req, reply, device, "camera");
-    if (!outcome) return reply;
+    if (!outcome) return;
     return { ok: true, data: { files: outcome.files } };
   });
 
@@ -2458,10 +3085,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
   // ---- API cho iOS Shortcuts: Bearer token, JSON gọn (không bọc data) ----
   app.post("/api/shortcuts/upload", async (req, reply) => {
-    const device = requireAuth(req, reply);
-    if (!device) return reply;
+    const device = await requireAuthDraining(req, reply);
+    if (!device) return;
     const outcome = await handleUpload(req, reply, device, "upload");
-    if (!outcome) return reply;
+    if (!outcome) return;
     const first = outcome.files[0];
     return { ok: true, file: first?.name ?? "", size: first?.size ?? 0, files: outcome.files };
   });
@@ -2518,10 +3145,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.post("/api/shortcuts/camera", async (req, reply) => {
-    const device = requireAuth(req, reply);
-    if (!device) return reply;
+    const device = await requireAuthDraining(req, reply);
+    if (!device) return;
     const outcome = await handleUpload(req, reply, device, "camera");
-    if (!outcome) return reply;
+    if (!outcome) return;
     const first = outcome.files[0];
     return { ok: true, file: first?.name ?? "", size: first?.size ?? 0, files: outcome.files };
   });
@@ -2581,25 +3208,57 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.put<{ Params: { id: string }; Querystring: { offset?: string } }>(
     "/api/uploads/:id/chunk",
     async (req, reply) => {
-      const device = requireAuth(req, reply);
-      if (!device) return reply;
+      // 401 chưa xác thực (không qua rate limit) chỉ xả tối đa EARLY_REJECT_UNAUTH_DRAIN_BYTES (4 MB):
+      // phủ chunk mặc định 2 MB để thiết bị bị thu hồi đọc được 401 trên Windows, đồng thời chặn
+      // kẻ lạ trên LAN ép server đọc-bỏ vô hạn như Node _dump() mặc định.
+      const device = await requireAuthDraining(req, reply, EARLY_REJECT_UNAUTH_DRAIN_BYTES);
+      if (!device) return;
       const rawOffset = req.headers["x-chunk-offset"] ?? req.query?.offset;
       const offsetStr = Array.isArray(rawOffset) ? rawOffset[0] : rawOffset;
       const offset = typeof offsetStr === "string" && /^\d+$/.test(offsetStr) ? Number(offsetStr) : NaN;
       if (!Number.isSafeInteger(offset)) {
-        return reply.code(400).send({ ok: false, error: "Thiếu hoặc sai vị trí X-Chunk-Offset" });
+        await sendEarlyReject(req, reply, {
+          status: 400,
+          payload: { ok: false, error: "Thiếu hoặc sai vị trí X-Chunk-Offset" },
+          maxDrainBytes: RESUMABLE_EARLY_REJECT_DRAIN_BYTES,
+        });
+        return;
       }
       const stream = req.body as Readable | undefined;
       if (!stream || typeof stream.pipe !== "function") {
-        return reply
-          .code(415)
-          .send({ ok: false, error: "Đoạn chunk phải gửi với Content-Type: application/octet-stream" });
+        await sendEarlyReject(req, reply, {
+          status: 415,
+          payload: { ok: false, error: "Đoạn chunk phải gửi với Content-Type: application/octet-stream" },
+          maxDrainBytes: RESUMABLE_EARLY_REJECT_DRAIN_BYTES,
+        });
+        return;
       }
       const abortController = new AbortController();
+      const taskId = Symbol("resumable-chunk");
+      let resolveDone!: () => void;
+      const donePromise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      let reqEnded = false;
       const onAbort = (): void => {
         if (!abortController.signal.aborted) abortController.abort(new Error("CHUNK_ABORTED"));
       };
+      const abortForShutdown = (): void => {
+        onAbort();
+        if (!req.raw.destroyed) {
+          req.raw.destroy();
+        }
+      };
+      const onRawEnd = (): void => {
+        reqEnded = true;
+      };
+      const onRawClose = (): void => {
+        if (!req.raw.complete && !reqEnded) onAbort();
+      };
+      req.raw.on("end", onRawEnd);
       req.raw.on("aborted", onAbort);
+      req.raw.on("close", onRawClose);
+      activeUploadTasks.set(taskId, { abort: abortForShutdown, done: donePromise });
       try {
         const result = await resumableUploads.appendChunk(
           req.params.id,
@@ -2609,13 +3268,19 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           abortController.signal,
         );
         if (!result.ok) {
-          return reply
-            .code(result.status)
-            .send({
+          const alreadyRead = result.receivedBytes ?? 0;
+          await sendEarlyReject(req, reply, {
+            status: result.status,
+            payload: {
               ok: false,
               error: result.error,
               ...(result.offset !== undefined ? { data: { offset: result.offset } } : {}),
-            });
+            },
+            maxDrainBytes: Math.max(0, RESUMABLE_EARLY_REJECT_DRAIN_BYTES - alreadyRead),
+            ...(result.receivedBytes !== undefined ? { alreadyReadBytes: result.receivedBytes } : {}),
+            signal: abortController.signal,
+          });
+          return;
         }
         return {
           ok: true,
@@ -2629,9 +3294,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       } catch (err) {
         if (abortController.signal.aborted || req.raw.aborted) {
           if (!reply.sent && !req.raw.destroyed) {
-            return reply.code(499).send({ ok: false, error: "Đoạn gửi bị ngắt giữa chừng — có thể nối tiếp" });
+            void reply.code(499).send({ ok: false, error: "Đoạn gửi bị ngắt giữa chừng — có thể nối tiếp" });
+          } else {
+            finalizeAbortedReply(reply);
           }
-          return reply;
+          return;
         }
         logStructuredError(
           req.log,
@@ -2648,7 +3315,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         );
         return reply.code(500).send({ ok: false, error: "Không ghi được đoạn dữ liệu lên PC" });
       } finally {
+        req.raw.off("end", onRawEnd);
         req.raw.off("aborted", onAbort);
+        req.raw.off("close", onRawClose);
+        activeUploadTasks.delete(taskId);
+        resolveDone();
       }
     },
   );
@@ -2904,8 +3575,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
   // ---- API công khai CHỈ dành cho khách (phạm vi tối thiểu: info + gửi file/chữ) ----
   app.get("/api/guest/public/info", async (req, reply) => {
-    const session = requireActiveGuest(req, reply, "info");
-    if (!session) return reply;
+    const session = await requireActiveGuest(req, reply, "info");
+    if (!session) return;
     const usage = guestSessions.getEffectiveUsage(session.id) ?? {
       filesCount: session.filesCount,
       totalBytes: session.totalBytes,
@@ -2923,8 +3594,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.post<{ Body: { text?: string } }>("/api/guest/public/text", async (req, reply) => {
-    const session = requireActiveGuest(req, reply, "upload");
-    if (!session) return reply;
+    const session = await requireActiveGuest(req, reply, "upload");
+    if (!session) return;
     const rawText = req.body?.text;
     if (typeof rawText !== "string" || rawText.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "Thiếu nội dung văn bản" });
@@ -3007,48 +3678,84 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.post("/api/guest/public/upload", async (req, reply) => {
-    const session = requireActiveGuest(req, reply, "upload");
-    if (!session) return reply;
+    const session = await requireActiveGuest(req, reply, "upload");
+    if (!session) return;
+
+    const maxGuestBodyCap = computeGuestDrainCap(session.limits);
+    // Đếm byte thô trực tiếp trên req.raw (bao gồm cả field part, filename rỗng, header/preamble)
+    // để ngăn bypass qua multipart field lớn và giữ tổng (đã đọc + xả) <= maxGuestBodyCap.
+    let rawBytesRead = 0;
+    let fileBytesRead = 0;
+
+    const replyEarlyReject = (
+      status: number,
+      error: string,
+      signal?: AbortSignal,
+    ): Promise<void> =>
+      sendEarlyReject(req, reply, {
+        status,
+        payload: { ok: false, error },
+        // Giữ tổng (byte thô đã đọc + xả thêm) không vượt maxGuestBodyCap = maxTotalBytes + 1 MB.
+        maxDrainBytes: Math.max(0, maxGuestBodyCap - rawBytesRead),
+        alreadyReadBytes: rawBytesRead,
+        ...(rawBytesRead > maxGuestBodyCap ? { alreadyExceededCap: true } : {}),
+        ...(signal ? { signal } : {}),
+      });
 
     const rawExpectedHeader = req.headers["x-expected-sha256"];
     let expectedSha256Header: string | undefined;
     if (typeof rawExpectedHeader === "string" && rawExpectedHeader.trim() !== "") {
       if (!isValidSha256Hex(rawExpectedHeader.trim())) {
-        return reply.code(400).send({ ok: false, error: "Header X-Expected-Sha256 không hợp lệ" });
+        await replyEarlyReject(400, "Header X-Expected-Sha256 không hợp lệ");
+        return;
       }
       expectedSha256Header = rawExpectedHeader.trim().toLowerCase();
     }
 
-    const replyEarlyReject = (status: number, error: string): FastifyReply => {
-      // RFC 9112 §9.6: khi từ chối upload trước khi đọc hết body, đóng kết nối để tránh kẹt
-      // socket HTTP/1.1 keep-alive (busboy/backpressure) và tránh treo app.close().
-      req.raw.unpipe();
-      void reply.header("Connection", "close");
-      return reply.code(status).send({ ok: false, error });
-    };
+    // Chặn sớm theo Content-Length trước khi xếp hàng khóa: thân request lớn hơn
+    // maxTotalBytes + 1 MB chắc chắn không thể hợp lệ (kể cả khi nhồi field không có filename).
+    const rawContentLengthHeader = req.headers["content-length"];
+    const declaredBodyLength =
+      typeof rawContentLengthHeader === "string" && /^\d+$/.test(rawContentLengthHeader.trim())
+        ? Number(rawContentLengthHeader.trim())
+        : null;
+    if (
+      declaredBodyLength !== null &&
+      (!Number.isSafeInteger(declaredBodyLength) || declaredBodyLength > maxGuestBodyCap)
+    ) {
+      await replyEarlyReject(
+        413,
+        `Vượt tổng dung lượng ${Math.round(session.limits.maxTotalBytes / (1024 * 1024))} MB của phiên khách`,
+      );
+      return;
+    }
 
     const replyCapacityRejected = (
       reason: "NOT_FOUND" | "FILE_COUNT_LIMIT" | "TOTAL_BYTES_LIMIT" | "TEXT_COUNT_LIMIT",
-    ): FastifyReply => {
+      signal?: AbortSignal,
+    ): Promise<void> => {
       if (reason === "FILE_COUNT_LIMIT") {
         return replyEarlyReject(
           413,
           `Vượt giới hạn tối đa ${session.limits.maxFiles} file cho phiên khách này`,
+          signal,
         );
       }
       if (reason === "TOTAL_BYTES_LIMIT") {
         return replyEarlyReject(
           413,
           `Vượt tổng dung lượng ${Math.round(session.limits.maxTotalBytes / (1024 * 1024))} MB của phiên khách`,
+          signal,
         );
       }
-      return replyEarlyReject(401, "Phiên khách không tồn tại hoặc mã không hợp lệ");
+      return replyEarlyReject(401, "Phiên khách không tồn tại hoặc mã không hợp lệ", signal);
     };
 
-    // Từ chối sớm trước khi xếp hàng khóa nếu hạn mức phiên đã đầy.
+    // Từ chối sớm trước khi xếp hàng khóa nếu hạn mức phiên đã đầy (không giữ lock trong lúc drain).
     const preCheck = guestSessions.checkUploadCapacity(session.id);
     if (!preCheck.ok) {
-      return replyCapacityRejected(preCheck.reason);
+      await replyCapacityRejected(preCheck.reason);
+      return;
     }
 
     const abortController = new AbortController();
@@ -3103,6 +3810,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     req.raw.on("end", onRawEnd);
     req.raw.on("aborted", markAborted);
     req.raw.on("close", onRawClose);
+    if (req.raw.aborted || (req.raw.destroyed && !req.raw.complete && !req.raw.readableEnded)) {
+      markAborted();
+    }
     activeUploadTasks.set(taskId, { abort: abortForShutdown, done: donePromise });
 
     const isAbortedError = (err: unknown): boolean => {
@@ -3167,6 +3877,51 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     let releaseLock: (() => void) | null = null;
     const reservation = guestSessions.createReservation(session.id);
     let committedCount = 0;
+    let rawLimitReason: "BODY_CAP" | "OVERHEAD_CAP" | null = null;
+    let activePartFile: Readable | null = null;
+    const rawLimitError = new Error("GUEST_RAW_BODY_LIMIT");
+    let rejectRawLimit: ((err: Error) => void) | null = null;
+    const rawLimitPromise = new Promise<never>((_resolve, reject) => {
+      rejectRawLimit = reject;
+    });
+    rawLimitPromise.catch(() => undefined);
+
+    const onRawData = (chunk: Buffer | string): void => {
+      armIdleTimer();
+      const len = typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+      rawBytesRead += len;
+      if (rawBytesRead > maxGuestBodyCap) {
+        rawLimitReason = "BODY_CAP";
+      } else if (rawBytesRead - fileBytesRead > GUEST_MULTIPART_OVERHEAD_BYTES) {
+        rawLimitReason = "OVERHEAD_CAP";
+      }
+      if (rawLimitReason) {
+        req.raw.off("data", onRawData);
+        req.raw.unpipe();
+        if (!req.raw.destroyed) req.raw.pause();
+        if (activePartFile && !activePartFile.destroyed) {
+          activePartFile.destroy(rawLimitError);
+        }
+        rejectRawLimit?.(rawLimitError);
+      }
+    };
+    const detachRawMonitor = (): void => {
+      req.raw.off("data", onRawData);
+    };
+    const abortRace = createAbortPromise(abortController.signal);
+    let sawPrematureDestroyedPart = false;
+
+    // Nhả lock + reserve + idle timer + bộ đếm raw trước khi xả phần body dư (tránh giữ lock/reserve trong lúc drain).
+    const releaseLockAndReservation = (): void => {
+      detachRawMonitor();
+      clearIdleTimer();
+      reservation.release();
+      if (releaseLock) {
+        const rel = releaseLock;
+        releaseLock = null;
+        rel();
+      }
+    };
 
     try {
       // Khóa tuần tự theo phiên khách + giữ chỗ nguyên tử đồng bộ trước khi ghi:
@@ -3177,46 +3932,95 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
 
       if (session.revoked) {
-        return replyEarlyReject(401, "Phiên khách đã bị chủ PC thu hồi");
+        releaseLockAndReservation();
+        await replyEarlyReject(
+          401,
+          "Phiên khách đã bị chủ PC thu hồi",
+          abortController.signal,
+        );
+        return;
       }
       if (Date.now() > session.expiresAt) {
-        return replyEarlyReject(410, "Phiên khách đã hết hạn — nhờ chủ PC tạo QR mới");
+        releaseLockAndReservation();
+        await replyEarlyReject(
+          410,
+          "Phiên khách đã hết hạn — nhờ chủ PC tạo QR mới",
+          abortController.signal,
+        );
+        return;
       }
 
       const lockedCap = guestSessions.checkUploadCapacity(session.id);
       if (!lockedCap.ok) {
-        return replyCapacityRejected(lockedCap.reason);
+        releaseLockAndReservation();
+        await replyCapacityRejected(lockedCap.reason, abortController.signal);
+        return;
       }
 
       armIdleTimer();
 
       // preservePath: true để phát hiện & chặn thẳng 400 mọi tên file chứa ../ hoặc / hoặc \ từ khách.
-      for await (const part of req.files({ preservePath: true })) {
+      // Đọc từng phần kèm đua với rawLimitPromise & abortRace để cắt ngay khi field/preamble vượt
+      // trần hoặc kết nối/server hủy mà không treo vòng lặp.
+      const filesIter = req.files({
+        preservePath: true,
+        limits: {
+          fields: GUEST_MAX_MULTIPART_FIELDS,
+          parts: session.limits.maxFiles + GUEST_MAX_MULTIPART_FIELDS,
+        },
+      });
+      let nextPartPromise = filesIter.next();
+      nextPartPromise.catch(() => undefined);
+      req.raw.on("data", onRawData);
+
+      while (true) {
+        const step = await Promise.race([nextPartPromise, rawLimitPromise, abortRace.promise]);
+        if (step.done) break;
+        const part = step.value;
         armIdleTimer();
         if (abortController.signal.aborted || req.raw.aborted) {
           part.file.resume();
           throw new Error("UPLOAD_ABORTED");
         }
+        if (part.file.destroyed && !part.file.readableEnded) {
+          // @fastify/multipart (fieldsLimit/partsLimit/filesLimit hoặc đóng sớm) đã hủy FileStream
+          // trước khi đọc: KHÔNG gọi pipeline() (treo trên Node 24) và KHÔNG giữ chỗ/tạo file;
+          // bước next() kế tiếp sẽ lấy đúng lỗi FST_*_LIMIT trong hàng đợi.
+          sawPrematureDestroyedPart = true;
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
+          continue;
+        }
         if (!part.filename) {
+          // onRawData tiếp tục giám sát tổng byte phi-file để part filename rỗng không thể vượt trần.
           part.file.resume();
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
           continue;
         }
         // Chặn tuyệt đối path traversal ngay trên tên file khách gửi.
         if (hasPathTraversalChars(part.filename)) {
-          part.file.resume();
+          detachRawMonitor();
+          req.raw.unpipe();
           await cleanupBatch();
-          return replyEarlyReject(
+          releaseLockAndReservation();
+          await replyEarlyReject(
             400,
             "Tên file chứa ký tự đường dẫn không hợp lệ (chặn path traversal)",
+            abortController.signal,
           );
+          return;
         }
 
         // Giữ chỗ nguyên tử 1 slot file đồng bộ trước bất kỳ await/ghi đĩa nào.
         const fileReserved = reservation.reserveFile();
         if (!fileReserved.ok) {
-          part.file.resume();
+          detachRawMonitor();
+          req.raw.unpipe();
           await cleanupBatch();
-          return replyCapacityRejected(fileReserved.reason);
+          releaseLockAndReservation();
+          await replyCapacityRejected(fileReserved.reason, abortController.signal);
+          return;
         }
 
         const safeName = sanitizeFilename(part.filename);
@@ -3232,7 +4036,28 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
                 byDate: uploadSettings.inboxSubfolderByDate,
               }),
             );
+        if (rawLimitReason) {
+          await cleanupBatch();
+          throw rawLimitError;
+        }
+        if (abortController.signal.aborted || req.raw.aborted) {
+          await cleanupBatch();
+          throw new Error("UPLOAD_ABORTED");
+        }
+        if (part.file.destroyed && !part.file.readableEnded) {
+          sawPrematureDestroyedPart = true;
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
+          continue;
+        }
         const { filePath: dest, handle } = await reserveUniquePath(destDir, safeName);
+        if (part.file.destroyed && !part.file.readableEnded) {
+          await closeAndRemove(dest, handle);
+          sawPrematureDestroyedPart = true;
+          nextPartPromise = filesIter.next();
+          nextPartPromise.catch(() => undefined);
+          continue;
+        }
         activeUploads.add(dest);
 
         const writeStream = handle.createWriteStream({ highWaterMark: 256 * 1024 });
@@ -3242,18 +4067,26 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         const maxFileBytes = session.limits.maxFileBytes;
 
         const guardTransform = new Transform({
-          highWaterMark: 256 * 1024,
+          writableHighWaterMark: 64 * 1024,
+          readableHighWaterMark: 256 * 1024,
           transform(chunk: Buffer, _enc, cb) {
             armIdleTimer();
             const len = chunk.length;
+            fileBytesRead += len;
             if (partBytes + len > maxFileBytes) {
               limitError = "FILE_LIMIT";
+              detachRawMonitor();
+              req.raw.unpipe();
+              if (!req.raw.destroyed) req.raw.pause();
               cb(new Error("GUEST_FILE_LIMIT"));
               return;
             }
             const bytesReserved = reservation.reserveBytes(len);
             if (!bytesReserved.ok) {
               limitError = "TOTAL_LIMIT";
+              detachRawMonitor();
+              req.raw.unpipe();
+              if (!req.raw.destroyed) req.raw.pause();
               cb(new Error("GUEST_TOTAL_LIMIT"));
               return;
             }
@@ -3263,6 +4096,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           },
         });
 
+        activePartFile = part.file;
         try {
           await pipeline(part.file, guardTransform, writeStream, { signal: abortController.signal });
           await new Promise<void>((resolve) => {
@@ -3274,35 +4108,69 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           });
           await handle.close().catch(() => undefined);
         } catch (err) {
+          if (limitError === "FILE_LIMIT" || limitError === "TOTAL_LIMIT") {
+            // Ngắt busboy khỏi req.raw trước khi dọn file/xả body để req.raw còn nguyên vẹn cho bước drain.
+            detachRawMonitor();
+            req.raw.unpipe();
+            if (!req.raw.destroyed) req.raw.pause();
+          }
           await closeAndRemove(dest, handle, writeStream);
           await cleanupBatch();
           if (limitError === "FILE_LIMIT") {
-            return replyEarlyReject(
+            releaseLockAndReservation();
+            await replyEarlyReject(
               413,
               `File vượt giới hạn ${Math.round(maxFileBytes / (1024 * 1024))} MB/file của phiên khách`,
+              abortController.signal,
             );
+            return;
           }
           if (limitError === "TOTAL_LIMIT") {
-            return replyEarlyReject(
+            releaseLockAndReservation();
+            await replyEarlyReject(
               413,
               `Vượt tổng dung lượng ${Math.round(session.limits.maxTotalBytes / (1024 * 1024))} MB của phiên khách`,
+              abortController.signal,
             );
+            return;
+          }
+          if (
+            !rawLimitReason &&
+            !abortController.signal.aborted &&
+            !req.raw.aborted &&
+            (err as { code?: string } | null)?.code === "ERR_STREAM_PREMATURE_CLOSE"
+          ) {
+            const peek = filesIter.next();
+            peek.catch(() => undefined);
+            await Promise.race([peek, rawLimitPromise, abortRace.promise]);
           }
           throw err;
+        } finally {
+          activePartFile = null;
         }
 
+        if (rawLimitReason) {
+          await closeAndRemove(dest);
+          await cleanupBatch();
+          throw rawLimitError;
+        }
         if (abortController.signal.aborted || req.raw.aborted) {
           await closeAndRemove(dest);
           await cleanupBatch();
           throw new Error("UPLOAD_ABORTED");
         }
         if (part.file.truncated) {
+          detachRawMonitor();
+          req.raw.unpipe();
           await closeAndRemove(dest);
           await cleanupBatch();
-          return replyEarlyReject(
+          releaseLockAndReservation();
+          await replyEarlyReject(
             413,
             `File vượt giới hạn ${Math.round(maxFileBytes / (1024 * 1024))} MB/file của phiên khách`,
+            abortController.signal,
           );
+          return;
         }
 
         written.push({
@@ -3314,9 +4182,13 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           sha256: hasher.digest("hex"),
           classification,
         });
+        nextPartPromise = filesIter.next();
+        nextPartPromise.catch(() => undefined);
       }
 
-      if (abortController.signal.aborted || req.raw.aborted) {
+      detachRawMonitor();
+
+      if (sawPrematureDestroyedPart || abortController.signal.aborted || req.raw.aborted) {
         await cleanupBatch();
         throw new Error("UPLOAD_ABORTED");
       }
@@ -3454,12 +4326,13 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             },
       };
     } catch (err) {
+      detachRawMonitor();
       await cleanupBatch();
       if (committedCount > 0) {
         await saveGuestSessions().catch(() => undefined);
         if (requireApproval) await saveGuestPending().catch(() => undefined);
       }
-      if (reply.sent) return reply;
+      if (reply.sent) return;
       if (timedOut) {
         logStructuredError(
           req.log,
@@ -3475,11 +4348,26 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           "warn",
         );
         if (!req.raw.destroyed) {
-          return reply
+          void reply
             .code(408)
             .send({ ok: false, error: "Quá thời gian chờ dữ liệu tải lên; đã dọn file dở" });
+        } else {
+          finalizeAbortedReply(reply);
         }
-        return reply;
+        return;
+      }
+      if (rawLimitReason) {
+        req.raw.unpipe();
+        if (!req.raw.destroyed) req.raw.pause();
+        releaseLockAndReservation();
+        await replyEarlyReject(
+          413,
+          rawLimitReason === "OVERHEAD_CAP"
+            ? "Phần dữ liệu phụ của yêu cầu tải lên vượt giới hạn của phiên khách"
+            : `Vượt tổng dung lượng ${Math.round(session.limits.maxTotalBytes / (1024 * 1024))} MB của phiên khách`,
+          abortController.signal,
+        );
+        return;
       }
       if (isAbortedError(err)) {
         logStructuredError(
@@ -3496,22 +4384,38 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           "warn",
         );
         if (!req.raw.destroyed) {
-          return reply.code(499).send({ ok: false, error: "Đã hủy tải lên" });
+          void reply.code(499).send({ ok: false, error: "Đã hủy tải lên" });
+        } else {
+          finalizeAbortedReply(reply);
         }
-        return reply;
+        return;
       }
       const code = (err as { code?: string }).code ?? "";
       if (code === "FST_REQ_FILE_TOO_LARGE") {
-        return replyEarlyReject(
+        req.raw.unpipe();
+        releaseLockAndReservation();
+        await replyEarlyReject(
           413,
           `File vượt giới hạn ${Math.round(session.limits.maxFileBytes / (1024 * 1024))} MB/file của phiên khách`,
+          abortController.signal,
         );
+        return;
       }
-      if (code === "FST_FILES_LIMIT" || code === "FST_PARTS_LIMIT") {
-        return replyEarlyReject(
+      if (
+        code === "FST_FILES_LIMIT" ||
+        code === "FST_PARTS_LIMIT" ||
+        code === "FST_FIELDS_LIMIT"
+      ) {
+        req.raw.unpipe();
+        releaseLockAndReservation();
+        await replyEarlyReject(
           413,
-          `Vượt giới hạn tối đa ${session.limits.maxFiles} file cho phiên khách này`,
+          code === "FST_FIELDS_LIMIT"
+            ? `Yêu cầu chứa quá nhiều trường dữ liệu (tối đa ${GUEST_MAX_MULTIPART_FIELDS})`
+            : `Vượt giới hạn tối đa ${session.limits.maxFiles} file cho phiên khách này`,
+          abortController.signal,
         );
+        return;
       }
       logStructuredError(
         req.log,
@@ -3526,11 +4430,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         },
         "error",
       );
-      return reply.code(500).send({ ok: false, error: "Không lưu được file khách gửi" });
+      void reply.code(500).send({ ok: false, error: "Không lưu được file khách gửi" });
+      return;
     } finally {
-      clearIdleTimer();
-      reservation.release();
-      releaseLock?.();
+      abortRace.cleanup();
+      releaseLockAndReservation();
       req.raw.off("end", onRawEnd);
       req.raw.off("aborted", markAborted);
       req.raw.off("close", onRawClose);
