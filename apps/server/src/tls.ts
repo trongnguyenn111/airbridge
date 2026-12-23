@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalTlsStatus } from "@airbridge/shared";
 import { AIRBRIDGE_HTTPS_PORT } from "@airbridge/shared";
+import { sanitizeMdnsHostLabel } from "./mdns.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 
 // ---- ASN.1 DER primitives tối giản (RFC 5280) ----
@@ -214,7 +215,7 @@ export function collectLocalSanTargets(extraIps: string[] = []): {
       }
     }
   }
-  const host = os.hostname().trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const host = sanitizeMdnsHostLabel(os.hostname());
   const dns = new Set<string>(["localhost"]);
   if (host) {
     dns.add(host);

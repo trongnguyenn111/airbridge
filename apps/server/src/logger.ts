@@ -19,15 +19,17 @@ export interface StructuredErrorLog {
   reason?: string | undefined;
 }
 
-const QUERY_SECRET_RE = /([?&](?:token|pair|pin|guest)=)[^&\s#]+/gi;
+const QUERY_SECRET_RE = /([?&](?:token|pair|pin|guest|s|secret|auth)=)[^&\s#]+/gi;
+const FRAGMENT_SECRET_RE = /(#[^\s]*\b(?:s|secret)=)[^&\s]+/gi;
 const BEARER_RE = /\b(Bearer|Guest)\s+\S+/gi;
-const JSON_SECRET_RE = /("(?:token|guestToken|pin|pairUrl|guestUrl|authorization)"\s*:\s*")[^"]+(")/gi;
+const JSON_SECRET_RE =
+  /("(?:token|guestToken|registerToken|remoteRelayToken|pin|pairUrl|guestUrl|remoteUrl|secret|qrSecret|auth|authorization)"\s*:\s*")[^"]+(")/gi;
 const HEX_TOKEN_RE = /\b[0-9a-f]{64}\b/gi;
 const MAX_REASON_LEN = 300;
 
-/** Ẩn token/pair/pin trong URL trước khi ghi log. */
+/** Ẩn token/pair/pin/secret trong URL trước khi ghi log. */
 export function sanitizeUrlForLog(rawUrl: string): string {
-  return rawUrl.replace(QUERY_SECRET_RE, "$1[redacted]");
+  return rawUrl.replace(QUERY_SECRET_RE, "$1[redacted]").replace(FRAGMENT_SECRET_RE, "$1[redacted]");
 }
 
 /** Chỉ lấy pathname (bỏ toàn bộ query string). */
@@ -40,6 +42,7 @@ export function redactSensitiveText(text: string): string {
   const cleaned = text
     .replace(BEARER_RE, "$1 [redacted]")
     .replace(QUERY_SECRET_RE, "$1[redacted]")
+    .replace(FRAGMENT_SECRET_RE, "$1[redacted]")
     .replace(JSON_SECRET_RE, "$1[redacted]$2")
     .replace(HEX_TOKEN_RE, "[redacted-token]");
   return cleaned.length > MAX_REASON_LEN ? `${cleaned.slice(0, MAX_REASON_LEN)}…` : cleaned;
@@ -58,15 +61,28 @@ export function buildLoggerOptions(
       'req.headers["x-guest-token"]',
       "*.token",
       "*.guestToken",
+      "*.registerToken",
+      "*.remoteRelayToken",
       "*.pin",
       "*.pairUrl",
       "*.guestUrl",
+      "*.remoteUrl",
+      "*.secret",
+      "*.qrSecret",
+      "*.auth",
       "*.authorization",
       "token",
       "guestToken",
+      "registerToken",
+      "remoteRelayToken",
       "pin",
       "pairUrl",
       "guestUrl",
+      "remoteUrl",
+      "secret",
+      "qrSecret",
+      "auth",
+      "authorization",
     ],
     serializers: {
       req(req: { method: string; url: string }) {

@@ -25,6 +25,9 @@ import type {
   GuestPublicInfo,
   InboxItem,
   InboxItemSource,
+  MdnsStatus,
+  RemoteRelayLimits,
+  RemoteRelayStatus,
   TransferItem,
   WsEvent,
 } from "@airbridge/shared";
@@ -32,6 +35,7 @@ import {
   AIRBRIDGE_HTTPS_PORT,
   AIRBRIDGE_PORT,
   AIRBRIDGE_VERSION,
+  DEFAULT_REMOTE_SENDER_URL,
   isValidSha256Hex,
 } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
@@ -63,6 +67,7 @@ import {
   toPosixRelativePath,
 } from "./inbox.js";
 import { buildLoggerOptions, logStructuredError, type LogStream } from "./logger.js";
+import { buildMdnsIdentity, type MdnsTransport } from "./mdns.js";
 import {
   createPlatformAdapter,
   getPlatformCapabilities,
@@ -82,7 +87,13 @@ import {
   hashFileStreaming,
   moveFileToReserved,
 } from "./resumable.js";
-import { applySettingsPatch, normalizeSettings } from "./settings.js";
+import { RemoteRelayManager } from "./remote-relay.js";
+import {
+  applySettingsPatch,
+  normalizeSettings,
+  validateRemoteRelayUrl,
+  validateRemoteSenderUrl,
+} from "./settings.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 import { LocalTlsManager } from "./tls.js";
 
@@ -114,6 +125,24 @@ export interface AppOptions {
   /** Cờ báo trạng thái HTTPS đang hoạt động thực tế. */
   httpsActive?: boolean;
   port?: number;
+  /** Tự khởi chạy và đồng bộ vòng đời mDNS/DNS-SD theo settings.mdnsEnabled (mặc định false trong unit test, true trong index.ts). */
+  autoStartMdns?: boolean;
+  /** Tên máy dùng cho mDNS <hostname>.local (mặc định os.hostname()). */
+  mdnsHostname?: string;
+  /** Thời gian chờ probe mDNS (ms; chủ yếu dùng trong test). */
+  mdnsProbeDelayMs?: number;
+  /** Transport UDP giả/tùy biến để test vòng đời mDNS trong createApp không cần multicast thật. */
+  mdnsTransportFactory?: () => MdnsTransport;
+  /** Hàm lấy IP LAN dùng cho mDNS (mặc định lanIp()). */
+  mdnsGetIp?: () => string;
+  /** Giới hạn tùy chỉnh cho Remote Relay (chủ yếu dùng trong unit/integration test). */
+  remoteRelayLimits?: Partial<RemoteRelayLimits> & {
+    minFreeDiskBytes?: number;
+    maxIdleKeepaliveMs?: number;
+    pingIntervalMs?: number;
+  };
+  /** Tắt kiểm tra chứng chỉ TLS cho relay trong test cục bộ (mặc định true). */
+  remoteRelayTlsRejectUnauthorized?: boolean;
 }
 
 interface StoredDevice extends DeviceInfo {
@@ -153,7 +182,7 @@ export function lanIp(): string {
 }
 
 /** Mọi địa chỉ IP của chính máy này (để kiểm tra Host chống DNS rebinding). */
-function localAddresses(): Set<string> {
+function localAddresses(extraHosts: string[] = []): Set<string> {
   const set = new Set<string>(["127.0.0.1", "::1", "localhost"]);
   for (const ifaces of Object.values(os.networkInterfaces())) {
     for (const iface of ifaces ?? []) set.add(iface.address.toLowerCase());
@@ -162,6 +191,10 @@ function localAddresses(): Set<string> {
   if (hostname) {
     set.add(hostname);
     set.add(`${hostname}.local`);
+  }
+  for (const h of extraHosts) {
+    const clean = h.trim().toLowerCase();
+    if (clean) set.add(clean);
   }
   return set;
 }
@@ -323,12 +356,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const port = options.port ?? AIRBRIDGE_PORT;
   const httpsPort = options.httpsPort ?? AIRBRIDGE_HTTPS_PORT;
   let httpsActive = Boolean(options.https || options.httpsActive);
+  let mdnsIdentity = buildMdnsIdentity(options.mdnsHostname ?? os.hostname());
+  const mdnsManaged = Boolean(options.autoStartMdns || options.mdnsTransportFactory);
+  let activeMdnsStop: (() => Promise<void>) | null = null;
+  let mdnsActive = false;
+  let mdnsError: string | undefined;
   const devicesFile = path.join(options.dataDir, "devices.json");
   const clipboardFile = path.join(options.dataDir, "clipboard.json");
   const settingsFile = path.join(options.dataDir, "settings.json");
   const inboxFile = path.join(options.dataDir, "inbox.json");
   const guestSessionsFile = path.join(options.dataDir, "guest-sessions.json");
   const guestPendingFile = path.join(options.dataDir, "guest-pending.json");
+  const remoteRelayAuthFile = path.join(options.dataDir, "remote-relay-auth.json");
   const guestQuarantineDir = path.join(options.dataDir, "guest-quarantine");
   let downloadDir = options.downloadDir;
 
@@ -369,7 +408,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   // - Cách ly tuyệt đối token khách: MỌI API ngoài /api/guest/public/* và /api/health
   //   đều từ chối 403 nếu mang token khách (kể cả qua localhost).
   // Shortcuts/app native không gửi Origin nên không bị ảnh hưởng.
-  const ownHosts = localAddresses();
+  const ownHosts = localAddresses([mdnsIdentity.label, mdnsIdentity.hostname]);
   app.addHook("onRequest", async (req, reply) => {
     const pathname = req.url.split("?")[0] ?? "";
     if (!pathname.startsWith("/api/") && pathname !== "/ws") return;
@@ -541,6 +580,211 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     writeJsonAtomic(guestSessionsFile, guestSessions.listStored());
   const saveGuestPending = (): Promise<void> =>
     writeJsonAtomic(guestPendingFile, guestPending.listStored());
+
+  // Lưu mã đăng ký phòng của relay tự host ở tệp riêng (0600), tuyệt đối không phát qua /api/settings hay WS.
+  const rawRelayAuth: unknown = await readJson(remoteRelayAuthFile, {});
+  let remoteRelayRegisterToken =
+    rawRelayAuth &&
+    typeof rawRelayAuth === "object" &&
+    typeof (rawRelayAuth as { registerToken?: unknown }).registerToken === "string"
+      ? (rawRelayAuth as { registerToken: string }).registerToken.trim()
+      : "";
+  const saveRemoteRelayAuth = (): Promise<void> =>
+    writeJsonAtomic(remoteRelayAuthFile, { registerToken: remoteRelayRegisterToken });
+
+  const remoteRelay = new RemoteRelayManager({
+    guestQuarantineDir,
+    sanitizeFilename,
+    serverName: os.hostname(),
+    ...(options.remoteRelayLimits ? { limits: options.remoteRelayLimits } : {}),
+    ...(options.remoteRelayTlsRejectUnauthorized !== undefined
+      ? { tlsRejectUnauthorized: options.remoteRelayTlsRejectUnauthorized }
+      : {}),
+    onSessionUpdate: (session) => {
+      broadcastToDesktop({ type: "remote-relay", session });
+    },
+    onFileReceived: async (event) => {
+      const pendingRec: StoredGuestPendingItem = {
+        id: crypto.randomUUID(),
+        sessionId: event.sessionId,
+        sessionLabel: event.sessionLabel,
+        kind: "file",
+        title: event.displayName,
+        at: new Date().toISOString(),
+        size: event.size,
+        ...(event.mime ? { mime: event.mime } : {}),
+        category: event.category,
+        categoryLabel: event.categoryLabel,
+        sha256: event.sha256,
+        expectedSha256: event.sha256,
+        checksumStatus: "verified",
+        ...(event.dangerous ? { dangerous: true, warning: event.warning } : {}),
+        quarantineRelPath: event.quarantineRelPath,
+      };
+      guestPending.add(pendingRec);
+      await saveGuestPending();
+      const pubItem = toPublicGuestPending(pendingRec);
+      broadcast({ type: "guest-pending", action: "added", item: pubItem });
+      return { pendingId: pendingRec.id };
+    },
+    onLog: (event, detail) => {
+      logStructuredError(
+        app.log,
+        {
+          event,
+          reason: detail,
+        },
+        "warn",
+      );
+    },
+  });
+
+  function getRemoteRelayStatus(): RemoteRelayStatus {
+    return {
+      enabled: settings.remoteRelayEnabled,
+      relayUrl: settings.remoteRelayUrl,
+      senderUrl: settings.remoteRelaySenderUrl || DEFAULT_REMOTE_SENDER_URL,
+      hasRegisterToken: remoteRelayRegisterToken.length >= 16,
+      activeSession: remoteRelay.getActiveSession(),
+      recentSessions: remoteRelay.getRecentSessions(),
+      limits: remoteRelay.getLimits(),
+    };
+  }
+
+  function getMdnsStatus(): MdnsStatus {
+    const localUrl = `http://${mdnsIdentity.hostname}:${port}`;
+    return {
+      enabled: settings.mdnsEnabled,
+      active: mdnsActive,
+      hostname: mdnsIdentity.hostname,
+      localUrl,
+      ...(settings.httpsEnabled || httpsActive
+        ? { httpsLocalUrl: `https://${mdnsIdentity.hostname}:${httpsPort}` }
+        : {}),
+      serviceType: mdnsIdentity.serviceType,
+      serviceName: mdnsIdentity.serviceName,
+      ...(mdnsError ? { error: mdnsError } : {}),
+    };
+  }
+
+  async function stopMdns(): Promise<void> {
+    const stop = activeMdnsStop;
+    activeMdnsStop = null;
+    mdnsActive = false;
+    mdnsError = undefined;
+    if (stop) {
+      await stop().catch(() => undefined);
+    }
+  }
+
+  function updateMdnsIdentity(hostname?: string, serviceName?: string): void {
+    if (!hostname) return;
+    const cleanHost = hostname.trim().toLowerCase();
+    if (!cleanHost) return;
+    const cleanLabel = cleanHost.replace(/\.local$/i, "");
+    mdnsIdentity = {
+      ...mdnsIdentity,
+      label: cleanLabel || mdnsIdentity.label,
+      hostname: cleanHost,
+      ...(serviceName ? { serviceName } : {}),
+    };
+    if (cleanLabel) ownHosts.add(cleanLabel);
+    ownHosts.add(cleanHost);
+  }
+
+  async function syncMdnsState(): Promise<void> {
+    if (!mdnsManaged) {
+      if (!settings.mdnsEnabled) {
+        mdnsActive = false;
+        mdnsError = undefined;
+      }
+      return;
+    }
+    if (!settings.mdnsEnabled) {
+      await stopMdns();
+      return;
+    }
+    if (mdnsActive) return;
+    try {
+      const res = await adapter.startMdns(port, {
+        ...(options.mdnsHostname !== undefined ? { hostname: options.mdnsHostname } : {}),
+        version: AIRBRIDGE_VERSION,
+        getIp: options.mdnsGetIp ?? lanIp,
+        ...(options.mdnsProbeDelayMs !== undefined ? { probeDelayMs: options.mdnsProbeDelayMs } : {}),
+        ...(options.mdnsTransportFactory
+          ? {
+              transportFactory: options.mdnsTransportFactory,
+              membershipInterfaces: [],
+              announceDelayMs: 0,
+            }
+          : {}),
+        onError: (err) => {
+          logStructuredError(
+            app.log,
+            {
+              event: "mdns.socket_error",
+              code: (err as { code?: string }).code ?? "MDNS_SOCKET_ERROR",
+              reason: err.message,
+            },
+            "warn",
+          );
+        },
+        onStateChange: (state) => {
+          updateMdnsIdentity(state.hostname, state.serviceName);
+          mdnsActive = state.active;
+          mdnsError = state.error;
+          if (!state.active) {
+            activeMdnsStop = null;
+            if (state.error) {
+              logStructuredError(
+                app.log,
+                {
+                  event: "mdns.degraded",
+                  code: "MDNS_RUNTIME_ERROR",
+                  reason: state.error,
+                },
+                "warn",
+              );
+            }
+          }
+        },
+      });
+      updateMdnsIdentity(res.hostname, res.serviceName);
+      if (res.ok) {
+        mdnsActive = true;
+        mdnsError = undefined;
+        activeMdnsStop = res.stop ?? null;
+      } else {
+        mdnsActive = false;
+        mdnsError = res.error ?? "Không khởi động được mDNS";
+        activeMdnsStop = null;
+        logStructuredError(
+          app.log,
+          {
+            event: "mdns.start_failed",
+            code: "MDNS_START_FAILED",
+            reason: mdnsError,
+          },
+          "warn",
+        );
+      }
+    } catch (err) {
+      mdnsActive = false;
+      mdnsError = err instanceof Error ? err.message : String(err);
+      activeMdnsStop = null;
+      logStructuredError(
+        app.log,
+        {
+          event: "mdns.start_failed",
+          code: "MDNS_START_ERROR",
+          reason: mdnsError,
+        },
+        "warn",
+      );
+    }
+  }
+
+  await syncMdnsState();
 
   interface DrainResult {
     drained: boolean;
@@ -1535,6 +1779,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.addHook("onClose", async () => {
     if (pollTimer) clearInterval(pollTimer);
     if (wsHeartbeatTimer) clearInterval(wsHeartbeatTimer);
+    await remoteRelay.closeActiveSession("server_closing").catch(() => undefined);
+    await stopMdns();
   });
 
   app.get("/api/health", async () => ({
@@ -1561,10 +1807,23 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     pairing = { pin, expiresAt: Date.now() + pinTtlMs, attempts: 0 };
     const pairUrl = `http://${lanIp()}:${port}/?pair=${pin}`;
+    const mdnsStatus = getMdnsStatus();
     const qrDataUrl = await QRCode.toDataURL(pairUrl, { width: 320, margin: 1 });
     return {
       ok: true,
-      data: { pin, expiresAt: pairing.expiresAt, ttlMs: pinTtlMs, pairUrl, qrDataUrl },
+      data: {
+        pin,
+        expiresAt: pairing.expiresAt,
+        ttlMs: pinTtlMs,
+        pairUrl,
+        qrDataUrl,
+        ...(mdnsStatus.active
+          ? {
+              localUrl: mdnsStatus.localUrl,
+              localPairUrl: `${mdnsStatus.localUrl}/?pair=${pin}`,
+            }
+          : {}),
+      },
     };
   });
 
@@ -1653,6 +1912,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.get("/api/status", async (req, reply) => {
+    const mdnsStatus = getMdnsStatus();
     // Trang desktop localhost xem trạng thái không cần token.
     if (isLocalhost(req) && !authDevice(req)) {
       return {
@@ -1665,6 +1925,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           platform: adapter.platform,
           devices: devices.length,
           lanUrl: `http://${lanIp()}:${port}`,
+          ...(mdnsStatus.active ? { localUrl: mdnsStatus.localUrl } : {}),
+          mdns: mdnsStatus,
         },
       };
     }
@@ -1680,6 +1942,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         version: AIRBRIDGE_VERSION,
         platform: adapter.platform,
         lanUrl: `http://${lanIp()}:${port}`,
+        ...(mdnsStatus.active ? { localUrl: mdnsStatus.localUrl } : {}),
+        mdns: mdnsStatus,
       },
     };
   });
@@ -2919,6 +3183,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         .code(401)
         .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
     }
+    const mdnsStatus = getMdnsStatus();
     return {
       ok: true,
       data: {
@@ -2930,6 +3195,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         serverName: os.hostname(),
         devices: devices.length,
         lanUrl: `http://${lanIp()}:${port}`,
+        ...(mdnsStatus.active ? { localUrl: mdnsStatus.localUrl } : {}),
+        mdns: mdnsStatus,
       },
     };
   });
@@ -2946,16 +3213,27 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     } catch {
       return reply.code(400).send({ ok: false, error: "Không tạo được thư mục nhận đã chọn" });
     }
+    const prevMdnsEnabled = settings.mdnsEnabled;
+    const prevRemoteRelayEnabled = settings.remoteRelayEnabled;
     settings = result.settings;
     downloadDir = nextDir;
     await saveSettings();
+    if (prevMdnsEnabled !== settings.mdnsEnabled) {
+      await syncMdnsState();
+    }
+    if (prevRemoteRelayEnabled && !settings.remoteRelayEnabled) {
+      await remoteRelay.closeActiveSession("disabled_by_owner").catch(() => undefined);
+    }
     broadcast({ type: "settings", settings });
+    const mdnsStatus = getMdnsStatus();
     return {
       ok: true,
       data: {
         settings,
         effectiveDownloadDir: downloadDir,
         capabilities: getPlatformCapabilities(adapter),
+        ...(mdnsStatus.active ? { localUrl: mdnsStatus.localUrl } : {}),
+        mdns: mdnsStatus,
       },
     };
   });
@@ -3014,18 +3292,29 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           method: req.method,
           path: req.url,
           reqId: req.id,
-          reason: `device=${device.id} action=${parsed.command.action}`,
+          reason: `device=${device.id} action=${parsed.command.action} bucket=${decision.bucket}`,
         },
         "warn",
       );
-      return reply
-        .code(429)
-        .send({ ok: false, error: "Thao tác điều khiển quá nhanh, vui lòng thử lại sau giây lát" });
+      const errMsg =
+        decision.bucket === "pwr"
+          ? `Lệnh tắt/khởi động lại PC giới hạn tối đa 1 lần mỗi 60 giây, vui lòng đợi ${retrySec} giây`
+          : "Thao tác điều khiển quá nhanh, vui lòng thử lại sau giây lát";
+      return reply.code(429).send({ ok: false, error: errMsg });
     }
 
     const result = await adapter.remote(parsed.command);
+    // Lệnh tắt/khởi động lại thất bại do thiếu quyền OS (403) hoặc không hỗ trợ (501)
+    // không làm tiêu hao giới hạn 1 lần/60s (vẫn bị chặn spam mức thường nếu gọi dồn dập).
+    if (
+      !result.ok &&
+      decision.bucket === "pwr" &&
+      (result.permissionDenied || result.unsupported)
+    ) {
+      remoteRateLimiter.refund(decision.key, decision.timestamp);
+    }
     const at = new Date().toISOString();
-    // Audit log tối thiểu: CHỈ ghi thời gian, thiết bị, loại action; tuyệt đối KHÔNG log nội dung chữ gõ.
+    // Audit log tối thiểu: CHỈ ghi thời gian, thiết bị, loại action; tuyệt đối KHÔNG log nội dung chữ gõ/dữ liệu nhạy cảm.
     remoteAudit.record({
       at,
       deviceId: device.id,
@@ -3048,13 +3337,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     );
 
     if (!result.ok) {
-      if (!result.unsupported) {
+      const errStatus = result.unsupported ? 501 : result.permissionDenied ? 403 : 500;
+      if (!result.unsupported && !result.permissionDenied) {
         logStructuredError(
           req.log,
           {
             event: "adapter.failed",
             code: "REMOTE_ERROR",
-            statusCode: 500,
+            statusCode: errStatus,
             method: req.method,
             path: req.url,
             reqId: req.id,
@@ -3063,15 +3353,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           "error",
         );
       }
-      return reply
-        .code(result.unsupported ? 501 : 500)
-        .send({ ok: false, error: result.error ?? "Điều khiển thất bại", unsupported: Boolean(result.unsupported) });
+      return reply.code(errStatus).send({
+        ok: false,
+        error: result.error ?? "Điều khiển thất bại",
+        ...(result.unsupported ? { unsupported: true } : {}),
+        ...(result.permissionDenied ? { permissionDenied: true } : {}),
+      });
     }
     return {
       ok: true,
       data: {
         action: parsed.command.action,
-        ...(result.simulated ? { simulated: true, note: result.note } : {}),
+        ...(result.simulated ? { simulated: true } : {}),
+        ...(result.delaySec !== undefined ? { delaySec: result.delaySec } : {}),
+        ...(result.cancellable !== undefined ? { cancellable: result.cancellable } : {}),
+        ...(result.note ? { note: result.note } : {}),
       },
     };
   });
@@ -3440,6 +3736,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     await saveGuestSessions();
     const scheme = options.https ? "https" : "http";
     const guestUrl = `${scheme}://${lanIp()}:${port}/guest?token=${token}`;
+    const localGuestUrl = mdnsActive
+      ? `${scheme}://${mdnsIdentity.hostname}:${port}/guest?token=${token}`
+      : undefined;
     const qrDataUrl = await QRCode.toDataURL(guestUrl, { width: 320, margin: 1 });
     broadcast({ type: "guest-session", sessionId: session.id, action: "created" });
     return {
@@ -3448,6 +3747,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         session: toPublicGuestSession(session),
         token,
         guestUrl,
+        ...(localGuestUrl ? { localGuestUrl } : {}),
         qrDataUrl,
       },
     };
@@ -3489,14 +3789,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       return reply.code(404).send({ ok: false, error: "Không thấy mục chờ duyệt" });
     }
     const exceptDeviceId = caller.device ? caller.device.id : "__desktop__";
-    const fromLabel = `Khách · ${pendingItem.sessionLabel}`;
+    const isRemoteItem = pendingItem.sessionId.startsWith("remote:");
+    const itemSource: InboxItemSource = isRemoteItem ? "remote" : "guest";
+    const fromLabel = isRemoteItem
+      ? pendingItem.sessionLabel
+      : `Khách · ${pendingItem.sessionLabel}`;
 
     if (pendingItem.kind === "text" || pendingItem.kind === "link") {
       guestPending.remove(pendingItem.id);
       await saveGuestPending();
       const textContent = pendingItem.text ?? pendingItem.url ?? pendingItem.title;
-      // File/link từ khách TUYỆT ĐỐI không tự mở ngay cả khi chủ PC bật inboxAutoOpenLinks.
-      const inboxItem = await recordTextOrLinkToInbox(textContent, fromLabel, "guest", {
+      // File/link từ khách/từ xa TUYỆT ĐỐI không tự mở ngay cả khi chủ PC bật inboxAutoOpenLinks.
+      const inboxItem = await recordTextOrLinkToInbox(textContent, fromLabel, itemSource, {
         allowAutoOpen: false,
         exceptDeviceId,
       });
@@ -3537,9 +3841,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ...(pendingItem.expectedSha256 ? { expectedSha256: pendingItem.expectedSha256 } : {}),
       checksumStatus: pendingItem.checksumStatus ?? "unverified",
       from: fromLabel,
-      source: "guest",
+      source: itemSource,
       exceptDeviceId,
-      allowAutoOpen: false, // File từ khách KHÔNG BAO GIỜ tự mở/chạy
+      allowAutoOpen: false, // File từ khách / gửi từ xa KHÔNG BAO GIỜ tự mở/chạy
       guestSessionId: pendingItem.sessionId,
       req,
     });
@@ -4503,6 +4807,171 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.send(pem);
   });
 
+  // ---- Gửi file khác mạng qua Relay WebSocket tự host mã hóa đầu-cuối (mặc định TẮT, chỉ localhost) ----
+  app.get("/api/remote-relay/status", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply
+        .code(403)
+        .send({ ok: false, error: "Chỉ quản lý tính năng Gửi từ xa ngay trên máy tính chủ" });
+    }
+    return { ok: true, data: getRemoteRelayStatus() };
+  });
+
+  app.put<{
+    Body: {
+      enabled?: unknown;
+      relayUrl?: unknown;
+      senderUrl?: unknown;
+      registerToken?: unknown;
+      clearRegisterToken?: unknown;
+    };
+  }>("/api/remote-relay/config", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply
+        .code(403)
+        .send({ ok: false, error: "Chỉ thay đổi cấu hình relay từ xa trên máy tính chủ" });
+    }
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return reply.code(400).send({ ok: false, error: "Dữ liệu cấu hình relay không hợp lệ" });
+    }
+    const nextSettings: AirBridgeSettings = { ...settings };
+    if ("enabled" in body) {
+      if (typeof body.enabled !== "boolean") {
+        return reply.code(400).send({ ok: false, error: "enabled phải là true/false" });
+      }
+      nextSettings.remoteRelayEnabled = body.enabled;
+    }
+    if ("relayUrl" in body) {
+      if (typeof body.relayUrl !== "string") {
+        return reply.code(400).send({ ok: false, error: "Địa chỉ relay phải là chuỗi" });
+      }
+      const checked = validateRemoteRelayUrl(body.relayUrl);
+      if (!checked.ok) return reply.code(400).send({ ok: false, error: checked.error });
+      nextSettings.remoteRelayUrl = checked.url;
+    }
+    if ("senderUrl" in body) {
+      if (typeof body.senderUrl !== "string") {
+        return reply.code(400).send({ ok: false, error: "Địa chỉ trang gửi phải là chuỗi" });
+      }
+      const checked = validateRemoteSenderUrl(body.senderUrl);
+      if (!checked.ok) return reply.code(400).send({ ok: false, error: checked.error });
+      nextSettings.remoteRelaySenderUrl = checked.url;
+    }
+
+    let tokenChanged = false;
+    if (body.clearRegisterToken === true) {
+      remoteRelayRegisterToken = "";
+      tokenChanged = true;
+    } else if ("registerToken" in body && body.registerToken !== undefined) {
+      if (typeof body.registerToken !== "string") {
+        return reply.code(400).send({ ok: false, error: "Mã đăng ký relay phải là chuỗi" });
+      }
+      const trimmed = body.registerToken.trim();
+      if (trimmed.length > 0) {
+        // eslint-disable-next-line no-control-regex -- kiểm tra ký tự điều khiển trong mã đăng ký
+        if (trimmed.length < 16 || trimmed.length > 512 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+          return reply.code(400).send({
+            ok: false,
+            error: "Mã đăng ký phòng của relay phải dài từ 16 đến 512 ký tự",
+          });
+        }
+        remoteRelayRegisterToken = trimmed;
+        tokenChanged = true;
+      }
+    }
+
+    const wasEnabled = settings.remoteRelayEnabled;
+    settings = nextSettings;
+    await saveSettings();
+    if (tokenChanged) {
+      await saveRemoteRelayAuth();
+    }
+    if (wasEnabled && !settings.remoteRelayEnabled) {
+      await remoteRelay.closeActiveSession("disabled_by_owner").catch(() => undefined);
+    }
+    broadcast({ type: "settings", settings });
+    return { ok: true, data: getRemoteRelayStatus() };
+  });
+
+  app.post<{ Body?: { label?: unknown; ttlMinutes?: unknown; ttlMs?: unknown } }>(
+    "/api/remote-relay/sessions",
+    async (req, reply) => {
+      if (!isLocalhost(req)) {
+        return reply
+          .code(403)
+          .send({ ok: false, error: "Chỉ tạo phiên QR gửi từ xa trên máy tính chủ" });
+      }
+      if (!settings.remoteRelayEnabled) {
+        return reply.code(403).send({
+          ok: false,
+          error: "Tính năng Gửi từ xa (khác mạng) đang TẮT — hãy bật trong Cài đặt nâng cao",
+        });
+      }
+      const checkedRelay = validateRemoteRelayUrl(settings.remoteRelayUrl);
+      if (!checkedRelay.ok || !checkedRelay.url) {
+        return reply.code(400).send({
+          ok: false,
+          error: "Chưa cấu hình địa chỉ máy chủ relay tự host (wss://...)",
+        });
+      }
+      if (remoteRelayRegisterToken.length < 16) {
+        return reply.code(400).send({
+          ok: false,
+          error: "Chưa nhập mã đăng ký phòng (RELAY_REGISTER_TOKEN) của máy chủ relay tự host",
+        });
+      }
+      const checkedSender = validateRemoteSenderUrl(settings.remoteRelaySenderUrl);
+      const senderUrl = checkedSender.ok ? checkedSender.url : DEFAULT_REMOTE_SENDER_URL;
+      const body = (req.body ?? {}) as { label?: unknown; ttlMinutes?: unknown; ttlMs?: unknown };
+      const label = typeof body.label === "string" ? body.label.trim().slice(0, 48) : undefined;
+      let ttlMs: number | undefined;
+      if (typeof body.ttlMs === "number" && Number.isFinite(body.ttlMs)) {
+        ttlMs = Math.max(200, Math.min(15 * 60 * 1000, Math.round(body.ttlMs)));
+      } else if (typeof body.ttlMinutes === "number" && Number.isFinite(body.ttlMinutes)) {
+        const mins = Math.max(1, Math.min(15, Math.round(body.ttlMinutes)));
+        ttlMs = mins * 60 * 1000;
+      }
+
+      try {
+        const created = await remoteRelay.createSession({
+          relayUrl: checkedRelay.url,
+          senderUrl,
+          registerToken: remoteRelayRegisterToken,
+          ...(label ? { label } : {}),
+          ...(ttlMs !== undefined ? { ttlMs } : {}),
+        });
+        return { ok: true, data: created };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Không kết nối được tới relay tự host";
+        logStructuredError(
+          req.log,
+          {
+            event: "remote_relay.create_failed",
+            code: "RELAY_CONNECT_FAILED",
+            statusCode: 502,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: msg,
+          },
+          "warn",
+        );
+        return reply.code(502).send({ ok: false, error: msg });
+      }
+    },
+  );
+
+  app.delete("/api/remote-relay/sessions", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply
+        .code(403)
+        .send({ ok: false, error: "Chỉ đóng phiên gửi từ xa trên máy tính chủ" });
+    }
+    const closed = await remoteRelay.closeActiveSession("closed_by_owner");
+    return { ok: true, data: { closed, status: getRemoteRelayStatus() } };
+  });
+
   // ---- Gửi file từ PC sang iPhone đã ghép (kéo-thả cửa sổ Desktop / Electron / Explorer) ----
   app.post<{ Querystring: { targetDeviceId?: string } }>("/api/desktop/send", async (req, reply) => {
     if (!isLocalhost(req)) {
@@ -4653,12 +5122,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.sendFile("index.html");
   });
 
-  // Cho phép tầng trên (settings v0.3, HTTPS đồng hành) tương tác an toàn.
+  // Cho phép tầng trên (settings v0.3, HTTPS đồng hành, mDNS) tương tác an toàn.
   app.decorate("airbridge", {
     adapter,
     tlsManager,
+    remoteRelay,
     getDownloadDir: () => downloadDir,
     getSettings: () => settings,
+    getMdnsStatus: () => getMdnsStatus(),
     setDownloadDir: async (dir: string) => {
       const resolved = path.resolve(dir);
       await fsp.mkdir(resolved, { recursive: true });
@@ -4677,8 +5148,10 @@ declare module "fastify" {
     airbridge: {
       adapter: PlatformAdapter;
       tlsManager: LocalTlsManager;
+      remoteRelay: RemoteRelayManager;
       getDownloadDir: () => string;
       getSettings: () => AirBridgeSettings;
+      getMdnsStatus: () => MdnsStatus;
       setDownloadDir: (dir: string) => Promise<void>;
       setHttpsActive: (active: boolean) => void;
     };

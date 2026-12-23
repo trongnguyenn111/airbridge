@@ -478,6 +478,7 @@ const VALID_SOURCES: ReadonlySet<string> = new Set([
   "shortcut",
   "guest",
   "desktop",
+  "remote",
 ]);
 const VALID_CHECKSUM_STATUS: ReadonlySet<string> = new Set([
   "verifying",

@@ -4,7 +4,8 @@ import {
   api, desktopWsUrl, formatTime, toVietnameseError,
   type ClipItem, type Device, type GuestPendingItem, type GuestSessionCreated,
   type GuestSessionInfo, type InboxItem, type LocalTlsStatus, type PairingCreate,
-  type PlatformCapabilities, type RemoteAuditEntry, type SettingsInfo, type WsEvent,
+  type PlatformCapabilities, type RemoteAuditEntry, type RemoteRelaySessionCreated,
+  type RemoteRelayStatus, type SettingsInfo, type WsEvent,
 } from '../api';
 import {
   appendTransferHistory, clearTransferHistory, loadTransferHistory, TRANSFER_HISTORY_KEY,
@@ -16,6 +17,7 @@ import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import DesktopSendSection from './DesktopSendSection';
 import GuestAccessSection from './GuestAccessSection';
+import RemoteRelaySection from './RemoteRelaySection';
 import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
@@ -45,6 +47,9 @@ const REMOTE_ACTION_LABELS: Record<string, string> = {
   'media-next': 'Bài sau',
   'media-prev': 'Bài trước',
   lock: 'Khóa màn hình',
+  'power-shutdown': 'Tắt máy tính (hẹn giờ)',
+  'power-restart': 'Khởi động lại PC (hẹn giờ)',
+  'power-cancel-shutdown': 'Hủy tắt / khởi động lại PC',
 };
 
 export default function DesktopApp() {
@@ -78,6 +83,11 @@ export default function DesktopApp() {
   const [tlsStatus, setTlsStatus] = useState<LocalTlsStatus | null>(null);
   const [tlsBusy, setTlsBusy] = useState(false);
   const [confirmDeleteCert, setConfirmDeleteCert] = useState(false);
+  const [remoteRelayStatus, setRemoteRelayStatus] = useState<RemoteRelayStatus | null>(null);
+  const [remoteRelayBusy, setRemoteRelayBusy] = useState(false);
+  const [latestRemoteRelayCreated, setLatestRemoteRelayCreated] =
+    useState<RemoteRelaySessionCreated | null>(null);
+  const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false);
   const [remoteAudit, setRemoteAudit] = useState<RemoteAuditEntry[]>([]);
   const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
 
@@ -154,6 +164,14 @@ export default function DesktopApp() {
   const loadTls = useCallback(async () => {
     try {
       setTlsStatus(await api.tlsStatus());
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
+
+  const loadRemoteRelay = useCallback(async () => {
+    try {
+      setRemoteRelayStatus(await api.remoteRelayStatus());
     } catch {
       /* bỏ qua */
     }
@@ -242,10 +260,73 @@ export default function DesktopApp() {
     }
   }
 
+  async function handleSaveRemoteRelayConfig(payload: {
+    enabled?: boolean;
+    relayUrl?: string;
+    senderUrl?: string;
+    registerToken?: string;
+    clearRegisterToken?: boolean;
+  }) {
+    setRemoteRelayBusy(true);
+    try {
+      const next = await api.updateRemoteRelayConfig(payload);
+      setRemoteRelayStatus(next);
+      if (payload.enabled === false) {
+        setLatestRemoteRelayCreated(null);
+      }
+      void loadSettings();
+      toast(
+        payload.enabled === true
+          ? 'Đã bật tính năng Gửi từ xa (khác mạng)'
+          : payload.enabled === false
+            ? 'Đã tắt tính năng Gửi từ xa'
+            : payload.clearRegisterToken
+              ? 'Đã xóa mã đăng ký relay'
+              : 'Đã lưu cấu hình relay tự host',
+        'ok',
+      );
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không lưu được cấu hình relay từ xa'), 'error');
+      void loadRemoteRelay();
+    } finally {
+      setRemoteRelayBusy(false);
+    }
+  }
+
+  async function handleCreateRemoteRelaySession(payload: { label?: string; ttlMinutes?: number }) {
+    setRemoteRelayBusy(true);
+    try {
+      const created = await api.createRemoteRelaySession(payload);
+      setLatestRemoteRelayCreated(created);
+      void loadRemoteRelay();
+      toast('Đã tạo mã QR gửi từ xa (hạn 10 phút) — quét bằng Camera iPhone nhé', 'ok');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không kết nối được tới máy chủ relay tự host'), 'error');
+    } finally {
+      setRemoteRelayBusy(false);
+    }
+  }
+
+  async function handleCloseRemoteRelaySession() {
+    setRemoteRelayBusy(true);
+    try {
+      const res = await api.closeRemoteRelaySession();
+      setLatestRemoteRelayCreated(null);
+      setRemoteRelayStatus(res.status);
+      toast('Đã đóng phiên gửi từ xa', 'info');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không đóng được phiên gửi từ xa'), 'error');
+    } finally {
+      setRemoteRelayBusy(false);
+    }
+  }
+
   async function patchSettings(patch: Partial<SettingsInfo['settings']>, okMsg: string) {
     try {
       const info = await api.updateSettings(patch);
-      setSettingsInfo((prev) => (prev ? { ...prev, ...info } : info));
+      setSettingsInfo((prev) =>
+        prev ? { ...prev, ...info, localUrl: info.localUrl } : info,
+      );
       if (info.capabilities) setCapabilities(info.capabilities);
       setSettingsError('');
       if ('downloadDir' in patch) {
@@ -354,6 +435,7 @@ export default function DesktopApp() {
     void loadSettings();
     void loadGuests();
     void loadTls();
+    void loadRemoteRelay();
     void loadRemoteAudit();
     const poll = setInterval(() => { void loadDevices(); void loadClip(); }, 8000);
 
@@ -368,6 +450,7 @@ export default function DesktopApp() {
         void loadSettings();
         void loadGuests();
         void loadTls();
+        void loadRemoteRelay();
         void loadRemoteAudit();
         if (reconnected) {
           toast('🟢 Đã nối lại với máy chủ AirBridge', 'ok');
@@ -413,12 +496,24 @@ export default function DesktopApp() {
           void loadGuests();
         } else if (msg.type === 'guest-pending') {
           if (msg.action === 'added' && msg.item) {
-            toast(`🎟️ Khách vừa gửi “${msg.item.title}” — chờ bạn duyệt`, 'info', {
-              label: 'Xem ngay',
-              onClick: () => setActiveTab('guest'),
-            });
+            const isRemote = msg.item.sessionId.startsWith('remote:');
+            toast(
+              isRemote
+                ? `🌍 Nhận file từ xa “${msg.item.title}” — đang ở khu cách ly chờ bạn duyệt`
+                : `🎟️ Khách vừa gửi “${msg.item.title}” — chờ bạn duyệt`,
+              'info',
+              {
+                label: 'Xem ngay',
+                onClick: () => {
+                  setActiveTab(isRemote ? 'settings' : 'guest');
+                  if (isRemote) setAdvancedSettingsOpen(true);
+                },
+              },
+            );
           }
           void loadGuests();
+        } else if (msg.type === 'remote-relay') {
+          void loadRemoteRelay();
         } else if (msg.type === 'camera') {
           const name = msg.file?.name ?? '';
           toast(`📸 Ảnh mới chụp: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
@@ -475,7 +570,7 @@ export default function DesktopApp() {
       handle.close();
       wsRef.current = null;
     };
-  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteAudit, copyText, toast]);
+  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteRelay, loadRemoteAudit, copyText, toast]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -494,9 +589,10 @@ export default function DesktopApp() {
       clipSearchRef.current?.select();
     }
     if (activeTab === 'settings') {
+      void loadRemoteRelay();
       void loadRemoteAudit();
     }
-  }, [activeTab, loadRemoteAudit]);
+  }, [activeTab, loadRemoteRelay, loadRemoteAudit]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -576,6 +672,14 @@ export default function DesktopApp() {
   const activeGuestCount = useMemo(
     () => guestSessions.filter((s) => !s.revoked && s.expiresAt > now).length,
     [guestSessions, now],
+  );
+  const lanGuestPending = useMemo(
+    () => guestPending.filter((p) => !p.sessionId.startsWith('remote:')),
+    [guestPending],
+  );
+  const remotePending = useMemo(
+    () => guestPending.filter((p) => p.sessionId.startsWith('remote:')),
+    [guestPending],
   );
 
   useEffect(() => {
@@ -719,6 +823,78 @@ export default function DesktopApp() {
               <span>Gửi file từ iPhone và xem ngay trong <strong>Hộp thư PC</strong> bên dưới.</span>
             </li>
           </ol>
+
+          {settingsInfo?.mdns && (
+            <div className="mt-3.5 rounded-2xl border border-cyan-400/30 bg-cyan-500/[0.07] px-4 py-3 text-xs leading-relaxed text-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-cyan-100">
+                  📡 Mở nhanh trên iPhone không cần gõ IP
+                </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    settingsInfo.mdns.active
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                      : settingsInfo.mdns.enabled
+                        ? 'border-amber-400/40 bg-amber-500/15 text-amber-100'
+                        : 'border-white/15 bg-white/5 text-slate-300'
+                  }`}
+                >
+                  {settingsInfo.mdns.active
+                    ? '🟢 Đang phát .local'
+                    : settingsInfo.mdns.enabled
+                      ? '⚠️ Dự phòng IP LAN'
+                      : '⚪ Đã tắt .local'}
+                </span>
+              </div>
+              {settingsInfo.mdns.enabled ? (
+                settingsInfo.mdns.active ? (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-all font-mono text-sm font-semibold text-white">
+                        {settingsInfo.mdns.localUrl}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-300">
+                        Nhập địa chỉ này vào Safari iPhone cùng Wi-Fi nhà (hoặc dùng IP dự phòng{' '}
+                        <span className="font-mono">{settingsInfo.lanUrl}</span>).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(settingsInfo.mdns!.localUrl)}
+                      className="btn-soft shrink-0 !rounded-xl !px-3 text-xs"
+                    >
+                      📋 Sao chép
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-all font-mono text-sm font-semibold text-amber-100">
+                        {settingsInfo.lanUrl ?? settingsInfo.mdns.localUrl}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-amber-200">
+                        mDNS chưa phát được ({settingsInfo.mdns.error ?? 'lỗi multicast/cổng 5353'}) — hãy dùng mã QR hoặc địa chỉ IP LAN ở trên.
+                      </p>
+                    </div>
+                    {settingsInfo.lanUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void copyText(settingsInfo.lanUrl!)}
+                        className="btn-soft shrink-0 !rounded-xl !px-3 text-xs"
+                      >
+                        📋 Sao chép IP
+                      </button>
+                    )}
+                  </div>
+                )
+              ) : (
+                <p className="mt-1.5 text-xs text-slate-300">
+                  Đang tắt quảng bá tên <code>.local</code> trong Cài đặt nâng cao. Dùng mã QR hoặc địa chỉ IP{' '}
+                  <strong className="font-mono text-slate-100">{settingsInfo.lanUrl}</strong>.
+                </p>
+              )}
+            </div>
+          )}
 
           {lastPairedDevice && !pairing && (
             <div className="mt-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/12 px-4 py-3 text-sm text-emerald-100">
@@ -909,7 +1085,7 @@ export default function DesktopApp() {
                   <p className="text-sm font-bold text-slate-50">🎛️ Điều khiển PC bằng iPhone</p>
                   <p className="mt-0.5 text-xs text-slate-300">
                     {settingsInfo.settings.remoteEnabled
-                      ? 'Đang bật: iPhone đã ghép có thể di chuột, gõ chữ, chuyển slide và chỉnh loa.'
+                      ? 'Đang bật: iPhone đã ghép có thể di chuột, gõ chữ, chuyển slide, chỉnh loa, khóa hoặc tắt/khởi động lại PC (xác nhận 2 bước).'
                       : 'Mặc định tắt để bảo vệ máy. Bật lên khi bạn cần dùng iPhone điều khiển PC.'}
                   </p>
                 </div>
@@ -951,11 +1127,16 @@ export default function DesktopApp() {
             {
               id: 'guest',
               label: '🎟️ QR khách',
-              badge: guestPending.length > 0 ? `${guestPending.length} chờ` : activeGuestCount > 0 ? 'Đang mở' : undefined,
-              badgeWarn: guestPending.length > 0,
+              badge: lanGuestPending.length > 0 ? `${lanGuestPending.length} chờ` : activeGuestCount > 0 ? 'Đang mở' : undefined,
+              badgeWarn: lanGuestPending.length > 0,
             },
             { id: 'clip', label: '📋 Chép & dán', badge: undefined, badgeWarn: false },
-            { id: 'settings', label: '⚙️ Cài đặt', badge: undefined, badgeWarn: false },
+            {
+              id: 'settings',
+              label: '⚙️ Cài đặt',
+              badge: remotePending.length > 0 ? `${remotePending.length} chờ` : undefined,
+              badgeWarn: remotePending.length > 0,
+            },
           ] as { id: DesktopTab; label: string; badge?: string; badgeWarn: boolean }[]
         ).map((t) => {
           const active = activeTab === t.id;
@@ -965,7 +1146,12 @@ export default function DesktopApp() {
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => {
+                setActiveTab(t.id);
+                if (t.id === 'settings' && remotePending.length > 0) {
+                  setAdvancedSettingsOpen(true);
+                }
+              }}
               className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3 text-sm font-semibold transition ${
                 active
                   ? 'bg-gradient-to-r from-sky-500/85 to-fuchsia-500/80 text-white shadow-lg'
@@ -1040,7 +1226,7 @@ export default function DesktopApp() {
         <GuestAccessSection
           className="mt-5"
           sessions={guestSessions}
-          pending={guestPending}
+          pending={lanGuestPending}
           settings={settingsInfo?.settings ?? null}
           latestCreated={latestGuestCreated}
           now={now}
@@ -1204,7 +1390,7 @@ export default function DesktopApp() {
                 <label className="flex min-h-[56px] items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
                   <span>
                     <span className="block text-sm font-semibold text-slate-100">🎛️ Cho phép điều khiển PC bằng iPhone</span>
-                    <span className="block text-xs text-slate-300">Di chuột, gõ chữ, chuyển slide, chỉnh âm lượng và khóa màn hình (mặc định TẮT).</span>
+                    <span className="block text-xs text-slate-300">Di chuột, gõ chữ, chuyển slide, chỉnh âm lượng, khóa và tắt/khởi động lại PC (mặc định TẮT, xác nhận 2 bước cho thao tác nguy hiểm).</span>
                   </span>
                   <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
                     checked={settingsInfo.settings.remoteEnabled}
@@ -1213,17 +1399,115 @@ export default function DesktopApp() {
               </div>
 
               {/* Cài đặt nâng cao: gấp gọn mặc định */}
-              <details className="rounded-3xl border border-white/14 bg-white/[0.03] p-4 sm:p-5">
+              <details
+                open={advancedSettingsOpen}
+                onToggle={(e) => setAdvancedSettingsOpen(e.currentTarget.open)}
+                className="rounded-3xl border border-white/14 bg-white/[0.03] p-4 sm:p-5"
+              >
                 <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-base font-bold text-slate-100">
-                  <span>🛠️ Cài đặt nâng cao (Quy tắc Hộp thư, QR khách, HTTPS, Nhật ký &amp; Shortcuts)</span>
+                  <span>🛠️ Cài đặt nâng cao (mDNS .local, Gửi từ xa, Hộp thư, QR khách, HTTPS, Nhật ký &amp; Shortcuts)</span>
                   <span className="rounded-xl border border-white/15 bg-white/8 px-3 py-1 text-xs font-medium text-slate-200">
                     Mở / Thu gọn
                   </span>
                 </summary>
 
                 <div className="mt-5 space-y-6 border-t border-white/10 pt-5">
-                  {/* 1. Quy tắc Hộp thư PC chi tiết */}
+                  {/* 0. Tên miền .local (mDNS / Bonjour) */}
                   <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-cyan-200">📡 Địa chỉ .local (mDNS / DNS-SD)</h3>
+                      {settingsInfo.mdns && (
+                        <span
+                          className={`rounded-full border px-3 py-0.5 text-xs font-semibold ${
+                            settingsInfo.mdns.active
+                              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                              : settingsInfo.mdns.enabled
+                                ? 'border-amber-400/40 bg-amber-500/15 text-amber-100'
+                                : 'border-white/15 bg-white/5 text-slate-300'
+                          }`}
+                        >
+                          {settingsInfo.mdns.active
+                            ? `🟢 Đang phát ${settingsInfo.mdns.hostname}`
+                            : settingsInfo.mdns.enabled
+                              ? '⚠️ mDNS không phát được (dùng IP LAN)'
+                              : '⚪ Đang tắt'}
+                        </span>
+                      )}
+                    </div>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">
+                          Quảng bá tên máy .local trong Wi-Fi nhà (mặc định BẬT)
+                        </span>
+                        <span className="block text-xs leading-relaxed text-slate-300">
+                          Giúp iPhone mở AirBridge bằng địa chỉ{' '}
+                          <code className="text-slate-100">{settingsInfo.mdns?.localUrl ?? 'http://<ten-may>.local:8765'}</code>{' '}
+                          không cần gõ IP. Lưu ý riêng tư: tính năng này phát tên máy tính và cổng AirBridge trong mạng Wi-Fi hiện tại (không lộ file hay mã ghép nối) — hãy tắt nếu dùng Wi-Fi công cộng/dùng chung.
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-6 w-6 shrink-0 accent-cyan-400"
+                        checked={settingsInfo.settings.mdnsEnabled}
+                        onChange={(e) =>
+                          void patchSettings(
+                            { mdnsEnabled: e.target.checked },
+                            e.target.checked
+                              ? 'Đã bật quảng bá địa chỉ .local qua mDNS'
+                              : 'Đã tắt quảng bá .local — chỉ dùng IP LAN',
+                          )
+                        }
+                      />
+                    </label>
+                    {settingsInfo.mdns && (
+                      <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/40 p-3 text-xs leading-relaxed text-slate-300">
+                        {settingsInfo.mdns.active ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="break-all">
+                              Địa chỉ .local:{' '}
+                              <strong className="font-mono text-cyan-200">{settingsInfo.mdns.localUrl}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void copyText(settingsInfo.mdns!.localUrl)}
+                              className="btn-soft !rounded-xl !px-3 text-xs"
+                            >
+                              📋 Sao chép
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="break-all">
+                              Địa chỉ IP dự phòng:{' '}
+                              <strong className="font-mono text-amber-200">
+                                {settingsInfo.lanUrl ?? settingsInfo.mdns.localUrl}
+                              </strong>
+                            </span>
+                            {settingsInfo.lanUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void copyText(settingsInfo.lanUrl!)}
+                                className="btn-soft !rounded-xl !px-3 text-xs"
+                              >
+                                📋 Sao chép IP
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <p className="break-all text-slate-400">
+                          Dịch vụ DNS-SD: <code>{settingsInfo.mdns.serviceType}</code> · tên máy <code>{settingsInfo.mdns.hostname}</code> · phiên bản tự viết thuần Node (UDP 224.0.0.251:5353).
+                        </p>
+                        {settingsInfo.mdns.error && (
+                          <p className="text-amber-200">
+                            ⚠️ Lỗi mDNS: {settingsInfo.mdns.error}. AirBridge đang dùng địa chỉ IP LAN bình thường.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 1. Quy tắc Hộp thư PC chi tiết */}
+                  <div className="space-y-3 border-t border-white/10 pt-5">
                     <h3 className="text-sm font-bold text-cyan-200">📥 Quy tắc phân loại Hộp thư chi tiết</h3>
                     <label className="flex min-h-[48px] items-start justify-between gap-4">
                       <span>
@@ -1494,6 +1778,22 @@ export default function DesktopApp() {
                     </details>
                   </div>
 
+                  {/* 3b. Gửi từ xa (khác mạng — relay tự host E2EE) */}
+                  <RemoteRelaySection
+                    status={remoteRelayStatus}
+                    latestCreated={latestRemoteRelayCreated}
+                    pendingRemote={remotePending}
+                    now={now}
+                    busy={remoteRelayBusy}
+                    onSaveConfig={handleSaveRemoteRelayConfig}
+                    onCreateSession={handleCreateRemoteRelaySession}
+                    onCloseSession={handleCloseRemoteRelaySession}
+                    onApprovePending={handleApproveGuestPending}
+                    onRejectPending={handleRejectGuestPending}
+                    onCopyUrl={(url) => void copyText(url)}
+                    onRefresh={() => void loadRemoteRelay()}
+                  />
+
                   {/* 4. Nhật ký điều khiển PC (Audit log) */}
                   <div className="space-y-3 border-t border-white/10 pt-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1533,6 +1833,11 @@ export default function DesktopApp() {
                           <strong className="break-all text-slate-50">{settingsInfo.lanUrl}</strong>
                         ) : (
                           'IP Wi-Fi của máy tính, cổng 8765'
+                        )}
+                        {settingsInfo.localUrl && (
+                          <>
+                            {' '}hoặc <strong className="break-all text-cyan-200">{settingsInfo.localUrl}</strong>
+                          </>
                         )}
                       </li>
                     </ol>

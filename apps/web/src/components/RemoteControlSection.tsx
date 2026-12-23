@@ -5,6 +5,7 @@ import {
   toVietnameseError,
   type PlatformCapabilities,
   type RemoteCommand,
+  type RemoteResult,
   type RemoteSimpleAction,
   type RemoteSpecialKey,
 } from '../api';
@@ -20,6 +21,7 @@ interface RemoteControlSectionProps {
 }
 
 type RemoteSubTab = 'mouse' | 'keyboard' | 'media';
+type DangerConfirmAction = 'lock' | 'power-shutdown' | 'power-restart';
 
 const PRIMARY_KEYS: { key: RemoteSpecialKey; label: string }[] = [
   { key: 'Enter', label: '↵ Enter' },
@@ -76,7 +78,13 @@ export default function RemoteControlSection({
   const [textInput, setTextInput] = useState('');
   const [sendingText, setSendingText] = useState(false);
   const [showFnKeys, setShowFnKeys] = useState(false);
-  const [confirmLock, setConfirmLock] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<DangerConfirmAction | null>(null);
+  const [powerBusy, setPowerBusy] = useState(false);
+  const [scheduledPower, setScheduledPower] = useState<{
+    kind: 'shutdown' | 'restart';
+    endsAt: number;
+  } | null>(null);
+  const [powerCountdownSec, setPowerCountdownSec] = useState(0);
 
   const padRef = useRef<{
     pointerId: number;
@@ -100,10 +108,25 @@ export default function RemoteControlSection({
   }, [remoteEnabled]);
 
   useEffect(() => {
-    if (!confirmLock) return;
-    const t = setTimeout(() => setConfirmLock(false), 6000);
+    if (!confirmAction) return;
+    const t = setTimeout(() => setConfirmAction(null), 10_000);
     return () => clearTimeout(t);
-  }, [confirmLock]);
+  }, [confirmAction]);
+
+  useEffect(() => {
+    if (!scheduledPower) {
+      setPowerCountdownSec(0);
+      return;
+    }
+    const updateLeft = () => {
+      const left = Math.max(0, Math.ceil((scheduledPower.endsAt - Date.now()) / 1000));
+      setPowerCountdownSec(left);
+      if (left <= 0) setScheduledPower(null);
+    };
+    updateLeft();
+    const timer = setInterval(updateLeft, 1000);
+    return () => clearInterval(timer);
+  }, [scheduledPower]);
 
   useEffect(() => {
     return () => {
@@ -113,27 +136,66 @@ export default function RemoteControlSection({
   }, []);
 
   const sendCommand = useCallback(
-    async (cmd: RemoteCommand, successToast?: string): Promise<boolean> => {
+    async (cmd: RemoteCommand, successToast?: string): Promise<RemoteResult | null> => {
       try {
         const res = await api.remote(cmd);
         setError('');
         if (res.simulated) {
           setLastActionNote('Đã gửi lệnh (máy chủ Linux đang chạy chế độ thử nghiệm)');
+        } else if (res.note) {
+          setLastActionNote(res.note);
         } else {
           setLastActionNote('');
         }
-        if (successToast) onToast(successToast, 'ok');
-        return true;
+        if (successToast) onToast(res.note ?? successToast, 'ok');
+        return res;
       } catch (e) {
         if (isUnauthorizedError(e)) {
           onAuthLoss(toVietnameseError(e));
-          return false;
+          return null;
         }
         setError(toVietnameseError(e, 'Không gửi được lệnh điều khiển. Kiểm tra PC đã bật điều khiển từ xa chưa.'));
-        return false;
+        return null;
       }
     },
     [onAuthLoss, onToast],
+  );
+
+  const runPowerCommand = useCallback(
+    async (action: 'power-shutdown' | 'power-restart' | 'power-cancel-shutdown') => {
+      setConfirmAction(null);
+      setPowerBusy(true);
+      try {
+        const defaultMsg =
+          action === 'power-shutdown'
+            ? '⏻ Đã gửi lệnh tắt máy tính'
+            : action === 'power-restart'
+              ? '🔄 Đã gửi lệnh khởi động lại máy tính'
+              : '🛑 Đã hủy lịch tắt / khởi động lại máy tính';
+        const res = await sendCommand({ action }, defaultMsg);
+        if (res) {
+          if (action === 'power-cancel-shutdown') {
+            setScheduledPower(null);
+          } else {
+            // Chỉ hiện đếm ngược & nút Hủy khi máy chủ thực sự xác nhận lệnh hẹn giờ có thể hủy.
+            const actualDelaySec = res.delaySec ?? capabilities?.powerDelaySec ?? 0;
+            const actualCancellable =
+              res.cancellable !== undefined ? res.cancellable : capabilities?.powerCancel === true;
+            if (actualDelaySec > 0 && actualCancellable) {
+              setScheduledPower({
+                kind: action === 'power-restart' ? 'restart' : 'shutdown',
+                endsAt: Date.now() + actualDelaySec * 1000,
+              });
+            } else {
+              setScheduledPower(null);
+            }
+          }
+        }
+      } finally {
+        setPowerBusy(false);
+      }
+    },
+    [capabilities?.powerCancel, capabilities?.powerDelaySec, sendCommand],
   );
 
   const flushMove = useCallback(() => {
@@ -247,8 +309,8 @@ export default function RemoteControlSection({
     if (!textInput || sendingText) return;
     setSendingText(true);
     try {
-      const ok = await sendCommand({ action: 'keyboard-text', text: textInput });
-      if (ok) setTextInput('');
+      const res = await sendCommand({ action: 'keyboard-text', text: textInput });
+      if (res) setTextInput('');
     } finally {
       setSendingText(false);
     }
@@ -361,7 +423,7 @@ export default function RemoteControlSection({
             aria-selected={subTab === id}
             onClick={() => {
               setSubTab(id);
-              setConfirmLock(false);
+              setConfirmAction(null);
             }}
             className={`min-h-[44px] whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
               subTab === id
@@ -581,22 +643,48 @@ export default function RemoteControlSection({
 
           {/* Tách riêng xa nút thường + xác nhận 2 bước chống bấm nhầm */}
           <div className="mt-7 border-t border-white/12 pt-5">
-            <p className="mb-2 text-xs text-slate-300">Thao tác cần xác nhận (tránh bấm nhầm):</p>
-            {confirmLock ? (
-              <div className="rounded-2xl border border-amber-400/45 bg-amber-500/12 p-3.5">
+            <p className="mb-2.5 text-xs font-semibold text-slate-300">
+              🔒 Khóa &amp; Nguồn máy tính (xác nhận 2 bước, tránh bấm nhầm):
+            </p>
+
+            {scheduledPower && capabilities?.powerCancel !== false && (
+              <div
+                role="status"
+                className="mb-3 rounded-2xl border border-rose-400/55 bg-rose-500/15 p-3.5 text-sm text-rose-100"
+              >
+                <p className="font-bold">
+                  ⏳ PC đang hẹn {scheduledPower.kind === 'restart' ? 'khởi động lại' : 'tắt máy'}
+                  {powerCountdownSec > 0 ? ` (còn khoảng ${powerCountdownSec} giây)` : '…'}
+                </p>
+                <p className="mt-1 text-xs text-rose-100/90">
+                  Nếu còn tài liệu chưa lưu, bấm nút bên dưới ngay để hủy.
+                </p>
+                <button
+                  type="button"
+                  disabled={disabledControls || powerBusy}
+                  onClick={() => void runPowerCommand('power-cancel-shutdown')}
+                  className="btn-primary mt-3 min-h-[48px] w-full text-sm font-bold"
+                >
+                  🛑 Hủy tắt máy ngay
+                </button>
+              </div>
+            )}
+
+            {confirmAction === 'lock' && (
+              <div role="alertdialog" aria-label="Xác nhận khóa màn hình PC" className="mb-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 p-4">
                 <p className="text-sm font-semibold text-amber-100">
                   Khóa màn hình máy tính ngay bây giờ?
                 </p>
-                <p className="mt-1 text-xs text-amber-100/85">
-                  Bạn sẽ cần nhập mật khẩu Windows trên máy tính để mở lại.
+                <p className="mt-1 text-xs leading-relaxed text-amber-100/90">
+                  Bạn sẽ cần nhập mật khẩu trên máy tính để mở khóa lại.
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     disabled={disabledControls}
-                    className="btn-warn"
+                    className="btn-warn min-h-[44px]"
                     onClick={() => {
-                      setConfirmLock(false);
+                      setConfirmAction(null);
                       void sendCommand({ action: 'lock' }, '🔒 Đã khóa màn hình máy tính');
                     }}
                   >
@@ -604,29 +692,107 @@ export default function RemoteControlSection({
                   </button>
                   <button
                     type="button"
-                    className="btn-soft"
-                    onClick={() => setConfirmLock(false)}
+                    className="btn-soft min-h-[44px]"
+                    onClick={() => setConfirmAction(null)}
                   >
                     Hủy
                   </button>
                 </div>
               </div>
-            ) : (
+            )}
+
+            {(confirmAction === 'power-shutdown' || confirmAction === 'power-restart') && (
+              <div
+                role="alertdialog"
+                aria-label={confirmAction === 'power-shutdown' ? 'Xác nhận tắt máy tính' : 'Xác nhận khởi động lại máy tính'}
+                className="mb-3 rounded-2xl border border-rose-400/55 bg-rose-500/15 p-4"
+              >
+                <p className="text-sm font-bold text-rose-100">
+                  {confirmAction === 'power-shutdown'
+                    ? '⚠️ Xác nhận tắt nguồn máy tính từ xa?'
+                    : '⚠️ Xác nhận khởi động lại máy tính từ xa?'}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-rose-100/90">
+                  {capabilities?.powerDelaySec === 30
+                    ? `Máy tính Windows sẽ ${confirmAction === 'power-shutdown' ? 'tắt nguồn' : 'khởi động lại'} sau 30 giây. Mọi tài liệu chưa lưu trên PC có thể bị mất và kết nối AirBridge sẽ ngắt. Bạn có thể bấm Hủy tắt máy trong 30 giây đầu.`
+                    : capabilities?.powerDelaySec === 60
+                      ? `Máy tính Linux sẽ hẹn ${confirmAction === 'power-shutdown' ? 'tắt nguồn' : 'khởi động lại'} sau 1 phút qua lệnh shutdown (yêu cầu máy chủ có quyền hệ thống và lệnh shutdown; không tắt tức thì nếu thiếu lệnh này). Bạn có thể bấm Hủy tắt máy trong 1 phút đầu.`
+                      : `Máy tính sẽ ${confirmAction === 'power-shutdown' ? 'tắt nguồn' : 'khởi động lại'} ngay (không có đếm ngược/hủy tự động, nếu hệ thống cấp quyền). Mọi tài liệu chưa lưu có thể bị mất.`}
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={disabledControls || powerBusy}
+                    className="btn-danger min-h-[48px]"
+                    onClick={() => void runPowerCommand(confirmAction)}
+                  >
+                    {confirmAction === 'power-shutdown' ? '⏻ Xác nhận tắt máy' : '🔄 Xác nhận khởi động lại'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-soft min-h-[48px]"
+                    onClick={() => setConfirmAction(null)}
+                  >
+                    Hủy bỏ
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
               <button
                 type="button"
                 disabled={disabledControls}
-                className="btn-warn w-full"
-                onClick={() => setConfirmLock(true)}
+                className="btn-warn min-h-[48px] w-full"
+                onClick={() => setConfirmAction('lock')}
               >
                 🔒 Khóa màn hình PC
               </button>
-            )}
+
+              {capabilities?.powerControl === false ? (
+                <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-slate-400">
+                  Tắt / khởi động lại PC từ xa chưa được hỗ trợ trên hệ điều hành của máy chủ hiện tại.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={disabledControls || powerBusy}
+                      className="btn-danger min-h-[48px] text-sm"
+                      onClick={() => setConfirmAction('power-shutdown')}
+                    >
+                      ⏻ Tắt máy tính
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabledControls || powerBusy}
+                      className="btn-warn min-h-[48px] text-sm"
+                      onClick={() => setConfirmAction('power-restart')}
+                    >
+                      🔄 Khởi động lại
+                    </button>
+                  </div>
+
+                  {capabilities?.powerCancel !== false && (
+                    <button
+                      type="button"
+                      disabled={disabledControls || powerBusy}
+                      className="btn-soft min-h-[44px] w-full text-sm"
+                      onClick={() => void runPowerCommand('power-cancel-shutdown')}
+                    >
+                      🛑 Hủy tắt / khởi động lại PC
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       <p className="mt-5 text-xs leading-relaxed text-slate-400">
-        Chỉ hỗ trợ thao tác cơ bản, không lưu nội dung bạn gõ và không bật tắt/khởi động lại PC để tránh mất dữ liệu.
+        Chỉ hỗ trợ các thao tác cho phép sẵn (tuyệt đối không chạy lệnh tùy ý), không lưu nội dung bạn gõ. Lệnh tắt/khởi động lại PC yêu cầu xác nhận 2 bước và giới hạn 1 lần mỗi 60 giây.
       </p>
     </section>
   );

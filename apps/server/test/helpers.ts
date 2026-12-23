@@ -4,11 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import request from "supertest";
-import type { RemoteAction, RemoteCommand } from "@airbridge/shared";
+import type { RemoteAction, RemoteCommand, RemoteRelayLimits } from "@airbridge/shared";
 import { createApp } from "../src/app.js";
 import type { GuestRateLimitConfig } from "../src/guest.js";
 import type { LogStream } from "../src/logger.js";
-import type { ClipboardReadResult, PlatformAdapter, PlatformResult } from "../src/platform.js";
+import type {
+  ClipboardReadResult,
+  MdnsStartOptions,
+  MdnsStartResult,
+  PlatformAdapter,
+  PlatformResult,
+} from "../src/platform.js";
+import type { MdnsTransport } from "../src/mdns.js";
 import type { RemoteRateLimitConfig } from "../src/remote.js";
 
 export class FakeAdapter implements PlatformAdapter {
@@ -18,6 +25,9 @@ export class FakeAdapter implements PlatformAdapter {
   supportsOpenFolder = true;
   supportsRemote = true;
   remoteMode: "windows" | "mock" | "unsupported" = "windows";
+  supportsPowerControl = true;
+  supportsPowerCancel = true;
+  powerDelaySec = 30;
   systemClipboard = "";
   openedUrls: string[] = [];
   openedFiles: string[] = [];
@@ -27,6 +37,9 @@ export class FakeAdapter implements PlatformAdapter {
   failOpenUrl = false;
   failOpenFileUnsupported = false;
   failReadClipboardError: string | null = null;
+  remoteResultOverride: ((command: RemoteCommand) => PlatformResult | null) | null = null;
+  mdnsStartOverride: ((port: number, options?: MdnsStartOptions) => Promise<MdnsStartResult>) | null =
+    null;
 
   async readClipboard(): Promise<ClipboardReadResult> {
     if (this.failReadClipboardError) {
@@ -57,9 +70,14 @@ export class FakeAdapter implements PlatformAdapter {
   async remote(command: RemoteCommand): Promise<PlatformResult> {
     this.remoteActions.push(command.action);
     this.remoteCommands.push(command);
+    if (this.remoteResultOverride) {
+      const custom = this.remoteResultOverride(command);
+      if (custom) return custom;
+    }
     return { ok: true };
   }
-  async startMdns(): Promise<PlatformResult> {
+  async startMdns(port: number, options?: MdnsStartOptions): Promise<MdnsStartResult> {
+    if (this.mdnsStartOverride) return this.mdnsStartOverride(port, options);
     return { ok: false, unsupported: true, error: "fake: mDNS unsupported" };
   }
 }
@@ -86,6 +104,17 @@ export interface MakeAppOptions {
   resumableTtlMs?: number;
   https?: { key: string; cert: string };
   adapter?: PlatformAdapter;
+  autoStartMdns?: boolean;
+  mdnsHostname?: string;
+  mdnsProbeDelayMs?: number;
+  mdnsTransportFactory?: () => MdnsTransport;
+  mdnsGetIp?: () => string;
+  remoteRelayLimits?: Partial<RemoteRelayLimits> & {
+    minFreeDiskBytes?: number;
+    maxIdleKeepaliveMs?: number;
+    pingIntervalMs?: number;
+  };
+  remoteRelayTlsRejectUnauthorized?: boolean;
 }
 
 export async function makeApp(
@@ -112,6 +141,15 @@ export async function makeApp(
     ...(options.guestRateLimit ? { guestRateLimit: options.guestRateLimit } : {}),
     ...(options.resumableTtlMs !== undefined ? { resumableTtlMs: options.resumableTtlMs } : {}),
     ...(options.https ? { https: options.https } : {}),
+    ...(options.autoStartMdns !== undefined ? { autoStartMdns: options.autoStartMdns } : {}),
+    ...(options.mdnsHostname !== undefined ? { mdnsHostname: options.mdnsHostname } : {}),
+    ...(options.mdnsProbeDelayMs !== undefined ? { mdnsProbeDelayMs: options.mdnsProbeDelayMs } : {}),
+    ...(options.mdnsTransportFactory ? { mdnsTransportFactory: options.mdnsTransportFactory } : {}),
+    ...(options.mdnsGetIp ? { mdnsGetIp: options.mdnsGetIp } : {}),
+    ...(options.remoteRelayLimits ? { remoteRelayLimits: options.remoteRelayLimits } : {}),
+    ...(options.remoteRelayTlsRejectUnauthorized !== undefined
+      ? { remoteRelayTlsRejectUnauthorized: options.remoteRelayTlsRejectUnauthorized }
+      : {}),
   });
   await app.ready();
   return {

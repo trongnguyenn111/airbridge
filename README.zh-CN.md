@@ -8,7 +8,7 @@
 
 [English](README.md) | [Tiếng Việt](README.vi.md) | **中文**
 
-[配对网站](https://trongnguyenn111.github.io/airbridge/) · [下载 .exe (v1.0.1)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) · [快捷指令指南](shortcuts/README.md) · [架构](ARCHITECTURE.md) · [演示脚本](docs/DEMO.md) · [TikTok 脚本](docs/TIKTOK.md) · [安全](SECURITY.md)
+[配对网站](https://trongnguyenn111.github.io/airbridge/) · [下载 .exe (v1.3.0)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) · [远程发送页](https://trongnguyenn111.github.io/airbridge/remote.html) · [快捷指令指南](shortcuts/README.md) · [架构](ARCHITECTURE.md) · [跨网设计](docs/remote-access-design.md) · [演示脚本](docs/DEMO.md) · [TikTok 脚本](docs/TIKTOK.md) · [安全](SECURITY.md)
 
 [![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
 [![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
@@ -21,21 +21,39 @@
 
 </div>
 
-> **版本与真实状态说明：** GitHub 当前最新正式发布版本为 **v1.0.1**。当前代码库处于 **v1.3.0（未发布）**，包含 **v1.2.0**（智能电脑收件箱 + 远程控制电脑）与 **v1.3.0**（访客扫码传文件 + 断网续传与完整性校验 + 可选局域网 HTTPS + Windows 快捷操作 + 交互简化）两组里程碑。自动化检查目前在 Linux 上通过（**Vitest 86/86**、**真实 HTTP smoke 44/44**、**390px 与 1280px 无头 Chromium 布局实测**）；**真实 Windows 电脑、真实 iPhone、`.exe` 安装包与 GitHub Actions 尚未实机验证**（不宣称 100% 完成）。
+> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。自动化检查目前在 Linux 上全部通过（**Vitest 127/127**、**真实 HTTP smoke 50/50**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
 
-AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑**——无云服务器、无账号、
-无中转。扫描二维码配对一次后，即可双向传输原图与原始文件（断网自动续传并校验文件完整
-性），在智能收件箱自动归类整理，为朋友开启限时访客二维码免装 App 传文件，双向同步文字
-与链接，自动将 HEIC 转为 JPG，并在你主动开启后用 iPhone 控制电脑鼠标、键盘、演示文稿、
-音量或锁屏。
+AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑**——无云账号、无需公共中转。
+用 iPhone 相机扫码配对一次（或在 v1.4.0 中直接打开 `http://<电脑名>.local:8765`），即可双向传输
+原图与原始文件（断网自动续传并校验文件完整性），在智能收件箱自动归类整理，为朋友开启限时访客
+二维码免装 App 传文件，双向同步文字与链接，自动将 HEIC 转为 JPG，并在你主动开启后用 iPhone
+控制电脑鼠标、键盘、演示文稿、音量、锁屏或定时关机/重启。若需跨网络发送文件，v1.4.0（开发中）
+提供可选的**远程发送**功能，通过你**自行部署的 WebSocket 中继**进行端到端加密传输（P-256 ECDH + AES-256-GCM）。
 
-## 安装
+## 安装与上手（普通用户简明指南）
 
-| 平台 | 安装方式 | 状态 |
+### 1. Windows 电脑端（推荐 — v1.3.0 已于 2026-12-23 发布）
+- **安装版（最简单）：** 下载 [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（约 92.3 MB），双击按提示安装即可。
+- **便携版（免安装直接运行）：** 下载 [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（约 84.5 MB），双击即刻运行。
+- 启动 AirBridge 后会自动打开桌面页（`http://localhost:8765/desktop`）并**直接显示配对二维码**。
+
+### 2. iPhone 端（无需安装任何 App）
+- 确保 iPhone 与电脑连接在**同一个家庭 Wi-Fi** 下。
+- 打开 iPhone 自带**相机**扫描电脑屏幕上的二维码，点击弹窗链接在 **Safari** 中打开即可使用。
+- 可选：点击 **分享 → 添加到主屏幕**，像原生 App 一样使用。
+
+### 3. 跨网络 / 4G 外出发送（v1.4.0 开发中）
+- 在电脑端进入 `/desktop` → **设置 → 高级设置 → 远程发送（跨网络）** 并打开开关（默认**关闭**）。
+- **重要说明：** AirBridge **不提供免费公共中继服务器**，你需要自行运行私人中继（`node scripts/relay.mjs` 或可选的纯 `std` Rust 二进制 [`crates/airbridge-relay/`](crates/airbridge-relay/README.md)，置于 Caddy/Nginx/Cloudflare Tunnel 等 HTTPS/WSS 反向代理后，详见 [docs/remote-access-design.md](docs/remote-access-design.md)）。
+- 填写自托管 `wss://` 地址与注册密钥 `RELAY_REGISTER_TOKEN`，点击**生成远程发送二维码（10 分钟）**，用 iPhone 相机扫码即可端到端加密发送文件到电脑隔离待审区。
+
+### 从源码运行 v1.4.0（未发布）
+
+| 平台 | 安装 / 运行方式 | 状态 |
 |---|---|---|
-| Windows x64（已发布 v1.0.1） | 从 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.0.1) 下载 `AirBridge.Setup.1.0.1.exe`（安装版）或 `AirBridge-Portable-1.0.1.exe`（便携版） | 由 CI 在 `windows-latest` 上构建；尚未在真实 Windows 电脑上验证 |
-| 任意电脑（v1.3.0 源码，未发布） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 86/86 + smoke 44/44 + 390px Chromium 实测） |
-| iPhone | 无需安装 App：用 Safari 扫码后点 **分享 → 添加到主屏幕**（PWA） | 尚未在真实 iPhone 上验证 |
+| Windows x64（v1.3.0 已发布，2026-12-23） | 下载 [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（~92.3 MB）或 [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)（~84.5 MB） | 由 CI 在 `windows-latest` 构建；尚未在真实 Dell/Windows 实机验证 |
+| 任意电脑（v1.4.0 源码，未发布） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 127/127 + smoke 50/50 + Rust `cargo test` 26/26） |
+| iPhone | 无需装 App：同 Wi-Fi 下用相机扫码打开 Safari；跨网需配合自托管 WSS 中继 | 尚未在真实 iPhone 与真实 4G 环境实测 |
 
 ```bash
 git clone https://github.com/trongnguyenn111/airbridge.git
@@ -45,25 +63,27 @@ pnpm build
 pnpm start
 ```
 
-在电脑上打开 `http://localhost:8765/desktop`，点击创建配对二维码，用同一家庭 Wi-Fi 下的
-iPhone 相机扫码即可开始使用。
-
-## 核心新功能 3 步快速指南
+## 核心功能 3 步快速指南
 
 ### 📥 智能电脑收件箱（v1.2.0）
 1. **从 iPhone 发送：** 在 AirBridge 选择照片、视频、文档或文字/链接发到电脑。
 2. **自动归类查看：** 打开电脑或手机端的**收件箱**——文件自动分为 6 类（图片、视频、文档、音频、压缩包、其他），重复内容会标注提醒且绝不自动删除，可执行文件/脚本会标出警告并禁止直接运行。
 3. **一键处理：** 预览图片/文本、在电脑上安全打开文件或所在文件夹、复制/打开网页链接，或将笔记存为 `.txt`。详细子目录与规则折叠在**高级设置**中。
 
-### 🎛️ 用 iPhone 远程控制电脑（v1.2.0）
+### 🎛️ 用 iPhone 远程控制电脑与电源（v1.2.0 – v1.4.0）
 1. **在电脑上开启开关：** 在 `/desktop` 页面开启**远程控制电脑**开关（默认**关闭**以保证安全）。
 2. **在 iPhone 打开控制页：** 点底部导航栏的**控制**标签，按需切换**鼠标**、**打字**或**演示/音量**模式。
-3. **单手轻松操控：** 在触控区滑动移动指针、轻点左键、发送文字与特殊按键、翻页演示文稿、调节音量或锁屏（锁屏需二次确认防误触）。*Windows 真机调用尚未实测；Linux 下以模拟模式运行。*
+3. **单手安全操控：** 滑动移动指针、轻点左键、发送文字与特殊按键、翻页演示文稿、调节音量、锁屏，或定时**关机 / 重启电脑**（强制二次确认、附带**取消关机**按钮与每 60 秒 1 次严格限流）。*Windows 真机调用（鼠键与 `shutdown.exe`）尚未实测；Linux 下鼠键为模拟模式。*
 
 ### 🎟️ 访客扫码传文件（v1.3.0）
 1. **电脑开启限时二维码：** 在 `/desktop` → **访客二维码**标签选择时长（默认 **10 分钟**），点击开启。
 2. **访客扫码即传、免装 App：** 朋友用手机相机扫码进入极简黑底页面（`/guest`）即可发送文件或文字，完全无法查看你电脑上的文件、收件箱、剪贴板或远程控制。
 3. **机主审核接收或删除：** 默认访客文件先停留在待审区——点**批准进入收件箱**才会移入 `Downloads/AirBridge`，点**拒绝并删除**（二次确认）即彻底清除；随时可一键停用/吊销二维码。
+
+### 🌍 跨网络自托管 E2EE 中继发送（v1.4.0 — 开发中）
+1. **部署私人中继：** 在任意配置好 TLS（`wss://`）反向代理的服务器上运行 `RELAY_REGISTER_TOKEN=<密钥> node scripts/relay.mjs`（Node ≥ 20，零依赖）或可选的零外部 crate 纯 `std` Rust 二进制 [`crates/airbridge-relay/`](crates/airbridge-relay/README.md)（Linux 约 561 KiB，峰值 RSS 约 4.6–8.1 MiB）。
+2. **在电脑启用并生成二维码：** 进入 `/desktop` → **设置 → 高级设置 → 远程发送**，打开开关，保存 `wss://` 地址和注册密钥，生成 10 分钟有效的二维码。
+3. **iPhone 扫码发送，电脑审核接收：** 相机打开独立可信的 GitHub Pages 发送页（`docs/remote.html`），立即从地址栏清除 `#fragment` 密钥，通过 P-256 ECDH + AES-256-GCM 端到端加密按 256 KiB 分片发送。中继不提供 JS 且无法读取文件；文件校验 `manifestHash` 通过后停留在电脑隔离区等待机主批准或删除。
 
 <div align="center">
 <table>
@@ -74,73 +94,80 @@ iPhone 相机扫码即可开始使用。
 </table>
 </div>
 
-## v1.2.0 与 v1.3.0 新增内容（未发布）
+## v1.2.0 – v1.4.0 新增内容
 
-### v1.2.0 — 智能电脑收件箱与远程控制电脑（未发布）
-- 📥 **智能电脑收件箱** — 按扩展名 + MIME 自动归为 6 类（图片、视频、文档、音频、压缩包、其他）；可选在 `Downloads/AirBridge` 下按类别与/或日期（`YYYY-MM-DD`）建立子文件夹（默认平铺兼容旧路径）；流式 SHA-256 重复检测（仅标注不删除不覆盖）；可执行文件/脚本（`.exe`、`.msi`、`.bat`、`.cmd`、`.ps1`、`.sh`、`.js`、`.vbs`、`.scr`、`.jar` 等）清晰警告且禁止直接打开（`403`）；文本/链接操作卡（仅允许 `http`/`https`，支持保存 `.txt`）；支持无声调搜索。*技术债：暂不含截图 OCR。*
-- 🎛️ **用 iPhone 远程控制电脑** — 触控板（移动、轻点左键、右键、纵向滚动 `touch-action: none`）、远程键盘（≤500 字文本 + 白名单按键 `Enter`、`Backspace`、`Tab`、`Esc`、`Space`、方向键、`Home`/`End`/`PageUp`/`PageDown`、`F1`–`F12`）、演示翻页、音量/媒体与锁屏。**默认关闭**，严格白名单（绝不接受任意 shell 命令），仅限已配对设备，双桶限流，高级设置中可查看最小审计日志（不记录输入内容）。*技术债：暂未开启关机/重启。*
-- ⚡ **传输与稳定性升级** — 实时速率与 ETA、顺序上传队列（支持取消/重试与服务端自动清理残缺文件）、应用内图片与 ≤64 KB 文本安全预览（Bearer 请求头，令牌不进 URL）、浏览器本地 100 条传输历史、双向剪贴板快速粘贴与搜索、WebSocket 自动重连/设备在线状态/刷新恢复会话、桌面快捷键（`/` 或 `Ctrl+K`、`Esc`），以及 HEIC → JPG 可选保留原图。
+### v1.4.0 — 纯 Node mDNS `.local`、远程关机与自托管 E2EE 跨网中继（开发中，未发布）
+- 🌍 **跨网络自托管 E2EE 中继传文件（零新增依赖 — 架构由 Opus 5.5 Arena Router 评审）** — 零依赖 RFC 6455 独立中继（[`scripts/relay.mjs`](scripts/relay.mjs)）**绝不提供 HTML/JS**，要求 `RELAY_REGISTER_TOKEN`（禁止公开注册），并强制全局连接上限（`maxConnections=256`，与 `crates/airbridge-relay` 一致）与单 IP 上限（`maxConnectionsPerIp=32`）；电脑端默认关闭且仅主动出站连接（`apps/server/src/remote-relay.ts`、`remote-crypto.ts`、`ws-minimal.ts`），具备 `createSession`/`closeActiveSession` 互斥序列化、防部分写入循环 + 实写字节哈希，以及手机+电脑定期 `PING`/`PONG` 保活（选文件超 60 秒不掉线，真正弃用会话仍由空闲超时回收）；独立可信 GitHub Pages 发送页（[`docs/remote.html`](docs/remote.html)、[`docs/remote.js`](docs/remote.js)，无任何测试钩子）采用原生 WebCrypto（`P-256 ECDH` + 256-bit 二维码密钥 + `HKDF-SHA256` + 标准 transcript `HMAC-SHA256` 双向证明 + `AES-256-GCM` 64 位单调计数器、`0x00000000||counter` nonce 与会话/方向/计数器 AAD）；仅在有效 `PHONE_FIN` 后锁定二维码；256 KiB 分片（最多 8 片未 ACK + 背压）与 `manifestHash` 校验；单文件上限 512 MiB、空闲 60 秒、会话最长 2 小时；电脑以随机 UUID 写入隔离区待审（绝不开放经中继远程控制电脑）。详见 [docs/remote-access-design.md](docs/remote-access-design.md)。
+- 📡 **真 mDNS / DNS-SD `.local` 应答器（零依赖，`apps/server/src/mdns.ts`）** — 纯 Node UDP 组播（`224.0.0.251:5353`）广播 `<电脑名>.local` 与 `_airbridge._tcp.local`，带畸形报文防护、RFC 6762 探测与 `-2` 冲突重命名、应答限频、已知应答抑制（known-answer suppression）、仅限局域网/私网地址的 legacy unicast、退出时发送 `TTL=0` goodbye，以及绑定或组播发送 `EPERM` 失败时如实降级状态并回退局域网 IP；默认开启且可在**高级设置**关闭。
+- ⏻ **远程关机 / 重启电脑 + 取消关机（`platform.ts`、`remote.ts`、`RemoteControlSection.tsx`）** — 需 `remoteEnabled` 开启且已配对（未配对 `401`、访客 `403`），界面强制二次确认，固定白名单 `execFile` 参数（Linux 仅使用 1 分钟定时 `shutdown`，不回退立即执行的 `systemctl`），全局 1 次/60 秒限流（取消关机独立桶；因缺少权限或不支持导致的失败不消耗 60 秒配额），无敏感信息审计日志。
 
-### v1.3.0 — 访客扫码、续传与完整性校验、局域网安全、Windows 快捷集成与 UX（未发布）
-- 🎟️ **访客扫码传文件（`/guest`）** — 有效期 1–60 分钟（默认 **10 分钟**），32 字节随机令牌仅展示**一次**（磁盘仅存 SHA-256 哈希），支持立即吊销与过期失效（`410`），严格权限隔离（调用所有机主 API 与 WS 均返回 `403`）。安全默认限制（可在高级设置调整）：**50 MB/文件**、**200 MB/会话**、**10 文件/会话**、**10 次/分钟**限流，默认**隔离待审**（`guestAutoAccept: false`，先存于 `data/guest-quarantine/`，审核通过才移入主目录）。
-- 📤 **断网续传 + 文件完整性校验** — 分片断点续传（`/api/uploads/init|chunk|complete`），断网或刷新后按磁盘真实偏移续传；电脑 → 手机下载支持 `HEAD`/`ETag`/`Range`/`If-Range` 续传。端到端流式 SHA-256 校验（零依赖纯 JS 增量实现，普通 HTTP 局域网可用；客户端自动校验上限为**手机 256 MB**、**电脑 512 MB**，服务器端始终全量流式校验）。校验不匹配返回 `422`（绝不伪造成功），安全隔离至 `data/checksum-quarantine/` 且不自动删除。
-- 🔐 **可选本地局域网 HTTPS（默认关闭）** — 零新增依赖纯 Node 生成 ECDSA P-256 本地根 CA + 365 天 SAN 服务器证书（`apps/server/src/tls.ts`），开启后伴随端口 `8766`，可在**高级设置**下载 `airbridge-local-ca.crt` 并查看分步信任指引，详见 [docs/lan-https-design.md](docs/lan-https-design.md)。默认保持 HTTP（仅限可信家庭 Wi-Fi）；真实 iPhone 安装 CA **尚未实测**。
-- 🪟 **Windows 快捷操作** — `/desktop` 与 Electron 紧凑拖拽窗口（`?mode=drop`）支持拖拽**电脑 → iPhone 发送**（多设备可选目标，手机端弹出即时下载提示）；可选 HKCU 资源管理器右键菜单（无需管理员权限，仅 `win32` 生效、Linux 为 no-op，NSIS 卸载自动清理）。*尚未在真实 Windows 上验证。*
-- ✨ **界面简化与易用性打磨** — 新手 3 步即懂、每屏一个最清晰主操作、主界面使用日常易懂文案（技术细节与规则折叠进**高级设置**）、手机端底部单手拇指导航栏、显眼二维码倒计时、高风险操作（锁屏、吊销二维码、删除访客文件、打开可执行文件目录）均设二次确认防误触；已在无头 Chromium **390×844** 与 **1280×900** 实测（0px 横向溢出，所有按钮 ≥44px）。
+### v1.3.0 — 2026-12-23 已发布（访客扫码、续传与校验、局域网 HTTPS、Windows 快捷操作与 UX）
+- 🎟️ **访客扫码传文件（`/guest`）** — 1–60 分钟有效期（默认 10 分钟），32 字节随机令牌仅显示一次（磁盘仅存 SHA-256），权限严格隔离 `403`，默认待审隔离区（`data/guest-quarantine/`）。
+- 📤 **断网续传 + 完整性校验** — 分片续传与 `HEAD`/`ETag`/`Range`/`If-Range` 下载续传，端到端流式 SHA-256 校验（不匹配返回 `422` 并隔离不自动删除）。
+- 🔐 **可选本地局域网 HTTPS（默认关闭）** — 纯 Node ECDSA P-256 本地根 CA + 365 天 SAN 证书（`apps/server/src/tls.ts`），伴随端口 `8766`，详见 [docs/lan-https-design.md](docs/lan-https-design.md)。
+- 🪟 **Windows 快捷操作与界面简化** — 拖拽**电脑 → iPhone 发送**、Electron 紧凑拖拽窗（`?mode=drop`）、可选 HKCU 右键菜单，经无头 Chromium **390×844** 与 **1280×900** 验证。
 
-### v2.0 长期规划（设计债 — 尚未开发）
-- 🌍 **跨网络远程访问（4G/5G ↔ 家中电脑）：** 现仅作为诚实的设计文档记录于 [docs/remote-access-design.md](docs/remote-access-design.md)（分析 WebRTC/STUN/TURN/CGNAT，当前可配合个人 WireGuard/Tailscale VPN 使用），绝不做假 UI 或虚构中转服务。
-- 📡 **真 AWDL AirDrop：** 留待 v2.0 长期探索；AirBridge 1.2–1.3 基于标准家庭 Wi-Fi 运行。
+### v1.2.0 — 智能电脑收件箱与远程控制电脑（已含于 v1.3.0 发布版）
+- 📥 **智能电脑收件箱** — 6 类自动归类、可选子目录、SHA-256 重复提醒、可执行文件警告与禁开（`403`）、文本/链接卡、无声调搜索。
+- 🎛️ **用 iPhone 远程控制电脑** — 触控板、远程键盘、演示、音量与锁屏；默认关闭、严格白名单、双桶限流与最小审计日志。
+- ⚡ **传输与稳定性升级** — 实时速率与 ETA、队列取消/重试、图片/文本预览、100 条本地历史、双向剪贴板搜索、WS 自动重连与 HEIC → JPG。
+
+### 长期规划（技术债）
+- 🔄 **跨网中继断线续传**与真实 4G/CGNAT 实机验证（见 [docs/remote-access-design.md](docs/remote-access-design.md)）。
+- 📡 **真 AWDL AirDrop：** 留待 v2.0 长期探索，不做假功能。
 
 ## 客观对比（仅列出可验证事实）
 
-| 维度 | AirBridge（v1.3.0 未发布） | LocalSend | PairDrop | KDE Connect |
+| 维度 | AirBridge（v1.3.0 已发布 / v1.4.0 开发中） | LocalSend | PairDrop | KDE Connect |
 |---|---|---|---|---|
 | iPhone 是否需装 App | 不需要（Safari PWA + 可选快捷指令） | 需要（iOS App） | 不需要（浏览器） | 需要（iOS App） |
-| 网络范围 | 同家庭局域网（跨网络留待 v2.0：[docs/remote-access-design.md](docs/remote-access-design.md)，或通过自建 VPN） | 同局域网 | 同局域网 + 经信令/TURN 跨网络 | 同局域网 |
+| 网络范围 | 家庭局域网 + `.local` mDNS + 可选**自托管 E2EE 中继**（v1.4.0 开发中，无免费公共中继，见 [docs/remote-access-design.md](docs/remote-access-design.md)） | 同局域网 | 同局域网 + 经信令/TURN 跨网络 | 同局域网 |
 | 访客免配对扫码上传 | 支持（默认 10 分钟、权限隔离、默认待审队列） | 无专用隔离访客链接 | 支持（浏览器房间/配对链接） | 不支持（需配对） |
-| 智能电脑收件箱 | 支持（6 类归类、可选子目录、HEIC→JPG、去重与完整性校验、可执行文件警告、文本/链接卡） | 接收目录 / 快速保存 | 浏览器下载 | 接收目录、剪贴板、链接 |
-| 远程控制电脑 | 支持，默认关闭（触控板、键盘、演示、音量、锁屏；Windows 实机未测） | 不支持 | 不支持 | 支持（原生插件） |
+| 智能电脑收件箱 | 支持（6 类归类、可选子目录、HEIC→JPG、去重与校验、可执行文件警告、文本/链接卡） | 接收目录 / 快速保存 | 浏览器下载 | 接收目录、剪贴板、链接 |
+| 远程控制电脑 | 支持（仅限局域网、默认关闭；绝不经中继开放；Windows 实机未测） | 不支持 | 不支持 | 支持（原生插件） |
 | 开源许可证 | MIT（经 `heic-convert` 附带 LGPL-3.0 `libheif-js`，见 [NOTICE.md](NOTICE.md)） | MIT | GPL-3.0 | GPL-2.0 / GPL-3.0 |
 
 ## Windows 防火墙与 `.exe`
 
-- **Windows 防火墙：** 仅为*专用*网络（家庭 Wi-Fi）开放入站 TCP `8765`——以管理员权限 PowerShell 运行 [`scripts/allow-firewall.ps1`](scripts/allow-firewall.ps1)，或在首次启动提示时点允许。
-- **Windows 应用（`.exe`）：** 推送 `v*` 标签触发 `.github/workflows/release.yml` 在 `windows-latest` 构建 NSIS + 便携版 `.exe`。当前已发布 `.exe` 为 **v1.0.1**；v1.2.0/v1.3.0 尚未打标签或发布。
+- **Windows 防火墙：** 仅为*专用*网络（家庭 Wi-Fi）开放入站 TCP `8765`——以管理员权限运行 [`scripts/allow-firewall.ps1`](scripts/allow-firewall.ps1)，或在首次启动提示时点允许。
+- **Windows 应用（`.exe`）：** **v1.3.0**（2026-12-23）已在 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) 发布，提供 `AirBridge.Setup.1.3.0.exe`（~92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（~84.5 MB）。**v1.4.0** 仍在开发中，尚未打标签或发布。
 
-> ⚠️ **实话实说：** `.exe` 安装包、真实 Windows 上的远程控制/打开文件/资源管理器右键菜单/PowerShell 剪贴板、真实 iPhone 上的触控/快捷指令/本地 CA HTTPS 信任，以及 GitHub Actions CI/Release 均**尚未在真机上验证**。详见 [CHANGELOG.md](CHANGELOG.md)、[PROGRESS.md](PROGRESS.md)、[VERDICT.md](VERDICT.md) 与 [docs/DEMO.md](docs/DEMO.md)。
+> ⚠️ **实话实说：** 真实 **Dell/Windows** 电脑（`.exe`、`shutdown.exe`、mDNS UDP 5353/防火墙、远程控制、资源管理器右键菜单、PowerShell 剪贴板）、真实 **iPhone**（iOS Safari `.local`、触控、快捷指令、本地 CA HTTPS、`docs/remote.html`）以及经公网自托管 WSS 中继的真实 **4G/CGNAT** 传输**均尚未在真机上实测**。详见 [CHANGELOG.md](CHANGELOG.md)、[PROGRESS.md](PROGRESS.md)、[docs/remote-access-design.md](docs/remote-access-design.md)、[VERDICT.md](VERDICT.md) 与 [docs/DEMO.md](docs/DEMO.md)。
 
 ## 安全模型
 
-- 创建配对 PIN、吊销设备、修改设置：**仅限 localhost**（跨源 Origin 或 DNS rebinding 请求一律返回 `403`）；已配对设备也可自行取消配对。
-- 设备令牌与访客令牌均为 32 字节强随机数，磁盘仅存 SHA-256 哈希（原子写入，POSIX `0600`）；吊销即刻断开 WebSocket。
-- 访客二维码权限严格隔离（访问所有机主 API 与 WS 均返回 `403`），默认进入待审区并带单文件/会话/频率上限。
-- 远程控制**默认关闭**，仅接受严格白名单动作，绝不接受任意 shell 命令；系统调用均通过固定参数 `execFile` 执行。
-- ⚠️ 默认局域网流量为**未加密** HTTP，仅限可信家庭 Wi-Fi 使用，切勿将 `8765` 端口映射到互联网。可选本地 CA HTTPS（`8766` 端口，默认关闭）位于**高级设置**，详见 [docs/lan-https-design.md](docs/lan-https-design.md) 与 [SECURITY.md](SECURITY.md)。
+- 创建配对 PIN、吊销设备、修改设置与远程中继配置：**仅限 localhost**（跨源或 DNS rebinding 返回 `403`）。
+- 设备与访客令牌均为 32 字节随机数，磁盘仅存 SHA-256 哈希（POSIX `0600`）；中继注册密钥独立存于 `data/remote-relay-auth.json`（`0600`），绝不通过 API/WS/日志泄露。
+- 远程控制**默认关闭**且仅限局域网（绝不经中继开放），固定白名单 `execFile` 参数，电源操作 1 次/60 秒限流与二次确认。
+- 远程发送（跨网）**默认关闭**，使用不提供 HTML/JS 的自托管中继（`scripts/relay.mjs`）、独立 GitHub Pages 发送页（`docs/remote.html`）、P-256 ECDH + HKDF-SHA256 + AES-256-GCM（64 位计数器防重放/篡改）与强制隔离待审。
+- ⚠️ 默认局域网流量为**未加密** HTTP，仅限可信家庭 Wi-Fi，切勿将 `8765` 端口映射到互联网。详见 [docs/lan-https-design.md](docs/lan-https-design.md) 与 [SECURITY.md](SECURITY.md)。
 
 ## 架构与开发
 
 pnpm monorepo，全仓 TypeScript strict：
 
-| 包 | 作用 |
+| 包 / 组件 | 作用 |
 |---|---|
-| `apps/server` | Fastify + WebSocket + multipart + 静态 PWA（`8765`，可选 HTTPS `8766`）；`PlatformAdapter` |
+| `apps/server` | Fastify + WebSocket + multipart + 静态 PWA（`8765`，可选 HTTPS `8766`）；mDNS；E2EE 中继客户端；`PlatformAdapter` |
 | `apps/web` | React + Vite + Tailwind PWA：手机端 `/`、电脑端 `/desktop`、访客端 `/guest` |
 | `apps/desktop` | Electron 托盘 + 拖拽发送窗 + Windows 右键菜单（`win32` 守卫） |
 | `packages/shared` | 共享类型、设置结构、增量 SHA-256 |
+| `scripts/relay.mjs` | 零依赖自托管 WebSocket 中继服务器（RFC 6455，不提供 HTML/JS） |
+| `crates/airbridge-relay` | 可选纯 `std` Rust 中继（零外部 crate，Linux 二进制约 561 KiB，`cargo test` 26/26；需置于 TLS 反向代理后） |
+| `docs/remote.html` | 独立可信 GitHub Pages 远程发送页（原生 JS WebCrypto） |
 
 ```bash
 pnpm typecheck   # 全仓 tsc strict
 pnpm lint        # eslint
-pnpm test        # 构建 shared+server+web，运行 Vitest + Supertest + 真实 HTTP smoke
+pnpm test        # 构建 shared+server+web，运行 Vitest（127）+ 真实 HTTP smoke（50）
 pnpm build       # shared + server + web + desktop
 ```
 
-文档：[ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) · [PROGRESS.md](PROGRESS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [NOTICE.md](NOTICE.md) · [LICENSE](LICENSE)
+文档：[ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) · [PROGRESS.md](PROGRESS.md) · [docs/remote-access-design.md](docs/remote-access-design.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [NOTICE.md](NOTICE.md) · [LICENSE](LICENSE)
 
 ## 常见问题
 
-- **需要越狱或云账号吗？** 不需要。原装 iPhone，在家庭 Wi-Fi 内直连，无中转服务器。
-- **iPhone 连不上电脑？** 确认同一家庭 Wi-Fi、关闭 VPN，并在*专用*网络放行 Windows 防火墙 TCP `8765`（公共 Wi-Fi 通常开启客户端隔离）。
-- **HEIC 照片在 Windows 打不开？** AirBridge 默认自动额外生成 JPG 副本并保留原图（可在设置中开关）。
-- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试与 390px Chromium 检查已通过，真实 Windows / iPhone / `.exe` 仍待按 [docs/DEMO.md](docs/DEMO.md) 清单实测。
+- **需要越狱或云账号吗？** 不需要。原装 iPhone，无需安装 App，无云账号。
+- **跨网发送有免费公共中继吗？** 没有。项目不运营公共中继，需在个人 VPS 上自托管 `scripts/relay.mjs` 或 `crates/airbridge-relay` 并配置 HTTPS/WSS（或配合个人 WireGuard/Tailscale VPN）。
+- **家庭 Wi-Fi 下 iPhone 连不上电脑？** 确认同一家庭 Wi-Fi、关闭 VPN，并在*专用*网络放行 Windows 防火墙 TCP `8765`。
+- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 127/127、smoke 50/50、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。

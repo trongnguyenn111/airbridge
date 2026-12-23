@@ -1553,13 +1553,37 @@ export default function MobileApp() {
               {/* Phím tắt iPhone & thông số kỹ thuật gấp gọn trong Cài đặt nâng cao */}
               <details className="mt-5 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-slate-200">
                 <summary className="min-h-[36px] cursor-pointer font-semibold text-slate-100">
-                  ⚙️ Cài đặt nâng cao: Phím tắt iPhone (Shortcuts)
+                  ⚙️ Cài đặt nâng cao: Địa chỉ .local &amp; Phím tắt iPhone (Shortcuts)
                 </summary>
                 <div className="mt-3 space-y-3 text-sm leading-relaxed text-slate-300">
+                  {status?.mdns?.active && status?.localUrl ? (
+                    <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/[0.08] p-3 text-xs">
+                      <p className="font-semibold text-cyan-100">📡 Địa chỉ .local (không cần nhớ IP)</p>
+                      <p className="mt-1 break-all font-mono text-sm text-white">{status.localUrl}</p>
+                      <p className="mt-1 text-slate-300">
+                        Lưu địa chỉ này trên Safari để mở lại AirBridge ngay cả khi Wi-Fi nhà đổi IP máy tính.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-soft mt-2.5 w-full text-xs"
+                        onClick={() => void copyText(status.localUrl!)}
+                      >
+                        📋 Sao chép địa chỉ .local
+                      </button>
+                    </div>
+                  ) : status?.mdns?.enabled && status?.mdns?.error ? (
+                    <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-100">
+                      <p className="font-semibold">⚠️ Địa chỉ .local chưa hoạt động trên máy tính này</p>
+                      <p className="mt-1 text-amber-100/90">
+                        {status.mdns.error}. Hãy tiếp tục mở bằng địa chỉ IP LAN{' '}
+                        <span className="font-mono">{status.lanUrl ?? location.origin}</span>.
+                      </p>
+                    </div>
+                  ) : null}
                   <p>
                     Trên Safari iPhone, trình duyệt chặn tự đọc bộ nhớ tạm ở mạng nhà. Nếu muốn chạm mặt lưng máy (Back Tap) gửi/nhận tự động, bạn có thể cài Phím tắt theo hướng dẫn trong <strong>shortcuts/README.md</strong>.
                   </p>
-                  <p className="break-all text-xs text-slate-300">Địa chỉ máy tính: <strong className="text-slate-100">{location.origin}</strong></p>
+                  <p className="break-all text-xs text-slate-300">Địa chỉ máy tính hiện tại: <strong className="text-slate-100">{location.origin}</strong></p>
                   <button type="button" className="btn-soft w-full text-sm" onClick={() => void copyText(auth.token ?? '')}>
                     📋 Sao chép mã ghép nối cho Phím tắt
                   </button>

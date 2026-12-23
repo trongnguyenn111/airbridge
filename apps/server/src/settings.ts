@@ -1,6 +1,72 @@
 // Cài đặt AirBridge, lưu atomic tại data/settings.json (không commit data/).
 import path from "node:path";
-import type { AirBridgeSettings } from "@airbridge/shared";
+import { DEFAULT_REMOTE_SENDER_URL, type AirBridgeSettings } from "@airbridge/shared";
+
+function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "127.0.0.1" || h === "::1";
+}
+
+/** Validate địa chỉ relay tự host: bắt buộc wss:// (chỉ cho ws:// khi loopback 127.0.0.1/localhost). */
+export function validateRemoteRelayUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, url: "" };
+  // eslint-disable-next-line no-control-regex -- kiểm tra ký tự điều khiển trong URL
+  if (trimmed.length > 512 || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { ok: false, error: "Địa chỉ relay không hợp lệ" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Địa chỉ relay không đúng định dạng URL (vd: wss://relay.example.com/ws)" };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, error: "Địa chỉ relay thiếu tên máy chủ" };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Không đặt mật khẩu trực tiếp trong URL relay" };
+  }
+  if (parsed.hash) {
+    return { ok: false, error: "Địa chỉ relay không được chứa fragment (#)" };
+  }
+  if (parsed.protocol === "wss:") {
+    return { ok: true, url: parsed.toString() };
+  }
+  if (parsed.protocol === "ws:" && isLoopbackHostname(parsed.hostname)) {
+    return { ok: true, url: parsed.toString() };
+  }
+  return {
+    ok: false,
+    error: "Địa chỉ relay phải dùng wss:// (TLS) — chỉ cho phép ws:// trên localhost/127.0.0.1 để thử nghiệm cục bộ",
+  };
+}
+
+/** Validate URL trang gửi tin cậy (độc lập relay): bắt buộc https:// (không chứa fragment/credentials). */
+export function validateRemoteSenderUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, url: DEFAULT_REMOTE_SENDER_URL };
+  // eslint-disable-next-line no-control-regex -- kiểm tra ký tự điều khiển trong URL
+  if (trimmed.length > 512 || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { ok: false, error: "Địa chỉ trang gửi không hợp lệ" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Địa chỉ trang gửi không đúng định dạng HTTPS" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return {
+      ok: false,
+      error: "Trang gửi file từ xa bắt buộc chạy trên origin HTTPS tin cậy (độc lập relay)",
+    };
+  }
+  if (parsed.username || parsed.password || parsed.hash) {
+    return { ok: false, error: "Địa chỉ trang gửi không được chứa thông tin đăng nhập hoặc fragment (#)" };
+  }
+  return { ok: true, url: parsed.toString() };
+}
 
 export const DEFAULT_SETTINGS: AirBridgeSettings = {
   heicConvert: true,
@@ -18,6 +84,10 @@ export const DEFAULT_SETTINGS: AirBridgeSettings = {
   guestMaxTotalMb: 200, // tối đa 200 MB mỗi phiên khách
   guestMaxFiles: 10, // tối đa 10 file mỗi phiên khách
   httpsEnabled: false, // mặc định TẮT: HTTPS cục bộ cần tự tin cậy CA trên iPhone
+  mdnsEnabled: true, // mặc định BẬT: quảng bá <ten-may>.local qua mDNS trong Wi-Fi nhà (tắt được trong Cài đặt nâng cao)
+  remoteRelayEnabled: false, // mặc định TẮT: gửi file khác mạng cần relay tự host
+  remoteRelayUrl: "",
+  remoteRelaySenderUrl: DEFAULT_REMOTE_SENDER_URL,
 };
 
 const BOOLEAN_KEYS: readonly (
@@ -31,6 +101,8 @@ const BOOLEAN_KEYS: readonly (
   | "remoteEnabled"
   | "guestAutoAccept"
   | "httpsEnabled"
+  | "mdnsEnabled"
+  | "remoteRelayEnabled"
 )[] = [
   "heicConvert",
   "heicKeepOriginal",
@@ -42,6 +114,8 @@ const BOOLEAN_KEYS: readonly (
   "remoteEnabled",
   "guestAutoAccept",
   "httpsEnabled",
+  "mdnsEnabled",
+  "remoteRelayEnabled",
 ];
 
 type NumericSettingKey =
@@ -93,6 +167,14 @@ export function normalizeSettings(raw: unknown): AirBridgeSettings {
   }
   if (next.guestMaxTotalMb < next.guestMaxFileMb) {
     next.guestMaxTotalMb = next.guestMaxFileMb;
+  }
+  if (typeof obj.remoteRelayUrl === "string") {
+    const checked = validateRemoteRelayUrl(obj.remoteRelayUrl);
+    if (checked.ok) next.remoteRelayUrl = checked.url;
+  }
+  if (typeof obj.remoteRelaySenderUrl === "string") {
+    const checked = validateRemoteSenderUrl(obj.remoteRelaySenderUrl);
+    if (checked.ok) next.remoteRelaySenderUrl = checked.url;
   }
   return next;
 }
@@ -146,6 +228,22 @@ export function applySettingsPatch(
     }
     if (dir.includes("\u0000")) return { ok: false, error: "Thư mục nhận không hợp lệ" };
     next.downloadDir = dir;
+  }
+  if ("remoteRelayUrl" in obj) {
+    if (typeof obj.remoteRelayUrl !== "string") {
+      return { ok: false, error: "remoteRelayUrl phải là chuỗi" };
+    }
+    const checked = validateRemoteRelayUrl(obj.remoteRelayUrl);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    next.remoteRelayUrl = checked.url;
+  }
+  if ("remoteRelaySenderUrl" in obj) {
+    if (typeof obj.remoteRelaySenderUrl !== "string") {
+      return { ok: false, error: "remoteRelaySenderUrl phải là chuỗi" };
+    }
+    const checked = validateRemoteSenderUrl(obj.remoteRelaySenderUrl);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    next.remoteRelaySenderUrl = checked.url;
   }
   return { ok: true, settings: next };
 }

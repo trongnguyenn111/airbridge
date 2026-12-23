@@ -103,6 +103,20 @@ export interface PlatformCapabilities {
   remote: boolean;
   remoteMode: 'windows' | 'mock' | 'unsupported';
   clipboard: boolean;
+  powerControl?: boolean;
+  powerCancel?: boolean;
+  powerDelaySec?: number;
+}
+
+export interface MdnsStatus {
+  enabled: boolean;
+  active: boolean;
+  hostname: string;
+  localUrl: string;
+  httpsLocalUrl?: string;
+  serviceType: string;
+  serviceName: string;
+  error?: string;
 }
 
 export interface InboxItem {
@@ -111,7 +125,7 @@ export interface InboxItem {
   title: string;
   at: string;
   from: string;
-  source: 'upload' | 'camera' | 'clipboard' | 'open-link' | 'inbox' | 'shortcut' | 'guest' | 'desktop';
+  source: 'upload' | 'camera' | 'clipboard' | 'open-link' | 'inbox' | 'shortcut' | 'guest' | 'desktop' | 'remote';
   category?: InboxCategory;
   categoryLabel?: string;
   relativePath?: string;
@@ -146,7 +160,14 @@ export interface InboxResponse {
   settings: AirBridgeSettings;
 }
 
-export interface Status { paired: boolean; deviceName?: string; serverName?: string; lanUrl?: string }
+export interface Status {
+  paired: boolean;
+  deviceName?: string;
+  serverName?: string;
+  lanUrl?: string;
+  localUrl?: string;
+  mdns?: MdnsStatus;
+}
 export interface FileItem {
   name: string;
   size: number;
@@ -191,6 +212,75 @@ export interface AirBridgeSettings {
   guestMaxTotalMb: number;
   guestMaxFiles: number;
   httpsEnabled: boolean;
+  mdnsEnabled: boolean;
+  remoteRelayEnabled: boolean;
+  remoteRelayUrl: string;
+  remoteRelaySenderUrl: string;
+}
+
+export type RemoteRelaySessionState =
+  | 'idle'
+  | 'connecting'
+  | 'waiting_peer'
+  | 'handshaking'
+  | 'connected'
+  | 'receiving'
+  | 'completed'
+  | 'expired'
+  | 'closed'
+  | 'error';
+
+export interface RemoteRelayActiveFile {
+  name: string;
+  size: number;
+  receivedBytes: number;
+  receivedChunks: number;
+  totalChunks: number;
+}
+
+export interface RemoteRelaySessionInfo {
+  id: string;
+  room: string;
+  label: string;
+  state: RemoteRelaySessionState;
+  createdAt: string;
+  expiresAt: number;
+  ttlMs: number;
+  used: boolean;
+  relayUrl: string;
+  senderUrl: string;
+  receivedFiles: number;
+  receivedBytes: number;
+  currentFile?: RemoteRelayActiveFile;
+  lastError?: string;
+  connectedAt?: string;
+  closedAt?: string;
+}
+
+export interface RemoteRelaySessionCreated {
+  session: RemoteRelaySessionInfo;
+  remoteUrl: string;
+  qrDataUrl: string;
+}
+
+export interface RemoteRelayLimits {
+  maxFileBytes: number;
+  maxQuotaBytes: number;
+  chunkBytes: number;
+  maxInflight: number;
+  idleTimeoutMs: number;
+  maxSessionMs: number;
+  qrTtlMs: number;
+}
+
+export interface RemoteRelayStatus {
+  enabled: boolean;
+  relayUrl: string;
+  senderUrl: string;
+  hasRegisterToken: boolean;
+  activeSession: RemoteRelaySessionInfo | null;
+  recentSessions: RemoteRelaySessionInfo[];
+  limits: RemoteRelayLimits;
 }
 
 export interface GuestLimits {
@@ -279,7 +369,14 @@ export interface SettingsInfo {
   serverName?: string;
   devices?: number;
   lanUrl?: string;
+  localUrl?: string;
+  mdns?: MdnsStatus;
 }
+
+export type RemotePowerAction =
+  | 'power-shutdown'
+  | 'power-restart'
+  | 'power-cancel-shutdown';
 
 export type RemoteSimpleAction =
   | 'volume-up'
@@ -292,7 +389,8 @@ export type RemoteSimpleAction =
   | 'present-next'
   | 'mouse-click'
   | 'mouse-right-click'
-  | 'lock';
+  | 'lock'
+  | RemotePowerAction;
 
 export type RemoteAction =
   | RemoteSimpleAction
@@ -317,6 +415,8 @@ export type RemoteCommand =
 export interface RemoteResult {
   action: RemoteAction;
   simulated?: boolean;
+  delaySec?: number;
+  cancellable?: boolean;
   note?: string;
 }
 
@@ -332,6 +432,7 @@ export interface RemoteAuditEntry {
 export interface PairingCreate {
   pin: string; expiresAt?: string | number; ttlMs?: number;
   url?: string; pairUrl?: string; pairingUrl?: string; lanUrl?: string;
+  localUrl?: string; localPairUrl?: string;
 }
 export type WsEvent =
   | { type: 'pairing'; device?: { id?: string; name?: string } }
@@ -352,6 +453,10 @@ export type WsEvent =
       targetDeviceId?: string;
       targetDeviceName?: string;
       from?: string;
+    }
+  | {
+      type: 'remote-relay';
+      session?: RemoteRelaySessionInfo | null;
     };
 
 interface Envelope<T> { ok: boolean; data: T; error?: string; message?: string }
@@ -468,6 +573,29 @@ export const api = {
   tlsStatus: () => request<LocalTlsStatus>('/api/tls/status'),
   generateTlsCert: () => request<LocalTlsStatus>('/api/tls/generate', { method: 'POST', body: '{}' }),
   deleteTlsCert: () => request<LocalTlsStatus>('/api/tls/cert', { method: 'DELETE' }),
+  // ---- Gửi từ xa (khác mạng — relay tự host E2EE) ----
+  remoteRelayStatus: () => request<RemoteRelayStatus>('/api/remote-relay/status'),
+  updateRemoteRelayConfig: (payload: {
+    enabled?: boolean;
+    relayUrl?: string;
+    senderUrl?: string;
+    registerToken?: string;
+    clearRegisterToken?: boolean;
+  }) =>
+    request<RemoteRelayStatus>('/api/remote-relay/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  createRemoteRelaySession: (payload?: { label?: string; ttlMinutes?: number }) =>
+    request<RemoteRelaySessionCreated>('/api/remote-relay/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  closeRemoteRelaySession: () =>
+    request<{ closed: RemoteRelaySessionInfo | null; status: RemoteRelayStatus }>(
+      '/api/remote-relay/sessions',
+      { method: 'DELETE' },
+    ),
 };
 
 export interface FileTargetRef {

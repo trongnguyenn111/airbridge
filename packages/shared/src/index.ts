@@ -67,7 +67,8 @@ export type InboxItemSource =
   | "inbox"
   | "shortcut"
   | "guest"
-  | "desktop";
+  | "desktop"
+  | "remote";
 
 export type HeicStatus =
   | "original-kept"
@@ -123,6 +124,23 @@ export interface PlatformCapabilities {
   remote: boolean;
   remoteMode: "windows" | "mock" | "unsupported";
   clipboard: boolean;
+  /** Nền tảng có lệnh allowlist cố định để tắt/khởi động lại PC hay không. */
+  powerControl?: boolean;
+  /** Nền tảng có hỗ trợ nút Hủy tắt máy (shutdown /a trên Windows, shutdown -c trên Linux) hay không. */
+  powerCancel?: boolean;
+  /** Thời gian trễ dự kiến trước khi tắt/khởi động lại (giây), vd 30 trên Windows, 60 trên Linux. */
+  powerDelaySec?: number;
+}
+
+export interface MdnsStatus {
+  enabled: boolean;
+  active: boolean;
+  hostname: string;
+  localUrl: string;
+  httpsLocalUrl?: string;
+  serviceType: string;
+  serviceName: string;
+  error?: string;
 }
 
 export interface TransferItem {
@@ -192,7 +210,85 @@ export interface AirBridgeSettings {
   guestMaxFiles: number;
   /** Tùy chọn HTTPS mạng nhà dùng CA cục bộ (mặc định TẮT; cần tự tin cậy chứng chỉ trên iPhone). */
   httpsEnabled: boolean;
+  /** Quảng bá tên máy <ten-may>.local qua mDNS/DNS-SD trong Wi-Fi nhà (mặc định BẬT; tắt được trong Cài đặt nâng cao). */
+  mdnsEnabled: boolean;
+  /** Cho phép gửi file khác mạng qua relay WebSocket tự host mã hóa đầu-cuối (mặc định TẮT). */
+  remoteRelayEnabled: boolean;
+  /** Địa chỉ relay WebSocket tự host (wss://..., chỉ cho phép ws:// trên localhost/127.0.0.1 khi test cục bộ). */
+  remoteRelayUrl: string;
+  /** Origin HTTPS tin cậy độc lập relay phát trang gửi file (mặc định GitHub Pages docs/remote.html). */
+  remoteRelaySenderUrl: string;
 }
+
+export type RemoteRelaySessionState =
+  | "idle"
+  | "connecting"
+  | "waiting_peer"
+  | "handshaking"
+  | "connected"
+  | "receiving"
+  | "completed"
+  | "expired"
+  | "closed"
+  | "error";
+
+export interface RemoteRelayActiveFile {
+  name: string;
+  size: number;
+  receivedBytes: number;
+  receivedChunks: number;
+  totalChunks: number;
+}
+
+export interface RemoteRelaySessionInfo {
+  id: string;
+  room: string;
+  label: string;
+  state: RemoteRelaySessionState;
+  createdAt: string;
+  expiresAt: number;
+  ttlMs: number;
+  /** Chỉ đánh dấu true sau khi nhận PHONE_FIN hợp lệ (theo thiết kế chống đốt QR sớm). */
+  used: boolean;
+  relayUrl: string;
+  senderUrl: string;
+  receivedFiles: number;
+  receivedBytes: number;
+  currentFile?: RemoteRelayActiveFile;
+  lastError?: string;
+  connectedAt?: string;
+  closedAt?: string;
+}
+
+export interface RemoteRelaySessionCreated {
+  session: RemoteRelaySessionInfo;
+  /** Link trang gửi tin cậy chứa fragment bí mật (#v=1&r=...&m=...&e=...&pk=...&s=...) — chỉ hiển thị lúc tạo. */
+  remoteUrl: string;
+  qrDataUrl: string;
+}
+
+export interface RemoteRelayLimits {
+  maxFileBytes: number;
+  maxQuotaBytes: number;
+  chunkBytes: number;
+  maxInflight: number;
+  idleTimeoutMs: number;
+  maxSessionMs: number;
+  qrTtlMs: number;
+}
+
+export interface RemoteRelayStatus {
+  enabled: boolean;
+  relayUrl: string;
+  senderUrl: string;
+  hasRegisterToken: boolean;
+  activeSession: RemoteRelaySessionInfo | null;
+  recentSessions: RemoteRelaySessionInfo[];
+  limits: RemoteRelayLimits;
+}
+
+export const DEFAULT_REMOTE_SENDER_URL =
+  "https://trongnguyenn111.github.io/airbridge/remote.html";
 
 export interface GuestLimits {
   maxFileBytes: number;
@@ -292,6 +388,17 @@ export interface LocalTlsStatus {
   restartRequired?: boolean;
 }
 
+export type RemotePowerAction =
+  | "power-shutdown"
+  | "power-restart"
+  | "power-cancel-shutdown";
+
+export const REMOTE_POWER_ACTIONS: readonly RemotePowerAction[] = [
+  "power-shutdown",
+  "power-restart",
+  "power-cancel-shutdown",
+];
+
 export type RemoteSimpleAction =
   | "volume-up"
   | "volume-down"
@@ -303,7 +410,8 @@ export type RemoteSimpleAction =
   | "present-next"
   | "mouse-click"
   | "mouse-right-click"
-  | "lock";
+  | "lock"
+  | RemotePowerAction;
 
 export type RemoteAction =
   | RemoteSimpleAction
@@ -324,6 +432,7 @@ export const REMOTE_SIMPLE_ACTIONS: readonly RemoteSimpleAction[] = [
   "mouse-click",
   "mouse-right-click",
   "lock",
+  ...REMOTE_POWER_ACTIONS,
 ];
 
 export const REMOTE_ACTIONS: readonly RemoteAction[] = [
@@ -433,6 +542,10 @@ export type WsEvent =
       targetDeviceId?: string;
       targetDeviceName?: string;
       from: string;
+    }
+  | {
+      type: "remote-relay";
+      session: RemoteRelaySessionInfo | null;
     };
 
 export const AIRBRIDGE_HTTPS_PORT = 8766;
@@ -444,4 +557,4 @@ export interface ApiResponse<T = unknown> {
 }
 
 export const AIRBRIDGE_PORT = 8765;
-export const AIRBRIDGE_VERSION = "1.3.0";
+export const AIRBRIDGE_VERSION = "1.4.0";

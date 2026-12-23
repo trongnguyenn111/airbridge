@@ -62,5 +62,5 @@ AirBridge cung cấp tùy chọn bật/tắt **HTTPS mạng nhà dùng Local Roo
 ## 4. Kế hoạch kỹ thuật tiếp theo (chưa triển khai trong vòng này)
 
 1. **Tự phát hiện đổi IP LAN & tự xoay chứng chỉ leaf (giữ nguyên Local CA):** Khi `lanIp()` thay đổi hoặc chứng chỉ leaf còn < 30 ngày, chỉ ký lại `server-cert.pem` bằng `ca-key.pem` sẵn có để iPhone không phải cài lại hồ sơ CA.
-2. **mDNS tên miền `.local` ổn định (`<hostname>.local`):** Khi tích hợp được thư viện mDNS giấy phép MIT/Apache sạch và đo ổn định trên Windows (không phụ thuộc Bonjour Print Services bị thiếu), người dùng có thể mở `https://<pc-name>.local:8766` không sợ đổi IP DHCP.
+2. **mDNS tên miền `.local` ổn định (`<hostname>.local`):** Đã triển khai responder mDNS/DNS-SD thuần Node.js (0 dependency, `apps/server/src/mdns.ts`) từ v1.4.0 và đồng bộ SAN `<hostname>.local` đã chuẩn hóa trong `tls.ts` (`https://<pc-name>.local:8766`). Tuy nhiên độ ổn định phân giải `.local` trên **Windows thật** (tường lửa UDP 5353 / tương tác Bonjour) và **iPhone Safari thật** hiện **CHƯA ĐO** thực tế.
 3. **Thử nghiệm thực địa iPhone iOS 17/18/19 + Windows 11:** Kiểm chứng cài hồ sơ `.crt`, độ tương thích `NameConstraints` trên iOS, kiểm chứng Web Clipboard API và PWA Service Worker trong secure context HTTPS LAN.

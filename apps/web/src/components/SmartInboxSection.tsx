@@ -563,6 +563,11 @@ export default function SmartInboxSection({
                     🎟️ Khách gửi
                   </span>
                 )}
+                {item.source === 'remote' && (
+                  <span className="rounded-full border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-100">
+                    🌍 Gửi từ xa
+                  </span>
+                )}
                 {item.source === 'desktop' && (
                   <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-100">
                     💻 PC gửi sang{item.targetDeviceName ? ` ${item.targetDeviceName}` : ' iPhone'}

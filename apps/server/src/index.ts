@@ -33,16 +33,25 @@ const app = await createApp({
   logger: true,
   port: PORT,
   httpsPort: HTTPS_PORT,
+  autoStartMdns: true,
 });
 
-const mdns = await adapter.startMdns(PORT);
-if (!mdns.ok) {
-  app.log.info(`mDNS chưa bật (${mdns.error ?? "không hỗ trợ"}) — dùng địa chỉ IP LAN/QR để kết nối`);
+const mdnsStatus = app.airbridge.getMdnsStatus();
+if (mdnsStatus.active) {
+  app.log.info(
+    `mDNS đang quảng bá ${mdnsStatus.localUrl} (${mdnsStatus.serviceType}) — iPhone có thể mở bằng tên .local`,
+  );
+} else if (!mdnsStatus.enabled) {
+  app.log.info("mDNS đang tắt trong Cài đặt nâng cao — dùng địa chỉ IP LAN/QR để kết nối");
+} else {
+  app.log.warn(
+    `mDNS chưa bật được (${mdnsStatus.error ?? "không rõ lý do"}) — tiếp tục chạy bằng địa chỉ IP LAN/QR`,
+  );
 }
 
 await app.listen({ port: PORT, host: HOST });
 app.log.info(
-  `AirBridge chạy tại http://${lanIp()}:${PORT} (desktop: /desktop) — file nhận tại ${app.airbridge.getDownloadDir()}`,
+  `AirBridge chạy tại http://${lanIp()}:${PORT}${mdnsStatus.active ? ` hoặc ${mdnsStatus.localUrl}` : ""} (desktop: /desktop) — file nhận tại ${app.airbridge.getDownloadDir()}`,
 );
 
 // Tùy chọn HTTPS mạng nhà (mặc định TẮT): khi chủ PC chủ động bật, mở thêm cổng HTTPS đồng hành

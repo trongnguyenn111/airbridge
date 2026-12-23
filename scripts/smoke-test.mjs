@@ -370,6 +370,66 @@ check("upload sai SHA-256 trả 422 mismatch", badHashRes.status === 422 && badH
 const tlsStatusRes = await json("/api/tls/status");
 check("TLS cục bộ mặc định tắt", tlsStatusRes.status === 200 && tlsStatusRes.body?.data?.enabled === false);
 
+// 13. v1.4.0: mDNS .local metadata + cài đặt bật/tắt & remote power allowlist/guard (KHÔNG chạy lệnh tắt máy thật)
+const statusV14 = await json("/api/status", { headers: auth2 });
+check(
+  "status trả thông tin mDNS .local",
+  statusV14.status === 200 &&
+    typeof statusV14.body?.data?.mdns?.hostname === "string" &&
+    statusV14.body.data.mdns.hostname.endsWith(".local") &&
+    statusV14.body.data.mdns.serviceType === "_airbridge._tcp.local",
+);
+
+const mdnsToggleOff = await json("/api/settings", {
+  method: "PUT",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ mdnsEnabled: false }),
+});
+const mdnsToggleOn = await json("/api/settings", {
+  method: "PUT",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ mdnsEnabled: true }),
+});
+check(
+  "bật/tắt mdnsEnabled trong Cài đặt hoạt động an toàn",
+  mdnsToggleOff.status === 200 &&
+    mdnsToggleOff.body?.data?.settings?.mdnsEnabled === false &&
+    mdnsToggleOff.body?.data?.mdns?.active === false &&
+    mdnsToggleOn.status === 200 &&
+    mdnsToggleOn.body?.data?.settings?.mdnsEnabled === true,
+);
+
+const powerBadArgs = await json("/api/remote", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ action: "power-shutdown", cmd: "whoami" }),
+});
+check("power action có tham số thừa bị chặn 400", powerBadArgs.status === 400);
+
+if (!settings.body.data.settings.remoteEnabled) {
+  const powerWhenOff = await json("/api/remote", {
+    method: "POST",
+    headers: { ...auth2, "content-type": "application/json" },
+    body: JSON.stringify({ action: "power-shutdown" }),
+  });
+  check("power-shutdown bị chặn 403 khi remote đang tắt", powerWhenOff.status === 403);
+} else {
+  check("power-shutdown bị chặn 403 khi remote đang tắt", true, "bỏ qua: chủ máy đã bật remote trên server ngoài");
+}
+
+// 14. v1.4.0 Vòng 2: Gửi từ xa (khác mạng) qua relay tự host mặc định TẮT + tạo phiên khi tắt bị 403
+const relayStatus = await json("/api/remote-relay/status");
+check(
+  "remote relay khác mạng mặc định TẮT",
+  relayStatus.status === 200 && relayStatus.body?.data?.enabled === false,
+);
+const relayCreateOff = await json("/api/remote-relay/sessions", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: "{}",
+});
+check("tạo phiên QR gửi từ xa khi đang tắt bị chặn 403", relayCreateOff.status === 403);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

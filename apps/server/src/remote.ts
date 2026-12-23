@@ -7,6 +7,7 @@ import type {
   RemoteAction,
   RemoteAuditEntry,
   RemoteCommand,
+  RemotePowerAction,
   RemoteSimpleAction,
   RemoteSpecialKey,
 } from "@airbridge/shared";
@@ -15,6 +16,7 @@ import {
   REMOTE_MAX_DELTA,
   REMOTE_MAX_SCROLL,
   REMOTE_MAX_TEXT_LENGTH,
+  REMOTE_POWER_ACTIONS,
   REMOTE_SIMPLE_ACTIONS,
   REMOTE_SPECIAL_KEYS,
 } from "@airbridge/shared";
@@ -22,6 +24,15 @@ import {
 const SIMPLE_SET: ReadonlySet<string> = new Set(REMOTE_SIMPLE_ACTIONS);
 const ACTION_SET: ReadonlySet<string> = new Set(REMOTE_ACTIONS);
 const SPECIAL_KEY_SET: ReadonlySet<string> = new Set(REMOTE_SPECIAL_KEYS);
+const POWER_SET: ReadonlySet<string> = new Set(REMOTE_POWER_ACTIONS);
+
+export function isRemotePowerAction(action: RemoteAction): action is RemotePowerAction {
+  return POWER_SET.has(action);
+}
+
+export function isDestructivePowerAction(action: RemoteAction): boolean {
+  return action === "power-shutdown" || action === "power-restart";
+}
 
 // Chặn ký tự điều khiển nguy hiểm (NUL, ESC, BELL...) nhưng cho phép xuống dòng và Tab.
 // eslint-disable-next-line no-control-regex -- lọc ký tự điều khiển khỏi văn bản bàn phím
@@ -43,6 +54,14 @@ export function parseRemoteCommand(raw: unknown): RemoteParseResult {
   }
 
   if (SIMPLE_SET.has(action)) {
+    if (POWER_SET.has(action)) {
+      // Lệnh nguồn (tắt/khởi động lại/hủy tắt máy) TUYỆT ĐỐI không nhận thêm tham số nào từ client.
+      for (const key of Object.keys(obj)) {
+        if (key !== "action") {
+          return { ok: false, error: "Lệnh nguồn không chấp nhận tham số bổ sung từ thiết bị" };
+        }
+      }
+    }
     return { ok: true, command: { action: action as RemoteSimpleAction } };
   }
 
@@ -117,6 +136,12 @@ export interface RemoteRateLimitConfig {
   /** Giới hạn cho lệnh rời rạc (click, phím, media, trình chiếu, khóa máy). */
   actionMax: number;
   actionWindowMs: number;
+  /** Giới hạn chặt cho lệnh tắt/khởi động lại PC (mặc định 1 lần / 60 giây trên toàn máy). */
+  powerMax: number;
+  powerWindowMs: number;
+  /** Giới hạn riêng cho nút Hủy tắt máy (không bị kẹt ngay sau khi vừa hẹn tắt máy). */
+  powerCancelMax: number;
+  powerCancelWindowMs: number;
 }
 
 export const DEFAULT_REMOTE_RATE_LIMIT: RemoteRateLimitConfig = {
@@ -124,11 +149,20 @@ export const DEFAULT_REMOTE_RATE_LIMIT: RemoteRateLimitConfig = {
   pointerWindowMs: 1_000,
   actionMax: 20,
   actionWindowMs: 2_000,
+  powerMax: 1,
+  powerWindowMs: 60_000,
+  powerCancelMax: 5,
+  powerCancelWindowMs: 60_000,
 };
 
 export type RateLimitDecision =
-  | { allowed: true }
-  | { allowed: false; retryAfterMs: number };
+  | {
+      allowed: true;
+      bucket: "ptr" | "act" | "pwr" | "pwr-cancel";
+      key: string;
+      timestamp: number;
+    }
+  | { allowed: false; retryAfterMs: number; bucket: "ptr" | "act" | "pwr" | "pwr-cancel" };
 
 export class RemoteRateLimiter {
   private readonly cfg: RemoteRateLimitConfig;
@@ -139,10 +173,33 @@ export class RemoteRateLimiter {
   }
 
   check(deviceId: string, action: RemoteAction, now = Date.now()): RateLimitDecision {
-    const isPointer = action === "mouse-move" || action === "mouse-scroll";
-    const max = isPointer ? this.cfg.pointerMax : this.cfg.actionMax;
-    const windowMs = isPointer ? this.cfg.pointerWindowMs : this.cfg.actionWindowMs;
-    const key = `${deviceId}:${isPointer ? "ptr" : "act"}`;
+    let bucket: "ptr" | "act" | "pwr" | "pwr-cancel";
+    let max: number;
+    let windowMs: number;
+    let key: string;
+
+    if (action === "power-shutdown" || action === "power-restart") {
+      bucket = "pwr";
+      max = this.cfg.powerMax;
+      windowMs = this.cfg.powerWindowMs;
+      // Áp dụng toàn cục cho PC để nhiều thiết bị cũng không spam lệnh tắt/khởi động lại.
+      key = "__global__:pwr";
+    } else if (action === "power-cancel-shutdown") {
+      bucket = "pwr-cancel";
+      max = this.cfg.powerCancelMax;
+      windowMs = this.cfg.powerCancelWindowMs;
+      key = `${deviceId}:pwr-cancel`;
+    } else if (action === "mouse-move" || action === "mouse-scroll") {
+      bucket = "ptr";
+      max = this.cfg.pointerMax;
+      windowMs = this.cfg.pointerWindowMs;
+      key = `${deviceId}:ptr`;
+    } else {
+      bucket = "act";
+      max = this.cfg.actionMax;
+      windowMs = this.cfg.actionWindowMs;
+      key = `${deviceId}:act`;
+    }
 
     const list = this.buckets.get(key) ?? [];
     const cutoff = now - windowMs;
@@ -154,12 +211,23 @@ export class RemoteRateLimiter {
       const oldest = list[0] ?? now;
       const retryAfterMs = Math.max(50, oldest + windowMs - now);
       this.buckets.set(key, list);
-      return { allowed: false, retryAfterMs };
+      return { allowed: false, retryAfterMs, bucket };
     }
 
     list.push(now);
     this.buckets.set(key, list);
-    return { allowed: true };
+    return { allowed: true, bucket, key, timestamp: now };
+  }
+
+  /** Hoàn trả 1 lượt đã giữ chỗ (vd khi lệnh nguồn thất bại do thiếu quyền OS / không hỗ trợ). */
+  refund(key: string, timestamp: number): void {
+    const list = this.buckets.get(key);
+    if (!list) return;
+    const idx = list.lastIndexOf(timestamp);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      if (list.length === 0) this.buckets.delete(key);
+    }
   }
 }
 

@@ -1,0 +1,15 @@
+[package]
+name = "airbridge-relay"
+version = "1.4.0"
+edition = "2021"
+description = "Zero-dependency pure-std WebSocket relay for AirBridge E2EE remote file transfer"
+license = "MIT"
+
+[dependencies]
+# Intentionally empty: pure Rust std only, zero external crates.
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -3,12 +3,60 @@
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Mốc nào chưa đo
 trên Windows/iPhone thật đều ghi rõ.
 
-## [1.3.0] — Chưa phát hành (Unreleased)
+## [1.4.0] — Chưa phát hành (Unreleased)
 
-> **Trạng thái:** Đang ở working tree chưa commit/tag/phát hành (bản phát hành chính thức gần nhất trên GitHub là **v1.0.1**).
-> Kiểm thử tự động chạy trên Linux (**Vitest 86/86**, **smoke HTTP thật 44/44**, đo UI 390px + 1280px bằng Chromium headless);
-> **Windows thật, iPhone thật, file `.exe` và GitHub Actions thật vẫn chưa đo** (không khẳng định 100%).
-> Khác mạng Internet (P2P/TURN) và AirDrop thật (AWDL) để dành **kế hoạch 2.0** (chỉ có tài liệu thiết kế/nợ, không gắn tính năng giả).
+> **Trạng thái:** Đang phát triển trong working tree chưa commit/tag/phát hành (bản `.exe` đã phát hành chính thức trên GitHub Releases là **v1.3.0** ngày 23/12/2026).
+> Kiểm thử tự động chạy trên Linux (**Vitest 127/127**, **smoke HTTP thật 50/50**, **Rust relay `cargo test` 26/26**, **0 dependency mới**);
+> **Windows thật (Dell), iPhone thật (iOS Safari), mạng 4G/CGNAT thật và VPS relay WSS thật vẫn chưa đo** — gồm phân giải mDNS `.local` trên iOS Safari, thực thi `shutdown.exe` thật trên Windows và mở `docs/remote.html` trên iOS Safari thật qua 4G (không tuyên bố quá tay).
+>
+> *Credit:* Thiết kế kiến trúc & mật mã gửi file từ xa E2EE qua relay tự host được **Opus 5.5 (Arena Router)** review ($0,0265); mã nguồn vòng 2 và bản vá kiểm chứng độc lập triển khai bởi **Gemini 4 Neon XHigh**.
+
+### Added
+- **Vòng 2 — Gửi file khác mạng qua Relay WebSocket tự host mã hóa đầu-cuối (E2EE, 0 dependency mới)**:
+  - **Máy chủ relay độc lập tự host (`scripts/relay.mjs`)**: viết thuần Node.js (`node:http`/`https`/`crypto`, chuẩn RFC 6455, 0 dependency — chạy thẳng bằng `node scripts/relay.mjs` đặt sau Caddy/Nginx/Cloudflare TLS). Tuyệt đối **không phục vụ HTML/JavaScript** (chỉ WebSocket & `GET /health` JSON với `CSP: default-src 'none'`), bắt buộc credential `RELAY_REGISTER_TOKEN` khi PC `REGISTER` (không mở đăng ký công khai), áp trần tổng kết nối (`maxConnections=256`, khớp `max_sockets=256` của Rust relay `crates/airbridge-relay`, trả `503`) và trần theo IP (`maxConnectionsPerIp=32`, trả `429`) chống flood hello, giới hạn tốc độ `JOIN` sai theo IP & phòng (`4429`), giới hạn frame (`512 KiB`), hàng đợi/backpressure (`4 MiB` / 16 khung), tổng byte phiên (`560 MiB`), idle **60 giây**, tối đa **2 giờ**, không lưu file và không log nội dung/bí mật.
+  - **Mật mã đầu-cuối & client PC (`apps/server/src/remote-crypto.ts`, `ws-minimal.ts`, `remote-relay.ts`, `app.ts`, `settings.ts`)**:
+    - Mặc định **TẮT** (`remoteRelayEnabled: false`), chủ PC tự bật, nhập địa chỉ relay tự host (`wss://...`, chỉ cho `ws://` trên loopback test cục bộ) + `RELAY_REGISTER_TOKEN` (lưu riêng tại `data/remote-relay-auth.json` quyền `0600`, không trả về `/api/settings` hay WS/log). Toàn bộ API `/api/remote-relay/*` giới hạn **chỉ localhost** (`403` cho khách/máy ngoài). Không mở cổng LAN ra Internet và không cho điều khiển PC qua relay.
+    - Tuần tự hóa `createSession` / `closeActiveSession` bằng mutex hàng đợi (`sessionOpLock`) để nhiều yêu cầu tạo phiên đồng thời không bao giờ tạo phòng mồ côi trên relay.
+    - Mã QR trỏ về origin HTTPS tin cậy độc lập relay (`https://trongnguyenn111.github.io/airbridge/remote.html`) kèm `#fragment` gồm `v=1`, URL `wss://` relay, `room` 128-bit, hạn `expires` (10 phút), khóa công khai P-256 tạm thời của PC (raw 65 byte) và `secret` ngẫu nhiên 256-bit (relay không biết `secret`, không gửi LAN token).
+    - Bắt tay xác thực 2 chiều: `REGISTER`/`JOIN` → `HELLO(phonePub, phoneNonce)` → `PC_HELLO(pcNonce, pcProof)` → `PHONE_FIN(phoneProof)` → `READY` (mã hóa). `HKDF-SHA256` từ `ECDH(P-256) || qrSecret` với salt `SHA-256(transcript chuẩn)` tách riêng khóa proof & AEAD 2 hướng + `sessionId`. **Chỉ đánh dấu QR đã dùng & khóa phòng sau `PHONE_FIN` hợp lệ** (sai `PHONE_FIN` chỉ đuổi peer sai mà không đốt QR).
+    - Keepalive `PING`/`PONG` định kỳ hai đầu phone + PC (kèm `sendLock` tuần tự hóa bộ đếm AEAD phía PC): giữ phiên QR đã khóa không bị idle 60s cắt khi người dùng chọn ảnh/video >60s trên điện thoại, đồng thời vẫn giới hạn trần keepalive không truyền file (10 phút) và đóng phiên sau 60s nếu peer thật sự ngắt/im lặng.
+    - Truyền file mã hóa AES-256-GCM: `OPEN` → `ACCEPT(credit=8)` → `CHUNK(256 KiB)` → `ACK` → `FIN(manifestHash = SHA-256 dãy hash chunk)` → `DONE`/`ERROR`. Mỗi khung dùng counter 64-bit tăng nghiêm ngặt, nonce `0x00000000 || counter`, AAD gắn `sessionId + direction + counter`; sai counter hoặc tag lập tức đóng phiên và xóa file tạm.
+    - PC ghi file tạm bằng tên UUID ngẫu nhiên vào khu cách ly (`data/guest-quarantine/remote/`) qua vòng lặp ghi đủ chống partial write (`writeAllToHandle`) và chỉ băm SHA-256/manifest trên đúng lát byte đã ghi; kiểm tra hạn mức file (`512 MiB`), quota khu cách ly (`1 GiB`) & dung lượng trống đĩa, chỉ đưa vào hàng chờ chủ PC duyệt sau khi khớp `manifestHash` (duyệt vào Hộp thư gắn nhãn `source: "remote"`, không bao giờ tự mở file).
+  - **Trang gửi tin cậy trên GitHub Pages (`docs/remote.html`, `docs/remote.js`)**: vanilla JS + WebCrypto 0 dependency bản production sạch (không chứa hook test), CSP `script-src 'self'`, đọc `#fragment` rồi xóa ngay khỏi thanh địa chỉ (`history.replaceState`), tự gửi `PING`/`PONG` giữ phiên khi chọn file, chọn file gửi từng khối 256 KiB có backpressure, hiển thị tiến độ/tốc độ/lỗi tiếng Việt trung thực.
+  - **Giao diện Desktop (`apps/web/src/components/RemoteRelaySection.tsx`, `DesktopApp.tsx`, `SmartInboxSection.tsx`, `api.ts`)**: mục **Gửi từ xa (khác mạng — relay tự host E2EE)** trong **Cài đặt nâng cao** trên `/desktop` (công tắc bật/tắt, cấu hình relay & token, tạo QR 10 phút kèm đếm ngược, trạng thái phiên thời gian thực, danh sách file từ xa chờ duyệt và cảnh báo bảo mật tiếng Việt rõ ràng).
+- **Vòng 1 — mDNS / DNS-SD `.local` thuần Node — 0 dependency (`apps/server/src/mdns.ts`, `platform.ts`, `app.ts`, `index.ts`)**:
+  - Tự viết DNS wire-format parser/builder và responder mDNS/DNS-SD thuần Node.js (`node:dgram`, UDP multicast `224.0.0.251:5353`):
+    - Chuẩn hóa tên máy an toàn (`sanitizeMdnsHostLabel`: bỏ dấu tiếng Việt, lọc ký tự lạ, giới hạn ≤63 byte RFC 1123) thành `<ten-may>.local`.
+    - Quảng bá dịch vụ `_airbridge._tcp.local` (kèm `_services._dns-sd._udp.local`) với TXT `txtvers=1`, `version=1.4.0`, `port=<port>`, `path=/`.
+    - Trả lời query `A` cho `<ten-may>.local` (không phát `127.0.0.1`), `PTR` cho `_airbridge._tcp.local` (kèm `SRV`/`TXT`/`A` ở phần `additionals`), `SRV`/`TXT` cho instance, hỗ trợ `QU` unicast & legacy unicast (TTL ≤ 10s, **chỉ trả lời địa chỉ LAN/private** chống DNS amplification), rate-limit phản hồi (RFC 6762 §6 + trần unicast theo IP), known-answer suppression (RFC 6762 §7.1), và thăm dò probe + phát hiện xung đột tự đổi hậu tố `-2` an toàn.
+    - Phòng thủ gói malformed: giới hạn kích thước ≤ 9000 byte, chống vòng lặp/tràn buffer compression pointer, giới hạn tổng số bản ghi — không bao giờ làm crash server.
+    - Tắt sạch & trạng thái trung thực: gửi gói goodbye `TTL=0`, `dropMembership` và đóng socket khi tắt; lỗi bind cổng 5353 hoặc lỗi gửi UDP multicast (`EPERM`/`EACCES`/socket error) đều lập tức hạ `mdnsActive = false`, ghi nhận lỗi và tự rơi về IP LAN trên API/UI (không báo "đang phát" giả và không làm sập app).
+  - Bổ sung cài đặt `mdnsEnabled` (mặc định **BẬT** để mở nhanh trên iPhone; tắt/bật tức thì trong **Cài đặt nâng cao** trên `/desktop` kèm ghi chú rõ ràng về quyền riêng tư khi quảng bá tên máy trên Wi-Fi dùng chung).
+  - API `/api/status`, `/api/settings`, `/api/pairing/create`, `/api/guest/sessions` giữ nguyên toàn bộ trường cũ và bổ sung `localUrl` + đối tượng `mdns` (trạng thái bật/chạy/lỗi); `localAddresses()` và SAN chứng chỉ HTTPS cục bộ (`tls.ts`) đồng bộ hóa theo `<ten-may>.local` đã sanitize.
+  - Giao diện `/desktop` và `/` (Cài đặt nâng cao) hiển thị địa chỉ `http://<ten-may>.local:8765` kèm nút sao chép để người dùng mở trên iPhone không cần gõ IP, kèm địa chỉ IP LAN dự phòng.
+- **Tắt / khởi động lại PC từ xa + Hủy tắt máy trong Điều khiển PC (`platform.ts`, `remote.ts`, `app.ts`, `RemoteControlSection.tsx`)**:
+  - Bổ sung 3 lệnh allowlist cố định trong `@airbridge/shared`: `power-shutdown`, `power-restart`, `power-cancel-shutdown`.
+  - Bảo mật cứng: chỉ hoạt động khi `remoteEnabled` đã BẬT (mặc định TẮT → `403`) + thiết bị đã ghép (`401` nếu chưa ghép, `403` với token khách); từ chối `400` mọi tham số bổ sung hoặc lệnh shell tùy ý; thực thi qua `execFile` với mảng tham số cố định theo từng hệ điều hành:
+    - **Windows (`win32`)**: `shutdown.exe /s /t 30`, `shutdown.exe /r /t 30`, kèm nút hủy `shutdown.exe /a` (nhận diện mã lỗi 1116 khi chưa có lịch tắt).
+    - **Linux (`linux`)**: chỉ dùng `shutdown -h +1`, `shutdown -r +1`, kèm hủy `shutdown -c` (bỏ fallback `systemctl poweroff`/`reboot` tức thì để không tắt máy ngay không thể hủy trái với đếm ngược trên UI; trả `501 unsupported` trung thực khi thiếu lệnh `shutdown`).
+    - **macOS (`darwin`)**: `osascript` với tham số cố định cho tắt/khởi động lại (`delaySec: 0, cancellable: false`); hủy tắt máy trả `501 unsupported` trung thực.
+    - Trả lỗi trung thực khi nền tảng không hỗ trợ (`501`) hoặc thiếu quyền hệ thống (`403`).
+  - Rate limit chặt: tối đa **1 lần / 60 giây** trên toàn máy cho `power-shutdown` & `power-restart` (`429` + `Retry-After`), tách ngăn riêng cho `power-cancel-shutdown` để người dùng luôn hủy kịp nếu đổi ý, và **hoàn lượt (không tính)** nếu lệnh thất bại do thiếu quyền (`403`) hoặc không hỗ trợ (`501`). Audit log chỉ ghi thời gian/thiết bị/loại hành động, không lộ dữ liệu nhạy cảm.
+  - Giao diện `RemoteControlSection.tsx`: tách riêng nhóm Khóa & Nguồn PC, bắt buộc **xác nhận 2 bước** nêu rõ hậu quả (mất file chưa lưu, ngắt kết nối) cho Tắt máy / Khởi động lại, chỉ hiển thị banner đếm ngược & nút **Hủy tắt máy ngay** khi server trả về `delaySec > 0` và `cancellable: true` (mọi nút chạm ≥44px).
+- **Test v1.4.0**:
+  - Vòng 1 (`apps/server/test/v140.test.ts`): 13 test Vitest (sanitize hostname, codec DNS + compression pointer, fuzz malformed packets, responder transport giả, vòng đời `mdnsEnabled`, lỗi gửi multicast `EPERM` lúc khởi động & runtime hạ `mdnsActive=false`, probe/conflict đổi hậu tố `-2`/`-3`, rate-limit phản hồi + known-answer suppression + legacy unicast chỉ IP LAN/private, allowlist `execFile` tắt/khởi động lại/hủy trên win32/linux/darwin bằng mock runner, auth/guest/remote-off/injection/rate-limit 1/60s không tính lỗi thiếu quyền/audit log) + 4 mục smoke HTTP.
+  - Vòng 2 (`apps/server/test/v140-relay.test.ts`): 16 test Vitest (unit test P-256 ECDH/HKDF/HMAC/AES-256-GCM/replay/reorder/reflection/tamper/manifest/QR + xác minh `docs/remote.js` sạch không chứa hook test, unit test `writeAllToHandle` vòng lặp partial write & hash trên byte đã ghi, unit test relay `scripts/relay.mjs` không cấp JS/auth `REGISTER`/rate-limit `JOIN`/byte cap/CLI + trần tổng kết nối `maxConnections` & theo IP `maxConnectionsPerIp` chống flood hello, bảo mật API PC, mutex `createSession` đồng thời không tạo phòng mồ côi, `PING` định kỳ phone+PC giữ phiên qua `idleTimeoutMs` & vẫn đóng khi bỏ phiên, integration test thật `scripts/relay.mjs` + `apps/server` + chính `docs/remote.js` kiểm chứng zero-plaintext trên toàn bộ frame & log relay, QR hết hạn/không đốt QR khi sai `PHONE_FIN`/khóa sau `PHONE_FIN`, sai manifest/replay/tamper qua injection chỉ trong test xóa sạch file tạm, chặn lệnh ngoài truyền file + thông báo ngắt phiên, kết nối `wss://` TLS thật qua CA tự sinh, đo throughput cục bộ file **10 MiB** đạt **6,1 MiB/s** / 1648 ms khi chạy song song Vitest trên loopback Linux) + 2 mục smoke HTTP.
+  - Rust relay tùy chọn (`crates/airbridge-relay`): **26/26** `cargo test` (16 unit + 10 integration, 0 crate ngoài).
+  - Tổng cộng toàn repo: **Vitest 127/127**, **smoke HTTP thật 50/50**, **Rust `cargo test` 26/26**, **0 dependency mới**.
+
+---
+
+## [1.3.0] — 2026-12-23
+
+> **Trạng thái:** Đã phát hành chính thức trên GitHub Releases (`v1.3.0`, ngày **23/12/2026**) kèm bản Windows x64 `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB).
+> Kiểm thử tự động chạy trên Linux (**Vitest 98/98** tại mốc tag `v1.3.0` sau các bản vá ổn định stream/Winsock, **smoke HTTP thật 44/44**, đo UI 390px + 1280px bằng Chromium headless);
+> **Windows thật (Dell) và iPhone thật vẫn chưa đo trực tiếp** (không khẳng định 100%).
+> Khác mạng Internet (nay có prototype tự host ở v1.4.0 đang phát triển) và AirDrop thật (AWDL) không gắn tính năng giả trong v1.3.0.
 
 ### Added
 - **QR Khách gửi file (`apps/server/src/guest.ts`, `GuestApp.tsx`, `GuestAccessSection.tsx`)**:

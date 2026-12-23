@@ -1,26 +1,56 @@
 // PlatformAdapter: mọi thao tác hệ điều hành đi qua đây.
 // Windows: execFile với args cố định, dữ liệu động đi qua stdin, KHÔNG nội suy input người dùng vào shell.
-// Linux/macOS/dev: điều khiển từ xa dùng chế độ mock/no-op có ghi log tối thiểu (không log nội dung gõ)
-// để kiểm chứng logic/UI; mở file/thư mục kiểm tra môi trường đồ họa rõ ràng.
+// Linux/macOS/dev: điều khiển chuột/phím dùng chế độ mock/no-op có ghi log tối thiểu (không log nội dung gõ)
+// để kiểm chứng logic/UI; lệnh nguồn (tắt/khởi động lại/hủy) dùng bảng allowlist cố định theo platform qua execFile;
+// mDNS dùng responder thuần Node.js (apps/server/src/mdns.ts, 0 dependency).
 import { execFile } from "node:child_process";
 import type {
   PlatformCapabilities,
   RemoteAction,
   RemoteCommand,
+  RemotePowerAction,
   RemoteSpecialKey,
 } from "@airbridge/shared";
+import { MdnsResponder, type MdnsStateChange, type MdnsTransport } from "./mdns.js";
+import { isRemotePowerAction } from "./remote.js";
 
 export interface PlatformResult {
   ok: boolean;
   unsupported?: boolean;
-  /** true khi chạy ở chế độ mô phỏng (mock/no-op trên Linux/dev — không điều khiển OS thật). */
+  /** true khi hệ điều hành từ chối vì thiếu quyền thực thi lệnh (vd lệnh nguồn trên Linux/macOS). */
+  permissionDenied?: boolean;
+  /** true khi chạy ở chế độ mô phỏng (mock/no-op trên Linux/dev — không điều khiển chuột/phím OS thật). */
   simulated?: boolean;
+  /** Độ trễ thực tế của lệnh nguồn đã thực thi (giây); 0 = thực thi ngay, không có đếm ngược. */
+  delaySec?: number;
+  /** Lệnh nguồn vừa chạy có thể hủy được bằng power-cancel-shutdown hay không. */
+  cancellable?: boolean;
   note?: string;
   error?: string;
 }
 
 export interface ClipboardReadResult extends PlatformResult {
   text?: string;
+}
+
+export interface MdnsStartOptions {
+  hostname?: string;
+  version?: string;
+  getIp?: () => string;
+  allowLoopbackIp?: boolean;
+  announceDelayMs?: number;
+  probeDelayMs?: number;
+  transportFactory?: () => MdnsTransport;
+  membershipInterfaces?: string[];
+  onError?: (err: Error) => void;
+  onStateChange?: (state: MdnsStateChange) => void;
+}
+
+export interface MdnsStartResult extends PlatformResult {
+  hostname?: string;
+  serviceName?: string;
+  serviceType?: string;
+  stop?: () => Promise<void>;
 }
 
 export interface PlatformAdapter {
@@ -30,14 +60,17 @@ export interface PlatformAdapter {
   readonly supportsOpenFolder: boolean;
   readonly supportsRemote: boolean;
   readonly remoteMode: "windows" | "mock" | "unsupported";
+  readonly supportsPowerControl?: boolean;
+  readonly supportsPowerCancel?: boolean;
+  readonly powerDelaySec?: number | undefined;
   readClipboard(): Promise<ClipboardReadResult>;
   writeClipboard(text: string): Promise<PlatformResult>;
   openUrl(url: string): Promise<PlatformResult>;
   openFile(filePath: string): Promise<PlatformResult>;
   openFolder(dir: string): Promise<PlatformResult>;
   remote(command: RemoteCommand): Promise<PlatformResult>;
-  /** Quảng bá mDNS/Bonjour. Chưa có thư viện MIT phù hợp đã kiểm chứng nên stub rõ ràng. */
-  startMdns(port: number): Promise<PlatformResult>;
+  /** Quảng bá mDNS/DNS-SD thuần Node (<ten-may>.local + _airbridge._tcp.local). */
+  startMdns(port: number, options?: MdnsStartOptions): Promise<MdnsStartResult>;
 }
 
 export function getPlatformCapabilities(adapter: PlatformAdapter): PlatformCapabilities {
@@ -47,6 +80,13 @@ export function getPlatformCapabilities(adapter: PlatformAdapter): PlatformCapab
     remote: adapter.supportsRemote,
     remoteMode: adapter.remoteMode,
     clipboard: adapter.supportsClipboard,
+    ...(adapter.supportsPowerControl !== undefined
+      ? { powerControl: adapter.supportsPowerControl }
+      : {}),
+    ...(adapter.supportsPowerCancel !== undefined
+      ? { powerCancel: adapter.supportsPowerCancel }
+      : {}),
+    ...(adapter.powerDelaySec !== undefined ? { powerDelaySec: adapter.powerDelaySec } : {}),
   };
 }
 
@@ -54,10 +94,16 @@ function unsupported(what: string): PlatformResult {
   return { ok: false, unsupported: true, error: `${what} chưa được hỗ trợ trên nền tảng này` };
 }
 
-interface RunOptions {
+export interface RunOptions {
   input?: string;
   timeoutMs?: number;
 }
+
+export type ExecFileRunner = (
+  file: string,
+  args: string[],
+  options?: RunOptions,
+) => Promise<{ stdout: string }>;
 
 function run(file: string, args: string[], options: RunOptions = {}): Promise<{ stdout: string }> {
   return new Promise((resolve, reject) => {
@@ -74,6 +120,212 @@ function run(file: string, args: string[], options: RunOptions = {}): Promise<{ 
       child.stdin?.end(options.input, "utf8");
     }
   });
+}
+
+export interface PowerCommandSpec {
+  readonly file: string;
+  readonly args: readonly string[];
+  readonly delaySec: number;
+  readonly cancellable: boolean;
+}
+
+/**
+ * Bảng allowlist cố định các lệnh nguồn theo hệ điều hành.
+ * TUYỆT ĐỐI không nhận tham số từ client; mọi lệnh gọi qua execFile với mảng args bất biến.
+ * Trên Linux chỉ dùng lệnh `shutdown` hẹn giờ (+1 phút, hủy được bằng `shutdown -c`) — KHÔNG fallback
+ * sang `systemctl poweroff`/`reboot` tức thì để tránh tắt nguồn không thể hủy sai với đếm ngược trên UI.
+ */
+export function getPowerCommandSpec(
+  platform: string,
+  action: RemotePowerAction,
+): PowerCommandSpec | null {
+  if (platform === "win32") {
+    if (action === "power-shutdown") {
+      return { file: "shutdown.exe", args: ["/s", "/t", "30"], delaySec: 30, cancellable: true };
+    }
+    if (action === "power-restart") {
+      return { file: "shutdown.exe", args: ["/r", "/t", "30"], delaySec: 30, cancellable: true };
+    }
+    if (action === "power-cancel-shutdown") {
+      return { file: "shutdown.exe", args: ["/a"], delaySec: 0, cancellable: false };
+    }
+  }
+  if (platform === "linux") {
+    if (action === "power-shutdown") {
+      return {
+        file: "shutdown",
+        args: ["-h", "+1"],
+        delaySec: 60,
+        cancellable: true,
+      };
+    }
+    if (action === "power-restart") {
+      return {
+        file: "shutdown",
+        args: ["-r", "+1"],
+        delaySec: 60,
+        cancellable: true,
+      };
+    }
+    if (action === "power-cancel-shutdown") {
+      return { file: "shutdown", args: ["-c"], delaySec: 0, cancellable: false };
+    }
+  }
+  if (platform === "darwin") {
+    if (action === "power-shutdown") {
+      return {
+        file: "osascript",
+        args: ["-e", 'tell application "System Events" to shut down'],
+        delaySec: 0,
+        cancellable: false,
+      };
+    }
+    if (action === "power-restart") {
+      return {
+        file: "osascript",
+        args: ["-e", 'tell application "System Events" to restart'],
+        delaySec: 0,
+        cancellable: false,
+      };
+    }
+    // macOS không có lệnh chuẩn hủy tắt máy an toàn không cần root.
+    return null;
+  }
+  return null;
+}
+
+const PERMISSION_ERR_RE =
+  /permission denied|access is denied|access denied|must be root|super-user|not authorized|interactive authentication required|operation not permitted|not permitted|privilege/i;
+
+const NO_PENDING_SHUTDOWN_RE =
+  /no shutdown was in progress|no scheduled shutdown|unable to abort|1116/i;
+
+function extractErrorDetails(err: unknown): { code: string | number | undefined; message: string } {
+  const e = err as { code?: string | number; stderr?: string; message?: string } | null;
+  const code = e?.code;
+  const parts = [e?.message ?? "", typeof e?.stderr === "string" ? e.stderr : ""].filter(Boolean);
+  return { code, message: parts.join(" ") || String(err) };
+}
+
+/** Thực thi lệnh nguồn theo allowlist cố định qua execFile runner; trả lỗi trung thực khi không hỗ trợ/thiếu quyền. */
+export async function executePowerAction(
+  platform: string,
+  action: RemotePowerAction,
+  runner: ExecFileRunner = run,
+): Promise<PlatformResult> {
+  const spec = getPowerCommandSpec(platform, action);
+  if (!spec) {
+    const label =
+      action === "power-cancel-shutdown"
+        ? "Hủy tắt máy tính"
+        : action === "power-restart"
+          ? "Khởi động lại máy tính"
+          : "Tắt máy tính";
+    return unsupported(label);
+  }
+
+  try {
+    await runner(spec.file, [...spec.args], { timeoutMs: 10_000 });
+  } catch (err) {
+    const info = extractErrorDetails(err);
+    if (info.code === "ENOENT") {
+      return {
+        ok: false,
+        unsupported: true,
+        error:
+          platform === "linux"
+            ? "Hệ thống Linux không có lệnh shutdown hẹn giờ — không thực hiện tắt nguồn tức thì ngoài ý muốn"
+            : "Hệ thống không có lệnh nguồn được hỗ trợ để thực hiện thao tác này",
+      };
+    }
+    if (
+      info.code === "EACCES" ||
+      info.code === "EPERM" ||
+      PERMISSION_ERR_RE.test(info.message)
+    ) {
+      return {
+        ok: false,
+        permissionDenied: true,
+        error: "Không đủ quyền hệ thống để tắt/khởi động lại máy tính này",
+      };
+    }
+    if (
+      action === "power-cancel-shutdown" &&
+      (info.code === 1116 || NO_PENDING_SHUTDOWN_RE.test(info.message))
+    ) {
+      return {
+        ok: false,
+        error: "Hiện không có lịch tắt hoặc khởi động lại nào đang chờ để hủy",
+      };
+    }
+    return {
+      ok: false,
+      error:
+        action === "power-cancel-shutdown"
+          ? "Không hủy được lịch tắt máy tính trên hệ thống"
+          : "Không thực hiện được lệnh nguồn trên máy tính",
+    };
+  }
+
+  if (action === "power-cancel-shutdown") {
+    return {
+      ok: true,
+      delaySec: 0,
+      cancellable: false,
+      note: "Đã hủy lịch tắt / khởi động lại máy tính",
+    };
+  }
+  const verb = action === "power-restart" ? "khởi động lại" : "tắt";
+  if (spec.delaySec <= 0) {
+    return {
+      ok: true,
+      delaySec: 0,
+      cancellable: false,
+      note: `Đã gửi lệnh ${verb} máy tính`,
+    };
+  }
+  const delayLabel = spec.delaySec === 60 ? "1 phút" : `${spec.delaySec} giây`;
+  return {
+    ok: true,
+    delaySec: spec.delaySec,
+    cancellable: spec.cancellable,
+    note: `Đã hẹn ${verb} máy tính sau ${delayLabel}${spec.cancellable ? " — bấm Hủy tắt máy nếu đổi ý" : ""}`,
+  };
+}
+
+async function startNodeMdns(port: number, options: MdnsStartOptions = {}): Promise<MdnsStartResult> {
+  const responder = new MdnsResponder({
+    port,
+    ...(options.hostname !== undefined ? { hostname: options.hostname } : {}),
+    ...(options.version !== undefined ? { version: options.version } : {}),
+    ...(options.getIp ? { getIp: options.getIp } : {}),
+    ...(options.allowLoopbackIp !== undefined ? { allowLoopbackIp: options.allowLoopbackIp } : {}),
+    ...(options.announceDelayMs !== undefined ? { announceDelayMs: options.announceDelayMs } : {}),
+    ...(options.probeDelayMs !== undefined ? { probeDelayMs: options.probeDelayMs } : {}),
+    ...(options.transportFactory ? { transportFactory: options.transportFactory } : {}),
+    ...(options.membershipInterfaces !== undefined
+      ? { membershipInterfaces: options.membershipInterfaces }
+      : {}),
+    ...(options.onError ? { onError: options.onError } : {}),
+    ...(options.onStateChange ? { onStateChange: options.onStateChange } : {}),
+  });
+  const outcome = await responder.start();
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      hostname: outcome.hostname,
+      serviceName: outcome.serviceName,
+      serviceType: outcome.serviceType,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    };
+  }
+  return {
+    ok: true,
+    hostname: outcome.hostname,
+    serviceName: outcome.serviceName,
+    serviceType: outcome.serviceType,
+    stop: () => responder.stop(),
+  };
 }
 
 // Bảng mã Virtual-Key cố định cho hành động media/âm lượng/trình chiếu (không có nội suy chuỗi).
@@ -211,11 +463,19 @@ export class WindowsAdapter implements PlatformAdapter {
   readonly supportsOpenFolder = true;
   readonly supportsRemote = true;
   readonly remoteMode = "windows" as const;
+  readonly supportsPowerControl = true;
+  readonly supportsPowerCancel = true;
+  readonly powerDelaySec = 30;
+  private readonly runner: ExecFileRunner;
+
+  constructor(runner: ExecFileRunner = run) {
+    this.runner = runner;
+  }
 
   async readClipboard(): Promise<ClipboardReadResult> {
     try {
       // Ép UTF-8 ở stdout để dấu tiếng Việt không hỏng theo codepage mặc định.
-      const { stdout } = await run("powershell.exe", [
+      const { stdout } = await this.runner("powershell.exe", [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
@@ -234,7 +494,7 @@ export class WindowsAdapter implements PlatformAdapter {
     try {
       // Script cố định, nội dung đi qua stdin dạng UTF-8 (clip.exe dễ hỏng dấu
       // tiếng Việt theo codepage). Chưa đo trên Windows thật.
-      await run(
+      await this.runner(
         "powershell.exe",
         [
           "-NoProfile",
@@ -257,7 +517,7 @@ export class WindowsAdapter implements PlatformAdapter {
   async openUrl(url: string): Promise<PlatformResult> {
     // url đã được validate http/https ở tầng API; truyền dạng arg riêng, không qua shell.
     try {
-      await run("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
+      await this.runner("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
       return { ok: true };
     } catch (err) {
       return {
@@ -271,7 +531,7 @@ export class WindowsAdapter implements PlatformAdapter {
     // filePath đã được kiểm tra nằm trong thư mục AirBridge và không phải file thực thi/script.
     // Truyền qua explorer.exe như arg cố định (không qua cmd shell). Chưa đo Windows thật.
     try {
-      await run("explorer.exe", [filePath]);
+      await this.runner("explorer.exe", [filePath]);
       return { ok: true };
     } catch {
       // explorer.exe thường trả exit code 1 dù đã chuyển sang shell Windows thành công.
@@ -281,7 +541,7 @@ export class WindowsAdapter implements PlatformAdapter {
 
   async openFolder(dir: string): Promise<PlatformResult> {
     try {
-      await run("explorer.exe", [dir]);
+      await this.runner("explorer.exe", [dir]);
       return { ok: true };
     } catch {
       // explorer.exe thường trả exit code 1 dù đã mở thành công.
@@ -290,13 +550,16 @@ export class WindowsAdapter implements PlatformAdapter {
   }
 
   async remote(command: RemoteCommand): Promise<PlatformResult> {
+    if (isRemotePowerAction(command.action)) {
+      return executePowerAction(this.platform, command.action, this.runner);
+    }
     try {
       if (command.action === "lock") {
-        await run("rundll32.exe", ["user32.dll,LockWorkStation"]);
+        await this.runner("rundll32.exe", ["user32.dll,LockWorkStation"]);
         return { ok: true };
       }
       if (command.action === "mouse-move") {
-        await run(
+        await this.runner(
           "powershell.exe",
           ["-NoProfile", "-NonInteractive", "-Command", MOUSE_MOVE_SCRIPT],
           { input: `${Math.trunc(command.dx)},${Math.trunc(command.dy)}` },
@@ -304,7 +567,7 @@ export class WindowsAdapter implements PlatformAdapter {
         return { ok: true };
       }
       if (command.action === "mouse-click") {
-        await run("powershell.exe", [
+        await this.runner("powershell.exe", [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
@@ -313,7 +576,7 @@ export class WindowsAdapter implements PlatformAdapter {
         return { ok: true };
       }
       if (command.action === "mouse-right-click") {
-        await run("powershell.exe", [
+        await this.runner("powershell.exe", [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
@@ -322,7 +585,7 @@ export class WindowsAdapter implements PlatformAdapter {
         return { ok: true };
       }
       if (command.action === "mouse-scroll") {
-        await run(
+        await this.runner(
           "powershell.exe",
           ["-NoProfile", "-NonInteractive", "-Command", MOUSE_SCROLL_SCRIPT],
           { input: String(Math.trunc(command.dy)) },
@@ -330,7 +593,7 @@ export class WindowsAdapter implements PlatformAdapter {
         return { ok: true };
       }
       if (command.action === "keyboard-text") {
-        await run(
+        await this.runner(
           "powershell.exe",
           ["-NoProfile", "-NonInteractive", "-Command", KEYBOARD_TEXT_SCRIPT],
           { input: command.text },
@@ -339,7 +602,7 @@ export class WindowsAdapter implements PlatformAdapter {
       }
       if (command.action === "keyboard-key") {
         const vk = SPECIAL_KEY_VK_CODES[command.key];
-        await run("powershell.exe", [
+        await this.runner("powershell.exe", [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
@@ -349,7 +612,7 @@ export class WindowsAdapter implements PlatformAdapter {
       }
       const simpleVk = SIMPLE_VK_CODES[command.action];
       if (simpleVk !== undefined) {
-        await run("powershell.exe", [
+        await this.runner("powershell.exe", [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
@@ -366,14 +629,15 @@ export class WindowsAdapter implements PlatformAdapter {
     }
   }
 
-  async startMdns(): Promise<PlatformResult> {
-    return unsupported("mDNS/Bonjour");
+  async startMdns(port: number, options?: MdnsStartOptions): Promise<MdnsStartResult> {
+    return startNodeMdns(port, options);
   }
 }
 
 /**
- * Linux/macOS/CI: không crash; clipboard báo unsupported; điều khiển từ xa chạy chế độ mock/no-op
- * có ghi nhận loại lệnh (không log nội dung chữ gõ) để kiểm thử logic và UI.
+ * Linux/macOS/CI: không crash; clipboard báo unsupported; chuột/phím chạy chế độ mock/no-op
+ * có ghi nhận loại lệnh (không log nội dung chữ gõ); lệnh nguồn dùng allowlist cố định qua execFile
+ * và trả lỗi trung thực khi không hỗ trợ/thiếu quyền.
  */
 export class PosixAdapter implements PlatformAdapter {
   readonly platform: string;
@@ -382,14 +646,23 @@ export class PosixAdapter implements PlatformAdapter {
   readonly supportsOpenFolder: boolean;
   readonly supportsRemote = true;
   readonly remoteMode = "mock" as const;
+  readonly supportsPowerControl: boolean;
+  readonly supportsPowerCancel: boolean;
+  readonly powerDelaySec: number | undefined;
   readonly mockRemoteLog: { at: string; action: RemoteAction }[] = [];
+  private readonly runner: ExecFileRunner;
 
-  constructor(platform: string = process.platform) {
+  constructor(platform: string = process.platform, runner: ExecFileRunner = run) {
     this.platform = platform;
+    this.runner = runner;
     const hasGui =
       platform === "darwin" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
     this.supportsOpenFile = hasGui;
     this.supportsOpenFolder = hasGui;
+    const shutdownSpec = getPowerCommandSpec(platform, "power-shutdown");
+    this.supportsPowerControl = shutdownSpec !== null;
+    this.supportsPowerCancel = getPowerCommandSpec(platform, "power-cancel-shutdown") !== null;
+    this.powerDelaySec = shutdownSpec?.delaySec;
   }
 
   async readClipboard(): Promise<ClipboardReadResult> {
@@ -404,7 +677,7 @@ export class PosixAdapter implements PlatformAdapter {
     if (!this.supportsOpenFile) return unsupported("Mở link trên máy chủ");
     const opener = this.platform === "darwin" ? "open" : "xdg-open";
     try {
-      await run(opener, [url], { timeoutMs: 5_000 });
+      await this.runner(opener, [url], { timeoutMs: 5_000 });
       return { ok: true };
     } catch {
       return unsupported("Mở link trên máy chủ");
@@ -415,7 +688,7 @@ export class PosixAdapter implements PlatformAdapter {
     if (!this.supportsOpenFile) return unsupported("Mở file trên máy chủ");
     const opener = this.platform === "darwin" ? "open" : "xdg-open";
     try {
-      await run(opener, [filePath], { timeoutMs: 5_000 });
+      await this.runner(opener, [filePath], { timeoutMs: 5_000 });
       return { ok: true };
     } catch {
       return unsupported("Mở file trên máy chủ");
@@ -426,7 +699,7 @@ export class PosixAdapter implements PlatformAdapter {
     if (!this.supportsOpenFolder) return unsupported("Mở thư mục trên máy chủ");
     const opener = this.platform === "darwin" ? "open" : "xdg-open";
     try {
-      await run(opener, [dir], { timeoutMs: 5_000 });
+      await this.runner(opener, [dir], { timeoutMs: 5_000 });
       return { ok: true };
     } catch {
       return unsupported("Mở thư mục trên máy chủ");
@@ -434,7 +707,10 @@ export class PosixAdapter implements PlatformAdapter {
   }
 
   async remote(command: RemoteCommand): Promise<PlatformResult> {
-    // Mock/no-op trên Linux/dev: chỉ lưu loại hành động, tuyệt đối không lưu nội dung chữ gõ.
+    if (isRemotePowerAction(command.action)) {
+      return executePowerAction(this.platform, command.action, this.runner);
+    }
+    // Mock/no-op cho chuột/phím/media trên Linux/dev: chỉ lưu loại hành động, tuyệt đối không lưu nội dung chữ gõ.
     this.mockRemoteLog.push({ at: new Date().toISOString(), action: command.action });
     if (this.mockRemoteLog.length > 200) {
       this.mockRemoteLog.splice(0, this.mockRemoteLog.length - 200);
@@ -442,12 +718,12 @@ export class PosixAdapter implements PlatformAdapter {
     return {
       ok: true,
       simulated: true,
-      note: "Chế độ mô phỏng (Linux/dev no-op) — điều khiển OS thật chỉ chạy trên Windows",
+      note: "Chế độ mô phỏng (Linux/dev no-op) — điều khiển chuột/phím OS thật chỉ chạy trên Windows",
     };
   }
 
-  async startMdns(): Promise<PlatformResult> {
-    return unsupported("mDNS/Bonjour");
+  async startMdns(port: number, options?: MdnsStartOptions): Promise<MdnsStartResult> {
+    return startNodeMdns(port, options);
   }
 }
 
