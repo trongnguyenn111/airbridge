@@ -13,6 +13,10 @@ import {
 } from '../history';
 import { DEFAULT_PIN_TTL_MS, getPairingCountdown } from '../pairing';
 import { matchDesktopShortcut } from '../shortcuts';
+import {
+  FORCED_OFF_LABELS, parseSettingsBackupText, sensitiveEnabledInBackup,
+  settingsBackupFilename, summarizeSettingsBackup, type SettingsBackupEnvelope,
+} from '../settings-backup';
 import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import DesktopSendSection from './DesktopSendSection';
@@ -88,6 +92,12 @@ export default function DesktopApp() {
   const [latestRemoteRelayCreated, setLatestRemoteRelayCreated] =
     useState<RemoteRelaySessionCreated | null>(null);
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false);
+  const [settingsBackupBusy, setSettingsBackupBusy] = useState(false);
+  const [pendingSettingsImport, setPendingSettingsImport] = useState<{
+    fileName: string;
+    envelope: SettingsBackupEnvelope;
+  } | null>(null);
+  const settingsImportInputRef = useRef<HTMLInputElement>(null);
   const [remoteAudit, setRemoteAudit] = useState<RemoteAuditEntry[]>([]);
   const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
 
@@ -338,6 +348,65 @@ export default function DesktopApp() {
       toast(toVietnameseError(e, 'Không lưu được cài đặt'), 'error');
       void loadSettings(true);
     }
+  }
+
+  async function handleExportSettings() {
+    setSettingsBackupBusy(true);
+    try {
+      const backup = await api.exportSettings();
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = settingsBackupFilename();
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('Đã xuất file sao lưu cấu hình (không chứa mật khẩu/token)', 'ok');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không xuất được cấu hình'), 'error');
+    } finally { setSettingsBackupBusy(false); }
+  }
+
+  async function handlePickSettingsImport(file: File) {
+    try {
+      const parsed = parseSettingsBackupText(await file.text());
+      if (!parsed.ok) {
+        toast(parsed.error, 'error');
+        return;
+      }
+      setPendingSettingsImport({ fileName: file.name, envelope: parsed.envelope });
+    } catch {
+      toast('Không đọc được file đã chọn', 'error');
+    }
+  }
+
+  async function handleConfirmSettingsImport() {
+    if (!pendingSettingsImport) return;
+    setSettingsBackupBusy(true);
+    try {
+      const result = await api.importSettings(pendingSettingsImport.envelope);
+      setPendingSettingsImport(null);
+      setSettingsInfo((prev) => (prev ? { ...prev, ...result, localUrl: result.localUrl } : result));
+      setDownloadDirInput(result.settings.downloadDir);
+      downloadDirDirtyRef.current = false;
+      const notes: string[] = [];
+      if (result.forcedOff.length > 0) {
+        notes.push(
+          `đã giữ TẮT vì an toàn: ${result.forcedOff.map((k) => FORCED_OFF_LABELS[k] ?? k).join(', ')} (bật lại thủ công nếu cần)`,
+        );
+      }
+      if (result.skipped.includes('downloadDir')) {
+        notes.push('thư mục nhận trong file không dùng được trên máy này nên giữ nguyên thư mục hiện tại');
+      }
+      toast(
+        notes.length > 0
+          ? `Đã nhập cấu hình — ${notes.join('; ')}`
+          : 'Đã nhập cấu hình sao lưu',
+        'ok',
+      );
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không nhập được cấu hình'), 'error');
+    } finally { setSettingsBackupBusy(false); }
   }
 
   async function handleSendInboxText(text: string) {
@@ -1412,6 +1481,62 @@ export default function DesktopApp() {
                     checked={settingsInfo.settings.remoteEnabled}
                     onChange={(e) => void patchSettings({ remoteEnabled: e.target.checked }, e.target.checked ? 'Đã bật điều khiển PC' : 'Đã tắt điều khiển PC')} />
                 </label>
+              </div>
+
+              {/* Sao lưu cấu hình: xuất/nhập JSON không chứa token/secret */}
+              <div className="rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                <span className="block text-sm font-semibold text-slate-100">💾 Sao lưu cấu hình</span>
+                <span className="mt-0.5 block text-xs text-slate-300">
+                  Xuất cài đặt ra file JSON để chuyển sang máy khác hoặc khôi phục sau. File
+                  không chứa mật khẩu, token ghép đôi hay khóa bí mật nào. Khi nhập, các công
+                  tắc nhạy cảm (điều khiển PC, tự mở link/file, tự nhận file khách, gửi từ xa)
+                  luôn được giữ TẮT để an toàn.
+                </span>
+                <div className="mt-3 flex flex-wrap gap-2.5">
+                  <button type="button" className="btn-soft text-sm" disabled={settingsBackupBusy}
+                    onClick={() => void handleExportSettings()}>
+                    ⬇️ Xuất cấu hình
+                  </button>
+                  <button type="button" className="btn-soft text-sm" disabled={settingsBackupBusy}
+                    onClick={() => settingsImportInputRef.current?.click()}>
+                    ⬆️ Nhập cấu hình…
+                  </button>
+                  <input ref={settingsImportInputRef} type="file" accept=".json,application/json"
+                    className="hidden" aria-label="Chọn file sao lưu cấu hình"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void handlePickSettingsImport(file);
+                    }} />
+                </div>
+                {pendingSettingsImport && (
+                  <div role="alert" className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-sm text-amber-100">
+                    <p>
+                      Nhập <strong>{pendingSettingsImport.fileName}</strong> (
+                      {summarizeSettingsBackup(pendingSettingsImport.envelope)})? Cài đặt hiện
+                      tại sẽ bị thay toàn bộ.
+                    </p>
+                    {sensitiveEnabledInBackup(pendingSettingsImport.envelope).length > 0 && (
+                      <p className="mt-1">
+                        File đang bật:{' '}
+                        {sensitiveEnabledInBackup(pendingSettingsImport.envelope)
+                          .map((k) => FORCED_OFF_LABELS[k] ?? k)
+                          .join(', ')}{' '}
+                        — các mục này sẽ vẫn giữ TẮT sau khi nhập.
+                      </p>
+                    )}
+                    <div className="mt-3 flex flex-wrap gap-2.5">
+                      <button type="button" className="btn-primary text-sm" disabled={settingsBackupBusy}
+                        onClick={() => void handleConfirmSettingsImport()}>
+                        {settingsBackupBusy ? 'Đang nhập…' : 'Nhập và thay cài đặt'}
+                      </button>
+                      <button type="button" className="btn-soft text-sm" disabled={settingsBackupBusy}
+                        onClick={() => setPendingSettingsImport(null)}>
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Cài đặt nâng cao: gấp gọn mặc định */}

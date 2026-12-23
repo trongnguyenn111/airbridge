@@ -370,6 +370,17 @@ export interface LocalTlsStatus {
   sanDns?: string[];
   restartRequired?: boolean;
 }
+export interface SettingsBackup {
+  kind: 'airbridge-settings';
+  version: 1;
+  exportedAt: string;
+  appVersion: string;
+  settings: AirBridgeSettings;
+}
+export interface SettingsImportResult extends SettingsInfo {
+  forcedOff: string[];
+  skipped: string[];
+}
 export interface SettingsInfo {
   settings: AirBridgeSettings;
   effectiveDownloadDir: string;
@@ -553,6 +564,12 @@ export const api = {
   settings: () => request<SettingsInfo>('/api/settings'),
   updateSettings: (patch: Partial<AirBridgeSettings>) =>
     request<SettingsInfo>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  exportSettings: () => request<SettingsBackup>('/api/settings/export'),
+  importSettings: (backup: unknown) =>
+    request<SettingsImportResult>('/api/settings/import', {
+      method: 'POST',
+      body: JSON.stringify(backup),
+    }),
   remote: (cmd: RemoteAction | RemoteCommand) => {
     const payload = typeof cmd === 'string' ? { action: cmd } : cmd;
     return request<RemoteResult>('/api/remote', { method: 'POST', body: JSON.stringify(payload) });

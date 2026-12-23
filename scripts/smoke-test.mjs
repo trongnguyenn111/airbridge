@@ -577,6 +577,38 @@ check(
   `search=${r8Search.status} noConfirm=${r8NoConfirm.status} delete=${r8Delete.status}`,
 );
 
+// 17. v1.4.0 Vòng r9: xuất/nhập cấu hình sao lưu không token/secret —
+// file lén chèn token bị 400, nhập hợp lệ ép tắt công tắc nhạy cảm.
+const r9Export = await json("/api/settings/export");
+const r9Smuggled = await json("/api/settings/import", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    ...r9Export.body?.data,
+    settings: { ...r9Export.body?.data?.settings, tokenHash: "abc" },
+  }),
+});
+const r9Import = await json("/api/settings/import", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    ...r9Export.body?.data,
+    settings: { ...r9Export.body?.data?.settings, remoteEnabled: true, guestMaxFiles: 9 },
+  }),
+});
+check(
+  "xuất/nhập cấu hình không token, lén token 400, ép tắt điều khiển PC (r9)",
+  r9Export.status === 200 &&
+    r9Export.body?.data?.kind === "airbridge-settings" &&
+    !JSON.stringify(r9Export.body).toLowerCase().includes("token") &&
+    r9Smuggled.status === 400 &&
+    r9Import.status === 200 &&
+    r9Import.body?.data?.settings?.guestMaxFiles === 9 &&
+    r9Import.body?.data?.settings?.remoteEnabled === false &&
+    r9Import.body?.data?.forcedOff?.includes("remoteEnabled"),
+  `export=${r9Export.status} smuggled=${r9Smuggled.status} import=${r9Import.status}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

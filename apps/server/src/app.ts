@@ -99,7 +99,9 @@ import {
 import { RemoteRelayManager } from "./remote-relay.js";
 import {
   applySettingsPatch,
+  buildSettingsExport,
   normalizeSettings,
+  parseSettingsImport,
   validateRemoteRelayUrl,
   validateRemoteSenderUrl,
 } from "./settings.js";
@@ -3361,21 +3363,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     };
   });
 
-  app.put<{ Body: unknown }>("/api/settings", async (req, reply) => {
-    if (!isLocalhost(req)) {
-      return reply.code(403).send({ ok: false, error: "Chỉ sửa cài đặt từ máy chủ" });
-    }
-    const result = applySettingsPatch(settings, req.body);
-    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-    const nextDir = path.resolve(result.settings.downloadDir || options.downloadDir);
+  // Áp cài đặt mới + lưu + đồng bộ mDNS/relay + phát WS (dùng chung PUT/nhập file).
+  // Trả null khi không tạo được thư mục nhận (chưa đổi gì).
+  const persistSettings = async (next: AirBridgeSettings) => {
+    const nextDir = path.resolve(next.downloadDir || options.downloadDir);
     try {
       await fsp.mkdir(nextDir, { recursive: true });
     } catch {
-      return reply.code(400).send({ ok: false, error: "Không tạo được thư mục nhận đã chọn" });
+      return null;
     }
     const prevMdnsEnabled = settings.mdnsEnabled;
     const prevRemoteRelayEnabled = settings.remoteRelayEnabled;
-    settings = result.settings;
+    settings = next;
     downloadDir = nextDir;
     await saveSettings();
     if (prevMdnsEnabled !== settings.mdnsEnabled) {
@@ -3387,15 +3386,55 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     broadcast({ type: "settings", settings });
     const mdnsStatus = getMdnsStatus();
     return {
-      ok: true,
-      data: {
-        settings,
-        effectiveDownloadDir: downloadDir,
-        capabilities: getPlatformCapabilities(adapter),
-        ...(mdnsStatus.active ? { localUrl: mdnsStatus.localUrl } : {}),
-        mdns: mdnsStatus,
-      },
+      settings,
+      effectiveDownloadDir: downloadDir,
+      capabilities: getPlatformCapabilities(adapter),
+      ...(mdnsStatus.active ? { localUrl: mdnsStatus.localUrl } : {}),
+      mdns: mdnsStatus,
     };
+  };
+
+  app.put<{ Body: unknown }>("/api/settings", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ sửa cài đặt từ máy chủ" });
+    }
+    const result = applySettingsPatch(settings, req.body);
+    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
+    const data = await persistSettings(result.settings);
+    if (!data) {
+      return reply.code(400).send({ ok: false, error: "Không tạo được thư mục nhận đã chọn" });
+    }
+    return { ok: true, data };
+  });
+
+  // Xuất cấu hình sao lưu: CHỈ localhost (file chứa đường dẫn thư mục nhận +
+  // địa chỉ relay), và chỉ trường allowlist — không token/secret nào rời máy.
+  app.get("/api/settings/export", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ xuất cấu hình từ máy chủ" });
+    }
+    return { ok: true, data: buildSettingsExport(settings, AIRBRIDGE_VERSION) };
+  });
+
+  // Nhập cấu hình sao lưu: CHỈ localhost. Khóa lạ (kể cả token/secret lén
+  // chèn) bị từ chối; công tắc nhạy cảm bị ép tắt; thư mục nhận không tạo
+  // được trên máy này thì giữ thư mục hiện tại và báo trong skipped.
+  app.post<{ Body: unknown }>("/api/settings/import", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ nhập cấu hình từ máy chủ" });
+    }
+    const parsed = parseSettingsImport(req.body);
+    if (!parsed.ok) return reply.code(400).send({ ok: false, error: parsed.error });
+    const skipped = [...parsed.skipped];
+    let data = await persistSettings(parsed.settings);
+    if (!data && parsed.settings.downloadDir !== settings.downloadDir) {
+      skipped.push("downloadDir");
+      data = await persistSettings({ ...parsed.settings, downloadDir: settings.downloadDir });
+    }
+    if (!data) {
+      return reply.code(400).send({ ok: false, error: "Không tạo được thư mục nhận đã chọn" });
+    }
+    return { ok: true, data: { ...data, forcedOff: parsed.forcedOff, skipped } };
   });
 
   app.post("/api/open-folder", async (req, reply) => {

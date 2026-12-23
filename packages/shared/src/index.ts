@@ -334,6 +334,23 @@ export interface AirBridgeSettings {
   remoteRelaySenderUrl: string;
 }
 
+/** Định danh file sao lưu cấu hình xuất từ Cài đặt (không bao giờ chứa token/secret). */
+export const SETTINGS_EXPORT_KIND = "airbridge-settings";
+export const SETTINGS_EXPORT_VERSION = 1;
+
+/**
+ * File sao lưu cấu hình: CHỈ các trường AirBridgeSettings theo allowlist.
+ * Tuyệt đối không chứa token thiết bị/băm token, phiên khách, mã đăng ký
+ * relay, khóa CA/chứng chỉ hay nội dung clipboard/hộp thư.
+ */
+export interface SettingsExportEnvelope {
+  kind: typeof SETTINGS_EXPORT_KIND;
+  version: typeof SETTINGS_EXPORT_VERSION;
+  exportedAt: string;
+  appVersion: string;
+  settings: AirBridgeSettings;
+}
+
 export type RemoteRelaySessionState =
   | "idle"
   | "connecting"

@@ -1,6 +1,12 @@
 // Cài đặt AirBridge, lưu atomic tại data/settings.json (không commit data/).
 import path from "node:path";
-import { DEFAULT_REMOTE_SENDER_URL, type AirBridgeSettings } from "@airbridge/shared";
+import {
+  DEFAULT_REMOTE_SENDER_URL,
+  SETTINGS_EXPORT_KIND,
+  SETTINGS_EXPORT_VERSION,
+  type AirBridgeSettings,
+  type SettingsExportEnvelope,
+} from "@airbridge/shared";
 
 function isLoopbackHostname(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -246,4 +252,149 @@ export function applySettingsPatch(
     next.remoteRelaySenderUrl = checked.url;
   }
   return { ok: true, settings: next };
+}
+
+// ---- Xuất/nhập cấu hình an toàn (r9) ----
+// File sao lưu CHỈ chứa các trường AirBridgeSettings theo allowlist tường minh
+// dưới đây. Token thiết bị/băm token, phiên khách, mã đăng ký relay, khóa
+// CA/chứng chỉ, clipboard/hộp thư không bao giờ được xuất. Nhập file lạ cũng
+// không thể lén đưa các trường đó vào: khóa ngoài allowlist bị từ chối thẳng.
+
+/** Mọi trường được phép xuất/nhập — thêm trường cài đặt mới phải thêm vào đây. */
+export const EXPORTABLE_SETTING_KEYS: readonly (keyof AirBridgeSettings)[] = [
+  "heicConvert",
+  "heicKeepOriginal",
+  "inboxAutoClassify",
+  "inboxSubfolderByCategory",
+  "inboxSubfolderByDate",
+  "inboxAutoOpenLinks",
+  "inboxAutoOpenFiles",
+  "remoteEnabled",
+  "downloadDir",
+  "guestAutoAccept",
+  "guestDefaultTtlMinutes",
+  "guestMaxFileMb",
+  "guestMaxTotalMb",
+  "guestMaxFiles",
+  "httpsEnabled",
+  "mdnsEnabled",
+  "remoteRelayEnabled",
+  "remoteRelayUrl",
+  "remoteRelaySenderUrl",
+];
+
+/**
+ * Công tắc nhạy cảm bị ÉP TẮT khi nhập, kể cả file ghi bật: file sao lưu có
+ * thể đến từ máy/người khác, không được tự mở điều khiển PC, tự mở link/file,
+ * tự nhận file khách hay bật relay. Chủ máy tự bật lại sau khi đã xem xét.
+ */
+export const IMPORT_FORCED_OFF_KEYS: readonly (keyof AirBridgeSettings)[] = [
+  "remoteEnabled",
+  "inboxAutoOpenLinks",
+  "inboxAutoOpenFiles",
+  "guestAutoAccept",
+  "remoteRelayEnabled",
+];
+
+/** Dựng file sao lưu từ cài đặt hiện tại (sao chép từng trường allowlist). */
+export function buildSettingsExport(
+  settings: AirBridgeSettings,
+  appVersion: string,
+  now = new Date(),
+): SettingsExportEnvelope {
+  const copy = {} as Record<keyof AirBridgeSettings, unknown>;
+  for (const key of EXPORTABLE_SETTING_KEYS) copy[key] = settings[key];
+  return {
+    kind: SETTINGS_EXPORT_KIND,
+    version: SETTINGS_EXPORT_VERSION,
+    exportedAt: now.toISOString(),
+    appVersion,
+    settings: copy as AirBridgeSettings,
+  };
+}
+
+export type SettingsImportResult =
+  | {
+      ok: true;
+      settings: AirBridgeSettings;
+      /** Công tắc nhạy cảm trong file đang bật, đã ép tắt khi nhập. */
+      forcedOff: string[];
+      /** Trường bị bỏ qua (vd downloadDir của hệ điều hành khác). */
+      skipped: string[];
+    }
+  | { ok: false; error: string };
+
+const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  "kind",
+  "version",
+  "exportedAt",
+  "appVersion",
+  "settings",
+]);
+
+/**
+ * Kiểm chứng + chuẩn hóa file nhập. Ngữ nghĩa khôi phục toàn bộ: trường
+ * thiếu lấy mặc định (không giữ cài đặt hiện tại), trường lạ bị từ chối,
+ * giá trị sai kiểu/vượt khoảng/URL xấu bị từ chối qua applySettingsPatch.
+ * Riêng downloadDir không phải đường dẫn tuyệt đối của hệ điều hành này
+ * (vd đường dẫn Windows nhập trên Linux) thì bỏ qua thay vì hỏng cả file.
+ */
+export function parseSettingsImport(raw: unknown): SettingsImportResult {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "File cấu hình không hợp lệ" };
+  }
+  const envelope = raw as Record<string, unknown>;
+  for (const key of Object.keys(envelope)) {
+    if (!ENVELOPE_KEYS.has(key)) {
+      return { ok: false, error: `File cấu hình chứa trường không được phép: ${key}` };
+    }
+  }
+  if (envelope.kind !== SETTINGS_EXPORT_KIND) {
+    return { ok: false, error: "Đây không phải file sao lưu cấu hình AirBridge" };
+  }
+  if (envelope.version !== SETTINGS_EXPORT_VERSION) {
+    return {
+      ok: false,
+      error: `Phiên bản file cấu hình chưa được hỗ trợ (chỉ hỗ trợ bản ${SETTINGS_EXPORT_VERSION})`,
+    };
+  }
+  for (const key of ["exportedAt", "appVersion"] as const) {
+    const val = envelope[key];
+    if (val !== undefined && (typeof val !== "string" || val.length > 64)) {
+      return { ok: false, error: `Trường ${key} trong file cấu hình không hợp lệ` };
+    }
+  }
+  const rawSettings = envelope.settings;
+  if (!rawSettings || typeof rawSettings !== "object" || Array.isArray(rawSettings)) {
+    return { ok: false, error: "File cấu hình thiếu mục settings" };
+  }
+  const allowed = new Set<string>(EXPORTABLE_SETTING_KEYS);
+  const patch: Record<string, unknown> = {};
+  const skipped: string[] = [];
+  for (const [key, val] of Object.entries(rawSettings as Record<string, unknown>)) {
+    if (!allowed.has(key)) {
+      return { ok: false, error: `File cấu hình chứa trường không được phép: ${key}` };
+    }
+    if (
+      key === "downloadDir" &&
+      typeof val === "string" &&
+      val.trim() !== "" &&
+      !path.isAbsolute(val.trim())
+    ) {
+      skipped.push("downloadDir");
+      continue;
+    }
+    patch[key] = val;
+  }
+  const applied = applySettingsPatch(DEFAULT_SETTINGS, patch);
+  if (!applied.ok) return { ok: false, error: applied.error };
+  const next = applied.settings;
+  const forcedOff: string[] = [];
+  for (const key of IMPORT_FORCED_OFF_KEYS) {
+    if (next[key] === true) {
+      (next as unknown as Record<string, unknown>)[key] = false;
+      forcedOff.push(key);
+    }
+  }
+  return { ok: true, settings: next, forcedOff, skipped };
 }
