@@ -14,6 +14,11 @@ import {
   collectDroppedEntries, entriesFromFolderInput, planFolderUpload, supportsFolderPicker,
   type FolderFileEntry,
 } from '../folder';
+import {
+  estimateOptimizedBytes, IMAGE_OPTIMIZE_PRESETS, isOptimizableImage, loadImageOptimizeMode,
+  optimizeImageFile, presetForMode, probeImageDimensions, saveImageOptimizeMode, summarizeEstimates,
+  type ImageOptimizeMode,
+} from '../image-optimize';
 import { isExpiredPinError } from '../pairing';
 import { extractPastedFiles, planPasteImages } from '../paste-image';
 import { decideBootstrapSession, defaultDeviceName, loadSavedMobileTab, saveMobileTab, type MobileTab } from '../session';
@@ -52,6 +57,15 @@ interface UploadJob {
   dangerous?: boolean;
   /** Đường dẫn trong thư mục gửi lên (r4), hiển thị để thấy cấu trúc từng file. */
   relativePath?: string;
+}
+
+interface StagedFile {
+  id: number;
+  file: File;
+  /** Ảnh chụp bằng nút Chụp: gửi qua /api/camera như cũ sau khi nén (nếu nén được). */
+  camera?: boolean;
+  /** Kích thước pixel gốc; undefined = đang đọc, null = trình duyệt không giải mã được. */
+  dims?: { width: number; height: number } | null;
 }
 
 interface DownloadJob {
@@ -115,6 +129,11 @@ export default function MobileApp() {
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
   const [linkUrl, setLinkUrl] = useState('');
   const [incomingFromPc, setIncomingFromPc] = useState<FileItem | null>(null);
+  // Nén ảnh tùy chọn (r7): mặc định giữ gốc; chọn mức nén thì file chờ ở staging
+  // để xem dung lượng ước tính trước khi bấm gửi.
+  const [imageMode, setImageMode] = useState<ImageOptimizeMode>(() => loadImageOptimizeMode());
+  const [staged, setStaged] = useState<StagedFile[]>([]);
+  const [optimizing, setOptimizing] = useState(false);
 
   const isLocalhostHost =
     typeof location !== 'undefined' &&
@@ -691,6 +710,76 @@ export default function MobileApp() {
   function sendFiles(list: FileList | File[], kind?: 'paste') {
     const chosen = [...list];
     if (!chosen.length) return;
+    // Chọn mức nén (không phải ảnh dán): giữ ở staging để xem ước tính trước gửi.
+    // Giữ gốc (mặc định) và ảnh dán vẫn gửi ngay như cũ.
+    if (kind !== 'paste' && imageMode !== 'original') {
+      stageFiles(chosen);
+      return;
+    }
+    enqueueFiles(chosen, kind);
+  }
+
+  function stageFiles(chosen: File[], camera = false) {
+    const items: StagedFile[] = chosen.map((file) => ({ id: ++jobSeq.current, file, ...(camera ? { camera: true } : {}) }));
+    setStaged((prev) => [...prev, ...items]);
+    // Đọc kích thước từng ảnh tuần tự để ước tính, tránh giải mã nhiều ảnh lớn cùng lúc.
+    void (async () => {
+      for (const item of items) {
+        const dims = isOptimizableImage(item.file) ? await probeImageDimensions(item.file) : null;
+        setStaged((prev) => prev.map((x) => (x.id === item.id ? { ...x, dims } : x)));
+      }
+    })();
+  }
+
+  async function confirmStaged() {
+    if (!staged.length || optimizing) return;
+    const preset = presetForMode(imageMode);
+    const items = staged;
+    setStaged([]);
+    if (!preset) {
+      enqueueFiles(items.filter((i) => !i.camera).map((i) => i.file));
+      for (const item of items.filter((i) => i.camera)) void sendCameraFile(item.file);
+      return;
+    }
+    setOptimizing(true);
+    try {
+      const ready: File[] = [];
+      let compressed = 0;
+      let keptOriginal = 0;
+      let beforeBytes = 0;
+      let afterBytes = 0;
+      for (const item of items) {
+        let finalFile = item.file;
+        if (isOptimizableImage(item.file)) {
+          const result = await optimizeImageFile(item.file, preset);
+          if (result.ok) {
+            finalFile = result.file;
+            compressed++;
+            beforeBytes += item.file.size;
+            afterBytes += result.file.size;
+          } else {
+            keptOriginal++;
+          }
+        }
+        if (item.camera) void sendCameraFile(finalFile);
+        else ready.push(finalFile);
+      }
+      if (ready.length) enqueueFiles(ready);
+      if (compressed > 0) {
+        toast(
+          `🗜️ Đã nén ${compressed} ảnh: ${formatBytes(beforeBytes)} → ${formatBytes(afterBytes)}` +
+            (keptOriginal > 0 ? ` · ${keptOriginal} ảnh giữ gốc (nén không nhỏ hơn hoặc trình duyệt chưa đọc được)` : ''),
+          'ok',
+        );
+      } else if (keptOriginal > 0) {
+        toast('Ảnh giữ nguyên bản gốc (nén không nhỏ hơn hoặc trình duyệt chưa đọc được định dạng này)', 'info');
+      }
+    } finally {
+      setOptimizing(false);
+    }
+  }
+
+  function enqueueFiles(chosen: File[], kind?: 'paste') {
     queuePausedRef.current = false;
     setQueuePaused(false);
     const newJobs: UploadJob[] = chosen.map((f) => {
@@ -711,6 +800,35 @@ export default function MobileApp() {
     });
     setJobs((j) => [...newJobs, ...j]);
     void processQueue();
+  }
+
+  async function sendCameraFile(file: File) {
+    if (cameraUploading) return;
+    setCameraUploading(true);
+    try {
+      const { files: savedFiles, savedOnPc, savedPath } = await uploadCamera(file);
+      const convError = savedFiles.find((f) => f.conversionError);
+      recordTransfer(file.name, 'upload', file.size, 'done', undefined, { savedOnPc, savedPath, file });
+      toast(
+        !savedOnPc
+          ? '📸 Đã gửi ảnh — chưa có xác nhận đã lưu trên PC'
+          : convError
+            ? '📸 Đã lưu ảnh gốc trên PC (chưa đổi sang JPG được)'
+            : '📸 Đã lưu ảnh vừa chụp trên PC',
+        convError || !savedOnPc ? 'info' : 'ok',
+      );
+      void loadFiles();
+      void loadInbox();
+    } catch (err) {
+      recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
+      if (isUnauthorizedError(err)) {
+        handleAuthLoss(toVietnameseError(err));
+        return;
+      }
+      toast(toVietnameseError(err, 'Chưa gửi được ảnh vừa chụp — hãy thử lại', 'upload'), 'error');
+    } finally {
+      setCameraUploading(false);
+    }
   }
 
   // Gửi cả thư mục giữ cấu trúc (r4): kiểm tra trần tại trình duyệt, khai batch để server ép trần,
@@ -1170,6 +1288,24 @@ export default function MobileApp() {
     return { uploading, queued, done, cancelled, error };
   }, [jobs]);
 
+  // Ước tính staging (r7): tính lại khi đổi mức nén, không cần chọn file lại.
+  const stagedEstimates = useMemo(() => {
+    const preset = presetForMode(imageMode);
+    return staged.map((item) => {
+      if (!preset || !isOptimizableImage(item.file) || !item.dims) return null;
+      return estimateOptimizedBytes({
+        originalBytes: item.file.size, width: item.dims.width, height: item.dims.height, preset,
+      });
+    });
+  }, [staged, imageMode]);
+  const stagedSummary = useMemo(
+    () => summarizeEstimates(staged.map((item, i) => ({
+      originalBytes: item.file.size,
+      estimatedBytes: stagedEstimates[i]?.estimatedBytes ?? null,
+    }))),
+    [staged, stagedEstimates],
+  );
+
   const filteredClipItems = useMemo(
     () => clipItems.filter((item) => matchesClipSearch(item, clipQuery)),
     [clipItems, clipQuery],
@@ -1401,36 +1537,40 @@ export default function MobileApp() {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file || cameraUploading) return;
-                  setCameraUploading(true);
-                  void uploadCamera(file)
-                    .then(({ files: savedFiles, savedOnPc, savedPath }) => {
-                      const convError = savedFiles.find((f) => f.conversionError);
-                      recordTransfer(file.name, 'upload', file.size, 'done', undefined, {
-                        savedOnPc,
-                        savedPath,
-                        file,
-                      });
-                      toast(
-                        !savedOnPc
-                          ? '📸 Đã gửi ảnh — chưa có xác nhận đã lưu trên PC'
-                          : convError
-                            ? '📸 Đã lưu ảnh gốc trên PC (chưa đổi sang JPG được)'
-                            : '📸 Đã lưu ảnh vừa chụp trên PC',
-                        convError || !savedOnPc ? 'info' : 'ok',
-                      );
-                      void loadFiles();
-                      void loadInbox();
-                    })
-                    .catch((err) => {
-                      recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
-                      if (isUnauthorizedError(err)) {
-                        handleAuthLoss(toVietnameseError(err));
-                        return;
-                      }
-                      toast(toVietnameseError(err, 'Chưa gửi được ảnh vừa chụp — hãy thử lại', 'upload'), 'error');
-                    })
-                    .finally(() => setCameraUploading(false));
+                  // Chọn mức nén: chụp xong xem ước tính rồi mới gửi; giữ gốc: gửi ngay như cũ.
+                  if (imageMode !== 'original') stageFiles([file], true);
+                  else void sendCameraFile(file);
                 }} />
+
+              {/* Nén ảnh tùy chọn (r7): mặc định giữ gốc, gửi ngay như cũ */}
+              <div className="mt-4">
+                <p className="text-sm font-semibold text-slate-100">🗜️ Ảnh JPG/HEIC khi gửi</p>
+                <div className="mt-2 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Mức nén ảnh khi gửi">
+                  {([{ mode: 'original' as const, label: 'Giữ gốc' }, ...IMAGE_OPTIMIZE_PRESETS]).map((opt) => (
+                    <button
+                      key={opt.mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={imageMode === opt.mode}
+                      onClick={() => { setImageMode(opt.mode); saveImageOptimizeMode(opt.mode); }}
+                      className={`min-h-[44px] rounded-xl border px-1 text-xs font-semibold transition ${
+                        imageMode === opt.mode
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-50'
+                          : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                  {imageMode === 'original'
+                    ? 'Giữ nguyên ảnh gốc (mặc định) — chọn file là gửi ngay.'
+                    : `${presetForMode(imageMode)?.hint} · chọn ảnh xong xem dung lượng ước tính rồi mới gửi. ` +
+                      'Bản nén là JPG, mất thông tin EXIF/vị trí; ảnh gốc trên điện thoại không đổi. ' +
+                      'Video, PNG và file khác vẫn gửi gốc.'}
+                </p>
+              </div>
 
               {/* Một hành động chính rõ nhất */}
               <button
@@ -1478,6 +1618,64 @@ export default function MobileApp() {
                 tối đa 500 file, tổng 8 GB, sâu tối đa 8 cấp mỗi lần gửi; thư mục rỗng không được tạo lại.
                 Ảnh HEIC (thường từ iPhone) tự tạo thêm bản JPG trên PC để mở dễ hơn, ảnh gốc vẫn giữ nguyên.
               </p>
+
+              {staged.length > 0 && (
+                <div className="mt-4 rounded-2xl border border-sky-400/40 bg-sky-500/10 px-4 py-3">
+                  <p className="text-sm font-semibold text-sky-50">
+                    Chờ gửi ({staged.length} file): {formatBytes(stagedSummary.originalBytes)}
+                    {stagedSummary.savedBytes > 0 &&
+                      ` → ước tính ${formatBytes(stagedSummary.estimatedBytes)} (giảm ~${stagedSummary.savedPct}%)`}
+                  </p>
+                  <ul className="mt-2 space-y-1.5 text-xs text-slate-200">
+                    {staged.map((item, i) => {
+                      const est = stagedEstimates[i];
+                      const optimizable = isOptimizableImage(item.file);
+                      return (
+                        <li key={item.id} className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 flex-1 truncate">
+                            {item.camera ? '📸 ' : ''}{item.file.name} · {formatBytes(item.file.size)}
+                            {optimizable && item.dims === undefined && ' · đang đọc kích thước…'}
+                            {optimizable && item.dims === null && ' · trình duyệt chưa đọc được, sẽ gửi gốc'}
+                            {est && (est.likelySmaller
+                              ? ` → ~${formatBytes(est.estimatedBytes)} (${est.width}×${est.height})`
+                              : ' · nén có thể không nhỏ hơn, sẽ giữ gốc nếu vậy')}
+                            {!optimizable && ' · gửi gốc'}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Bỏ ${item.file.name} khỏi danh sách chờ gửi`}
+                            onClick={() => setStaged((prev) => prev.filter((x) => x.id !== item.id))}
+                            className="btn-ghost !min-h-[36px] shrink-0 !px-2.5 text-xs"
+                          >
+                            ✕
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-2 text-xs text-slate-400">
+                    Dung lượng nén là ước tính; bản nén chỉ được gửi khi thật sự nhỏ hơn gốc, không thì tự gửi gốc.
+                  </p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={optimizing}
+                      onClick={() => void confirmStaged()}
+                      className="btn-primary min-h-[48px] flex-1 text-sm"
+                    >
+                      {optimizing ? '🗜️ Đang nén ảnh…' : `📤 Gửi ${staged.length} file`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={optimizing}
+                      onClick={() => setStaged([])}
+                      className="btn-ghost min-h-[48px] px-4 text-sm"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {queuePaused && queueStats.queued > 0 && (
                 <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-sm text-amber-100">

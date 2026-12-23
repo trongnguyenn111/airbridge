@@ -525,6 +525,18 @@ const relayCreateOff = await json("/api/remote-relay/sessions", {
 });
 check("tạo phiên QR gửi từ xa khi đang tắt bị chặn 403", relayCreateOff.status === 403);
 
+// 15. v1.4.0 Vòng 7: nén ảnh JPG/HEIC tùy chọn phía web (mặc định giữ gốc) +
+// ước tính dung lượng trước gửi — kiểm tra bundle web thật server đang phục vụ.
+const homeHtml = await (await fetch(BASE + "/")).text();
+const assetMatch = homeHtml.match(/assets\/[^"']+\.js/);
+let bundleHasOptimize = false;
+if (assetMatch) {
+  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
+  bundleHasOptimize =
+    bundle.includes("Giữ gốc") && bundle.includes("Nén vừa") && bundle.includes("ước tính");
+}
+check("web có chọn nén ảnh JPG/HEIC + ước tính trước gửi (r7)", bundleHasOptimize);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);
