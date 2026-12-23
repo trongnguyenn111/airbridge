@@ -2,7 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ToastProvider } from './components/Toasts';
+import { applyTheme, loadThemePreference } from './theme';
 import './index.css';
+
+// Áp giao diện sáng/tối ngay (index.html đã đặt trước khi vẽ; đây là lớp dự phòng).
+applyTheme(loadThemePreference());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -43,7 +43,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             role="status"
-            className={`toast-in pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border bg-zinc-950/95 px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${
+            className={`keep-dark toast-in pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border bg-zinc-950/95 px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${
               t.kind === 'error'
                 ? 'border-rose-400/50 text-rose-100'
                 : t.kind === 'ok'
@@ -55,7 +55,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             {t.action && (
               <button
                 type="button"
-                className="min-h-[40px] shrink-0 rounded-xl border border-white/25 bg-white/15 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-white/25 active:scale-95"
+                className="min-h-[44px] shrink-0 rounded-xl border border-white/25 bg-white/15 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-white/25 active:scale-95"
                 onClick={() => {
                   t.action?.onClick();
                   dismiss(t.id);

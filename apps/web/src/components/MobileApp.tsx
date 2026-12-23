@@ -29,6 +29,7 @@ import DiagnosticsSection from './DiagnosticsSection';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
 import SmartInboxSection from './SmartInboxSection';
+import ThemeToggle from './ThemeToggle';
 import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
@@ -1332,7 +1333,7 @@ export default function MobileApp() {
 
   return (
     <div className={`mx-auto w-full max-w-xl px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:max-w-2xl ${paired ? 'pb-28' : 'pb-10'}`}>
-      <header className="glass flex items-center justify-between gap-2 rounded-3xl px-4 py-3">
+      <header className="glass flex flex-wrap items-center justify-between gap-2 rounded-3xl px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <img src="/icons/icon.png" alt="" className="h-10 w-10 shrink-0 rounded-2xl" />
           <div className="min-w-0">
@@ -1360,6 +1361,7 @@ export default function MobileApp() {
             </button>
           )}
         </div>
+        <ThemeToggle className="basis-full" />
       </header>
 
       {paired && confirmUnpair && (
@@ -1664,7 +1666,7 @@ export default function MobileApp() {
                             type="button"
                             aria-label={`Bỏ ${item.file.name} khỏi danh sách chờ gửi`}
                             onClick={() => setStaged((prev) => prev.filter((x) => x.id !== item.id))}
-                            className="btn-ghost !min-h-[36px] shrink-0 !px-2.5 text-xs"
+                            className="btn-ghost !min-h-[44px] shrink-0 !px-2.5 text-xs"
                           >
                             ✕
                           </button>
@@ -1970,7 +1972,7 @@ export default function MobileApp() {
                       type="button"
                       aria-label="Xóa từ khóa tìm kiếm"
                       onClick={() => setClipQuery('')}
-                      className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+                      className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
                     >
                       ✕
                     </button>
@@ -2002,7 +2004,7 @@ export default function MobileApp() {
 
               {/* Phím tắt iPhone & thông số kỹ thuật gấp gọn trong Cài đặt nâng cao */}
               <details className="mt-5 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-slate-200">
-                <summary className="min-h-[36px] cursor-pointer font-semibold text-slate-100">
+                <summary className="flex min-h-[44px] cursor-pointer items-center font-semibold text-slate-100">
                   ⚙️ Cài đặt nâng cao: Địa chỉ .local, Phím tắt iPhone &amp; Chẩn đoán kết nối
                 </summary>
                 <div className="mt-3 space-y-3 text-sm leading-relaxed text-slate-300">
@@ -2122,7 +2124,7 @@ export default function MobileApp() {
                   onClick={() => setTab(t.id)}
                   className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 text-[11px] font-semibold transition ${
                     active
-                      ? 'bg-gradient-to-r from-sky-500/85 to-fuchsia-500/80 text-white shadow-lg'
+                      ? 'bg-gradient-to-r from-sky-700 to-fuchsia-700 text-on-accent shadow-lg'
                       : 'text-slate-300 hover:bg-white/10'
                   }`}
                 >

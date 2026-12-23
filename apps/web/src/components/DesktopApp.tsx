@@ -28,6 +28,7 @@ import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection from './RemoteRelaySection';
 import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
+import ThemeToggle from './ThemeToggle';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 
@@ -925,6 +926,7 @@ export default function DesktopApp() {
     return (
       <div className="mx-auto w-full max-w-lg px-4 py-5">
         {dragOverlay}
+        <ThemeToggle className="mb-3" />
         <DesktopSendSection
           compact
           devices={devices ?? []}
@@ -945,7 +947,7 @@ export default function DesktopApp() {
           }}
         />
         <div className="mt-3 text-center">
-          <a href="/desktop" className="text-sm text-slate-300 underline hover:text-white">
+          <a href="/desktop" className="inline-flex min-h-[44px] items-center text-sm text-slate-300 underline hover:text-white">
             Mở giao diện AirBridge đầy đủ →
           </a>
         </div>
@@ -974,6 +976,7 @@ export default function DesktopApp() {
             onReconnect={() => wsRef.current?.reconnectNow()}
             hideRetryButton={wsStatus.state === 'reconnecting' || wsStatus.state === 'offline'}
           />
+          <ThemeToggle />
           <a href="/" className="btn-soft text-sm">Bản điện thoại →</a>
         </div>
       </header>
@@ -1379,7 +1382,7 @@ export default function DesktopApp() {
               }}
               className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3 text-sm font-semibold transition ${
                 active
-                  ? 'bg-gradient-to-r from-sky-500/85 to-fuchsia-500/80 text-white shadow-lg'
+                  ? 'bg-gradient-to-r from-sky-700 to-fuchsia-700 text-on-accent shadow-lg'
                   : 'text-slate-200 hover:bg-white/10'
               }`}
             >
@@ -1514,7 +1517,7 @@ export default function DesktopApp() {
                 type="button"
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={() => setClipQuery('')}
-                className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+                className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
               >
                 ✕
               </button>

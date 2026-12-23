@@ -427,7 +427,7 @@ export default function RemoteControlSection({
             }}
             className={`min-h-[44px] whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
               subTab === id
-                ? 'bg-gradient-to-r from-sky-500/80 to-indigo-500/80 text-white shadow'
+                ? 'bg-gradient-to-r from-sky-700 to-indigo-700 text-on-accent shadow'
                 : 'text-slate-200 hover:bg-white/10'
             }`}
           >

@@ -475,7 +475,7 @@ export default function SmartInboxSection({
                 type="button"
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={() => setQuery('')}
-                className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+                className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
               >
                 ✕
               </button>
@@ -557,7 +557,7 @@ export default function SmartInboxSection({
               <input
                 type="date"
                 aria-label="Lọc từ ngày"
-                className="field min-h-[44px] !py-2 text-sm [color-scheme:dark]"
+                className="field min-h-[44px] !py-2 text-sm"
                 value={dateFrom}
                 max={dateTo || undefined}
                 onChange={(e) => setDateFrom(e.target.value)}
@@ -568,7 +568,7 @@ export default function SmartInboxSection({
               <input
                 type="date"
                 aria-label="Lọc đến ngày"
-                className="field min-h-[44px] !py-2 text-sm [color-scheme:dark]"
+                className="field min-h-[44px] !py-2 text-sm"
                 value={dateTo}
                 min={dateFrom || undefined}
                 onChange={(e) => setDateTo(e.target.value)}
@@ -578,7 +578,7 @@ export default function SmartInboxSection({
               Đuôi file
               <select
                 aria-label="Lọc theo đuôi file"
-                className="field min-h-[44px] !py-2 text-sm [color-scheme:dark]"
+                className="field min-h-[44px] !py-2 text-sm"
                 value={extFilter}
                 onChange={(e) => setExtFilter(e.target.value)}
               >

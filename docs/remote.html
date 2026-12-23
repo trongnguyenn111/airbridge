@@ -69,7 +69,26 @@ body{
 }
 .hidden{display:none !important}
 footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
-footer a{color:#cbd5e1}
+footer a{color:#cbd5e1;display:inline-flex;align-items:center;min-height:44px;padding:0 8px}
+/* Sáng/tối theo hệ thống (trang tách origin nên không đọc lựa chọn tay của app chính). */
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#f4f7fb;--card:rgba(255,255,255,.88);--line:rgba(15,23,42,.16);
+    --text:#0f172a;--muted:#475569;--accent:#0284c7;--accent2:#6366f1;
+    --ok:#059669;--warn:#d97706;--err:#e11d48;
+  }
+  body{background:radial-gradient(circle at top,#e0f2fe 0%,var(--bg) 55%)}
+  .badge{background:rgba(15,23,42,.05)}
+  .badge.ok{color:#065f46}.badge.warn{color:#92400e}
+  .badge.err{color:#9f1239}.badge.info{color:#075985}
+  .btn{background:rgba(255,255,255,.85)}
+  .btn.primary{background:linear-gradient(135deg,#0369a1,#4f46e5);color:#fff}
+  .btn.danger{color:#9f1239}
+  .bar{background:rgba(15,23,42,.12)}
+  .alert.err{color:#9f1239}.alert.ok{color:#065f46}.alert.warn{color:#92400e}
+  .list li{border-color:rgba(15,23,42,.12);background:rgba(255,255,255,.7)}
+  footer a{color:#334155}
+}
 </style>
 </head>
 <body>

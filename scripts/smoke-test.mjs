@@ -662,6 +662,24 @@ check(
   `off=${r11Off.status} bad=${r11Bad.status} on=${r11On.status} bundle=${bundleHasR11}`,
 );
 
+// 20. v1.4.0 Vòng 12: giao diện sáng/tối theo hệ thống + chọn tay lưu local
+// — HTML khởi tạo trước khi vẽ (khóa airbridge.theme), bundle có bộ chọn
+// Hệ thống/Sáng/Tối.
+let bundleHasR12 = false;
+if (assetMatch) {
+  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
+  bundleHasR12 =
+    bundle.includes("Hệ thống") && bundle.includes("airbridge.theme") &&
+    bundle.includes("Chế độ giao diện sáng tối");
+}
+check(
+  "giao diện sáng/tối theo hệ thống + chọn tay lưu local (r12)",
+  homeHtml.includes("airbridge.theme") &&
+    homeHtml.includes("prefers-color-scheme: dark") &&
+    bundleHasR12,
+  `html=${homeHtml.includes("airbridge.theme")} bundle=${bundleHasR12}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

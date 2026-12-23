@@ -3,6 +3,7 @@ import { formatBytes, toVietnameseError, type ChecksumStatus, type GuestPublicIn
 import { ApiError, httpStatusMessage } from '../errors';
 import { extractPastedFiles, planPasteImages, PASTE_IMAGE_MAX_BYTES, PASTE_IMAGE_MAX_COUNT } from '../paste-image';
 import { getClientSha256MaxBytes, hashBlobIncremental } from '../sha256';
+import ThemeToggle from './ThemeToggle';
 import { useToast } from './Toasts';
 
 const GUEST_SESSION_STORAGE_KEY = 'airbridge_guest_token';
@@ -376,6 +377,7 @@ export default function GuestApp() {
             />
           </div>
         )}
+        <ThemeToggle className="mt-3" />
       </header>
 
       {loading && (
