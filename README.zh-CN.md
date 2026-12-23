@@ -71,6 +71,7 @@ pnpm start
 2. **自动归类查看：** 打开电脑或手机端的**收件箱**——文件自动分为 6 类（图片、视频、文档、音频、压缩包、其他），重复内容会标注提醒且绝不自动删除，可执行文件/脚本会标出警告并禁止直接运行。
 3. **一键处理：** 预览图片/文本、在电脑上安全打开文件或所在文件夹、复制/打开网页链接，或将笔记存为 `.txt`。详细子目录与规则折叠在**高级设置**中。
 4. **“已发送” ≠ “已保存到电脑”（第三轮）：** 达到 100% 仅表示数据已离开手机——界面显示**“等待电脑确认…”**，直到服务器在文件真正写入后返回回执（`receipt.saved: true`），才显示**“已保存到电脑”**及路径。传输历史（仅元数据，绝不保存文件内容）同样区分两者，并在文件仍在当前页面会话中时提供一键**重新发送**。
+5. **发送整个文件夹并保留结构（第四轮）：** 点**📂 选择文件夹**或把文件夹拖到发送区——每个文件都走与单文件相同的续传通道（逐文件进度 + **已保存到电脑**回执），并落在电脑上对应的子文件夹中，不会按类型/日期打散。限制明确：每次最多 **500 个文件**、总计 **8 GB**、深度最多 **8 层**（服务器按批次强制执行）；空文件夹不会重建，Windows 保留名（如 `CON`）会跳过并说明原因。访客二维码不能发送文件夹，仍保持原有会话限制。
 
 ### 🎛️ 用 iPhone 远程控制电脑与电源（v1.2.0 – v1.4.0）
 1. **在电脑上开启开关：** 在 `/desktop` 页面开启**远程控制电脑**开关（默认**关闭**以保证安全）。
@@ -100,6 +101,7 @@ pnpm start
 
 ### v1.4.0 — 纯 Node mDNS `.local`、远程关机与自托管 E2EE 跨网中继（开发中，未发布）
 - 🌍 **跨网络自托管 E2EE 中继传文件（零新增依赖 — 架构由 Opus 5.5 Arena Router 评审）** — 零依赖 RFC 6455 独立中继（[`scripts/relay.mjs`](scripts/relay.mjs)）**绝不提供 HTML/JS**，要求 `RELAY_REGISTER_TOKEN`（禁止公开注册），并强制全局连接上限（`maxConnections=256`，与 `crates/airbridge-relay` 一致）与单 IP 上限（`maxConnectionsPerIp=32`）；电脑端默认关闭且仅主动出站连接（`apps/server/src/remote-relay.ts`、`remote-crypto.ts`、`ws-minimal.ts`），具备 `createSession`/`closeActiveSession` 互斥序列化、防部分写入循环 + 实写字节哈希，以及手机+电脑定期 `PING`/`PONG` 保活（选文件超 60 秒不掉线，真正弃用会话仍由空闲超时回收）；独立可信 GitHub Pages 发送页（[`docs/remote.html`](docs/remote.html)、[`docs/remote.js`](docs/remote.js)，无任何测试钩子）采用原生 WebCrypto（`P-256 ECDH` + 256-bit 二维码密钥 + `HKDF-SHA256` + 标准 transcript `HMAC-SHA256` 双向证明 + `AES-256-GCM` 64 位单调计数器、`0x00000000||counter` nonce 与会话/方向/计数器 AAD）；仅在有效 `PHONE_FIN` 后锁定二维码；256 KiB 分片（最多 8 片未 ACK + 背压）与 `manifestHash` 校验；单文件上限 512 MiB、空闲 60 秒、会话最长 2 小时；电脑以随机 UUID 写入隔离区待审（绝不开放经中继远程控制电脑）。详见 [docs/remote-access-design.md](docs/remote-access-design.md)。
+- 📂 **从网页发送文件夹并保留结构（第四轮，零新增依赖）** — 已配对页面提供**选择文件夹**按钮（`webkitdirectory`）+ 文件夹拖放（`webkitGetAsEntry`）；客户端先声明批次（`POST /api/folder-uploads`），服务器强制 **500 个文件 / 总计 8 GB / 深度 8 层**上限，每个文件仍走续传 + SHA-256 + 带相对路径的**已保存到电脑**回执；路径逐段校验（阻止目录穿越、Windows 盘符与保留名），目标文件夹逐级检查符号链接，绝不写到 `Downloads/AirBridge` 之外；已有同名文件加 `(1)` 后缀而不覆盖；不会在电脑上批量自动打开文件。空文件夹无法重建（浏览器 API 限制），源端符号链接在浏览器中与普通文件无区别；访客二维码访问此 API 返回 `403` 并保持原有限制。尚未在 iPhone/Android/Dell 真机上实测选择/拖放文件夹。
 - 📡 **真 mDNS / DNS-SD `.local` 应答器（零依赖，`apps/server/src/mdns.ts`）** — 纯 Node UDP 组播（`224.0.0.251:5353`）广播 `<电脑名>.local` 与 `_airbridge._tcp.local`，带畸形报文防护、RFC 6762 探测与 `-2` 冲突重命名、应答限频、已知应答抑制（known-answer suppression）、仅限局域网/私网地址的 legacy unicast、退出时发送 `TTL=0` goodbye，以及绑定或组播发送 `EPERM` 失败时如实降级状态并回退局域网 IP；默认开启且可在**高级设置**关闭。
 - ⏻ **远程关机 / 重启电脑 + 取消关机（`platform.ts`、`remote.ts`、`RemoteControlSection.tsx`）** — 需 `remoteEnabled` 开启且已配对（未配对 `401`、访客 `403`），界面强制二次确认，固定白名单 `execFile` 参数（Linux 仅使用 1 分钟定时 `shutdown`，不回退立即执行的 `systemctl`），全局 1 次/60 秒限流（取消关机独立桶；因缺少权限或不支持导致的失败不消耗 60 秒配额），无敏感信息审计日志。
 

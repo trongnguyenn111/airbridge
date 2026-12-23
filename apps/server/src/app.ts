@@ -52,6 +52,7 @@ import {
   type StoredGuestPendingItem,
   type StoredGuestSession,
 } from "./guest.js";
+import { FolderBatchStore, parseFolderRelativePath } from "./folder.js";
 import { convertHeicFileToJpeg, isHeicFilename } from "./heic.js";
 import {
   BLOCKED_LINK_WARNING,
@@ -400,6 +401,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     ...(options.resumableTtlMs !== undefined ? { ttlMs: options.resumableTtlMs } : {}),
   });
   const tlsManager = new LocalTlsManager(options.dataDir);
+  // Batch gửi thư mục (r4) chỉ trong bộ nhớ: trần số file/tổng dung lượng ép lúc init từng file.
+  const folderBatches = new FolderBatchStore();
   void resumableUploads.sweepExpired().catch(() => undefined);
 
   // Chống trang web lạ gọi vào AirBridge trên máy này (CSRF / DNS rebinding):
@@ -2564,7 +2567,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     depth: number,
     out: TransferItem[],
   ): Promise<void> {
-    if (depth > 4) return;
+    // Sâu tối đa 8 cấp để file trong thư mục gửi lên (r4, tối đa 8 đoạn đường dẫn) vẫn hiện trong danh sách.
+    if (depth > 8) return;
     const names = await fsp.readdir(currentDir).catch(() => [] as string[]);
     for (const name of names) {
       const fullPath = path.join(currentDir, name);
@@ -3469,10 +3473,33 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, file: first?.name ?? "", size: first?.size ?? 0, files: outcome.files };
   });
 
+  // ---- Gửi thư mục từ web (r4): tạo batch khai báo trần trước, từng file đi đường nối tiếp ----
+  // Chỉ thiết bị đã ghép đôi; token khách QR bị hook onRequest chặn 403 khỏi API này như mọi API chủ PC,
+  // khách vẫn gửi file lẻ với giới hạn phiên khách cũ, không giữ được cấu trúc thư mục.
+  app.post<{
+    Body: { rootName?: string; fileCount?: number; totalBytes?: number };
+  }>("/api/folder-uploads", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const body = req.body ?? {};
+    const created = folderBatches.create({
+      deviceId: device.id,
+      rootName: body.rootName,
+      fileCount: body.fileCount,
+      totalBytes: body.totalBytes,
+    });
+    if (!created.ok) {
+      return reply.code(created.status).send({ ok: false, error: created.error });
+    }
+    return { ok: true, data: created.data };
+  });
+
   // ---- Upload theo đoạn nối tiếp + xác minh SHA-256 cuối file ----
   app.post<{
     Body: {
       filename?: string;
+      relativePath?: string;
+      folderBatchId?: string;
       size?: number;
       mime?: string;
       chunkSize?: number;
@@ -3497,11 +3524,38 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (body.expectedSha256 !== undefined && body.expectedSha256 !== "" && !isValidSha256Hex(body.expectedSha256)) {
       return reply.code(400).send({ ok: false, error: "Mã SHA-256 kỳ vọng không hợp lệ" });
     }
+    // Gửi thư mục: relativePath + folderBatchId phải đi cùng nhau, kiểm chứng từng đoạn đường dẫn
+    // và giữ chỗ trong batch (trần số file/tổng dung lượng) trước khi tạo phiên nối tiếp.
+    let folderPath: ReturnType<typeof parseFolderRelativePath> = null;
+    if (body.relativePath !== undefined || body.folderBatchId !== undefined) {
+      if (body.kind === "camera") {
+        return reply.code(400).send({ ok: false, error: "Ảnh chụp không gửi kèm cấu trúc thư mục" });
+      }
+      folderPath = parseFolderRelativePath(body.relativePath, body.filename);
+      if (!folderPath) {
+        return reply.code(400).send({
+          ok: false,
+          error: "Đường dẫn file trong thư mục không hợp lệ hoặc quá sâu (tối đa 8 cấp)",
+        });
+      }
+      const reserved = folderBatches.reserve({
+        batchId: body.folderBatchId,
+        deviceId: device.id,
+        relativePath: folderPath.relativePath,
+        size: body.size,
+      });
+      if (!reserved.ok) {
+        return reply.code(reserved.status).send({ ok: false, error: reserved.error });
+      }
+    }
     const safeName = sanitizeFilename(body.filename);
     const created = await resumableUploads.init({
       deviceId: device.id,
       deviceName: device.name,
       filename: safeName,
+      ...(folderPath
+        ? { relativePath: folderPath.relativePath, folderBatchId: body.folderBatchId }
+        : {}),
       size: body.size,
       ...(typeof body.mime === "string" ? { mime: body.mime.slice(0, 128) } : {}),
       ...(typeof body.chunkSize === "number" ? { chunkSize: body.chunkSize } : {}),
@@ -3683,13 +3737,51 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
       const uploadRootDir = downloadDir;
       const uploadSettings = { ...settings };
+      // Gửi thư mục (r4): ghi đúng cấu trúc tương đối đã kiểm chứng lúc init, KHÔNG rải theo
+      // thư mục loại/ngày (sẽ xé cấu trúc). ensureSafeSubdir lstat từng cấp nên symlink có sẵn
+      // ở bất kỳ cấp nào cũng bị chặn, không ghi thoát khỏi thư mục AirBridge.
+      const folderPath = record.relativePath
+        ? parseFolderRelativePath(record.relativePath, record.filename)
+        : null;
+      if (record.relativePath && !folderPath) {
+        return reply.code(400).send({
+          ok: false,
+          error: "Đường dẫn thư mục lưu trong phiên gửi không hợp lệ — file tạm vẫn được giữ trên PC",
+        });
+      }
       const cls = classifyFile(record.filename, record.mime, uploadSettings.inboxAutoClassify);
-      const subdirSegments = computeInboxSubdirSegments(cls.category, {
-        autoClassify: uploadSettings.inboxAutoClassify,
-        byCategory: uploadSettings.inboxSubfolderByCategory,
-        byDate: uploadSettings.inboxSubfolderByDate,
-      });
-      const destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+      const subdirSegments = folderPath
+        ? folderPath.dirSegments
+        : computeInboxSubdirSegments(cls.category, {
+            autoClassify: uploadSettings.inboxAutoClassify,
+            byCategory: uploadSettings.inboxSubfolderByCategory,
+            byDate: uploadSettings.inboxSubfolderByDate,
+          });
+      let destDir: string;
+      try {
+        destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+      } catch (err) {
+        if (!folderPath) throw err;
+        // Đích bị symlink/file trùng tên chặn: giữ nguyên file tạm + metadata để xử lý xong gọi lại complete.
+        logStructuredError(
+          req.log,
+          {
+            event: "folder.dest_blocked",
+            code: "FOLDER_DEST_BLOCKED",
+            statusCode: 409,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: err instanceof Error ? err.message : String(err),
+          },
+          "warn",
+        );
+        return reply.code(409).send({
+          ok: false,
+          error:
+            "Thư mục đích trên PC bị chặn bởi liên kết tượng trưng (symlink) hoặc file trùng tên — hãy xử lý trên PC rồi gửi lại file này",
+        });
+      }
       const { filePath: dest, handle } = await reserveUniquePath(destDir, record.filename);
       await moveFileToReserved(partPath, dest, handle);
       await resumableUploads.cleanupMetadataOnly(record.id);
@@ -3706,7 +3798,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         from: device.name,
         source: record.kind,
         exceptDeviceId: device.id,
-        allowAutoOpen: true,
+        // Gửi cả thư mục không tự mở từng file trên PC (tránh mở hàng loạt cửa sổ).
+        allowAutoOpen: !folderPath,
         req,
       });
       return {

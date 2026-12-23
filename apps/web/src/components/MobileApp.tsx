@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
-  api, auth, ChecksumMismatchError, downloadFileWithProgress, formatBytes, formatTime,
+  api, auth, ChecksumMismatchError, createFolderBatch, downloadFileWithProgress, formatBytes, formatTime,
   isNetworkError, isUnauthorizedError, toVietnameseError,
   TransferCancelledError, uploadCamera, uploadFileWithResume, wsUrl,
   type AirBridgeSettings, type ChecksumStatus, type ClipItem, type FileItem, type InboxItem,
@@ -10,6 +10,10 @@ import {
   appendTransferHistory, clearTransferHistory, loadTransferHistory, TRANSFER_HISTORY_KEY,
   type TransferChecksumStatus, type TransferDirection, type TransferHistoryEntry, type TransferStatus,
 } from '../history';
+import {
+  collectDroppedEntries, entriesFromFolderInput, planFolderUpload, supportsFolderPicker,
+  type FolderFileEntry,
+} from '../folder';
 import { isExpiredPinError } from '../pairing';
 import { decideBootstrapSession, defaultDeviceName, loadSavedMobileTab, saveMobileTab, type MobileTab } from '../session';
 import { matchDesktopShortcut } from '../shortcuts';
@@ -45,6 +49,8 @@ interface UploadJob {
   convertedName?: string;
   duplicateOf?: string;
   dangerous?: boolean;
+  /** Đường dẫn trong thư mục gửi lên (r4), hiển thị để thấy cấu trúc từng file. */
+  relativePath?: string;
 }
 
 interface DownloadJob {
@@ -115,6 +121,8 @@ export default function MobileApp() {
 
   const jobSeq = useRef(0);
   const jobFilesRef = useRef<Map<number, File>>(new Map());
+  // File thuộc lần gửi thư mục nào (r4): giữ tới khi gửi xong để Gửi lại vẫn đúng cấu trúc.
+  const jobFolderRef = useRef<Map<number, { relativePath: string; folderBatchId: string }>>(new Map());
   // Gửi lại 1 chạm từ lịch sử: chỉ giữ tham chiếu File trong phiên này (không lưu nội dung,
   // không qua localStorage). Tải lại trang là trình duyệt không cho đọc lại file cũ -> nút tự ẩn.
   const historyFilesRef = useRef<Map<string, File>>(new Map());
@@ -130,6 +138,7 @@ export default function MobileApp() {
 
   const pinInputRef = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
@@ -511,6 +520,8 @@ export default function MobileApp() {
         const jobId = pendingQueueRef.current.shift()!;
         const file = jobFilesRef.current.get(jobId);
         if (!file) continue;
+        const folder = jobFolderRef.current.get(jobId);
+        const displayName = folder?.relativePath ?? file.name;
 
         const controller = new AbortController();
         activeUploadAbortRef.current = { jobId, controller };
@@ -539,6 +550,7 @@ export default function MobileApp() {
             file,
             (metrics) => updateJobProgress(jobId, metrics),
             controller.signal,
+            folder,
           );
           const savedFiles = result.files;
           const convError = savedFiles.find((f) => f.conversionError)?.conversionError;
@@ -546,6 +558,7 @@ export default function MobileApp() {
           const dupOf = savedFiles.find((f) => f.isDuplicate && f.duplicateOf)?.duplicateOf;
           const isDangerous = savedFiles.some((f) => f.dangerous);
           jobFilesRef.current.delete(jobId);
+          jobFolderRef.current.delete(jobId);
           setJobs((prev) =>
             prev.map((x) =>
               x.id === jobId
@@ -573,23 +586,23 @@ export default function MobileApp() {
           // Chỉ nói "Đã lưu trên PC" khi server xác nhận ghi xong (receipt); chưa có xác nhận
           // thì nói thẳng là đã gửi nhưng chưa xác nhận, không báo thành công quá tay.
           if (!result.savedOnPc) {
-            toast(`Đã gửi ${file.name} — chưa có xác nhận đã lưu trên PC, hãy kiểm tra Hộp thư PC`, 'info');
+            toast(`Đã gửi ${displayName} — chưa có xác nhận đã lưu trên PC, hãy kiểm tra Hộp thư PC`, 'info');
           } else if (convError) {
-            toast(`Đã lưu trên PC: ${file.name} (chưa đổi sang JPG được, ảnh gốc vẫn giữ nguyên)`, 'info');
+            toast(`Đã lưu trên PC: ${displayName} (chưa đổi sang JPG được, ảnh gốc vẫn giữ nguyên)`, 'info');
           } else if (dupOf) {
-            toast(`Đã lưu trên PC: ${file.name} (trùng nội dung với ${dupOf} — vẫn giữ cả 2 bản)`, 'info');
+            toast(`Đã lưu trên PC: ${displayName} (trùng nội dung với ${dupOf} — vẫn giữ cả 2 bản)`, 'info');
           } else if (result.resumedCount > 0) {
             toast(
-              `Đã lưu trên PC: ${file.name} (tự gửi tiếp sau khi rớt mạng${result.checksumStatus === 'verified' ? ' · file nguyên vẹn' : ''})`,
+              `Đã lưu trên PC: ${displayName} (tự gửi tiếp sau khi rớt mạng${result.checksumStatus === 'verified' ? ' · file nguyên vẹn' : ''})`,
               'ok',
             );
           } else {
             toast(
-              `Đã lưu trên PC: ${file.name}${result.checksumStatus === 'verified' ? ' · đã kiểm tra file nguyên vẹn' : ''}`,
+              `Đã lưu trên PC: ${displayName}${result.checksumStatus === 'verified' ? ' · đã kiểm tra file nguyên vẹn' : ''}`,
               'ok',
             );
           }
-          recordTransfer(file.name, 'upload', file.size, 'done', result.checksumStatus, {
+          recordTransfer(displayName, 'upload', file.size, 'done', result.checksumStatus, {
             savedOnPc: result.savedOnPc,
             savedPath: result.savedPath,
             file,
@@ -603,8 +616,8 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'cancelled', undefined, { file });
-            toast(`Đã hủy gửi ${file.name}`, 'info');
+            recordTransfer(displayName, 'upload', file.size, 'cancelled', undefined, { file });
+            toast(`Đã hủy gửi ${displayName}`, 'info');
           } else if (err instanceof ChecksumMismatchError) {
             setJobs((prev) =>
               prev.map((x) =>
@@ -621,8 +634,8 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'error', 'mismatch', { file });
-            toast(`⚠️ ${file.name} bị lỗi khi gửi — hãy bấm Gửi lại`, 'error');
+            recordTransfer(displayName, 'upload', file.size, 'error', 'mismatch', { file });
+            toast(`⚠️ ${displayName} bị lỗi khi gửi — hãy bấm Gửi lại`, 'error');
           } else if (isUnauthorizedError(err)) {
             const message = toVietnameseError(err);
             setJobs((prev) =>
@@ -632,7 +645,7 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
+            recordTransfer(displayName, 'upload', file.size, 'error', undefined, { file });
             handleAuthLoss(message);
             break;
           } else {
@@ -644,8 +657,8 @@ export default function MobileApp() {
                   : x,
               ),
             );
-            recordTransfer(file.name, 'upload', file.size, 'error', undefined, { file });
-            toast(`Gửi ${file.name} thất bại: ${message}`, 'error');
+            recordTransfer(displayName, 'upload', file.size, 'error', undefined, { file });
+            toast(`Gửi ${displayName} thất bại: ${message}`, 'error');
             if (isNetworkError(err) && pendingQueueRef.current.length > 0) {
               queuePausedRef.current = true;
               setQueuePaused(true);
@@ -690,6 +703,75 @@ export default function MobileApp() {
       };
     });
     setJobs((j) => [...newJobs, ...j]);
+    void processQueue();
+  }
+
+  // Gửi cả thư mục giữ cấu trúc (r4): kiểm tra trần tại trình duyệt, khai batch để server ép trần,
+  // rồi xếp hàng từng file như gửi lẻ (tiến trình + receipt "Đã lưu trên PC" theo từng file).
+  async function sendFolder(rawEntries: FolderFileEntry[], truncated = false) {
+    if (truncated) {
+      toast('Thư mục quá nhiều file (tối đa 500 file mỗi lần gửi) — hãy chia nhỏ thư mục', 'error');
+      return;
+    }
+    const plan = planFolderUpload(rawEntries);
+    if (!plan.ok) {
+      toast(plan.error, 'error');
+      if (plan.rejected.length > 0) {
+        const first = plan.rejected[0]!;
+        toast(`Bị loại: ${first.relativePath} (${first.reason})${plan.rejected.length > 1 ? ` và ${plan.rejected.length - 1} file nữa` : ''}`, 'info');
+      }
+      return;
+    }
+    let batchId: string;
+    try {
+      const batch = await createFolderBatch({
+        rootName: plan.rootName,
+        fileCount: plan.entries.length,
+        totalBytes: plan.totalBytes,
+      });
+      batchId = batch.batchId;
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleAuthLoss(toVietnameseError(err));
+        return;
+      }
+      toast(toVietnameseError(err, 'PC chưa nhận khai báo thư mục — hãy thử lại', 'upload'), 'error');
+      return;
+    }
+    queuePausedRef.current = false;
+    setQueuePaused(false);
+    const newJobs: UploadJob[] = plan.entries.map((entry) => {
+      const id = ++jobSeq.current;
+      jobFilesRef.current.set(id, entry.file);
+      jobFolderRef.current.set(id, { relativePath: entry.relativePath, folderBatchId: batchId });
+      pendingQueueRef.current.push(id);
+      return {
+        id,
+        name: entry.file.name,
+        relativePath: entry.relativePath,
+        size: entry.file.size,
+        loaded: 0,
+        pct: 0,
+        speedBps: 0,
+        etaSec: null,
+        state: 'queued',
+      };
+    });
+    setJobs((j) => [...newJobs, ...j]);
+    toast(
+      `📂 Đang gửi thư mục ${plan.rootName}: ${plan.entries.length} file · ${formatBytes(plan.totalBytes)} — giữ nguyên cấu trúc trên PC`,
+      'info',
+    );
+    if (plan.rejected.length > 0) {
+      const first = plan.rejected[0]!;
+      toast(
+        `Bỏ qua ${plan.rejected.length} file không gửi được, vd ${first.relativePath} (${first.reason})`,
+        'info',
+      );
+    }
+    if (plan.duplicateCount > 0) {
+      toast(`Bỏ qua ${plan.duplicateCount} file trùng đúng đường dẫn trong thư mục`, 'info');
+    }
     void processQueue();
   }
 
@@ -790,7 +872,10 @@ export default function MobileApp() {
       const keep: UploadJob[] = [];
       for (const j of prev) {
         if (j.state === 'queued' || j.state === 'uploading' || j.state === 'verifying') keep.push(j);
-        else jobFilesRef.current.delete(j.id);
+        else {
+          jobFilesRef.current.delete(j.id);
+          jobFolderRef.current.delete(j.id);
+        }
       }
       return keep;
     });
@@ -981,7 +1066,16 @@ export default function MobileApp() {
 
   function onDrop(e: DragEvent) {
     e.preventDefault(); setDragOver(false);
-    sendFiles(e.dataTransfer.files);
+    const dt = e.dataTransfer;
+    void collectDroppedEntries(dt)
+      .then(({ entries, truncated, sawDirectory }) => {
+        if (sawDirectory || entries.some((en) => en.relativePath.includes('/'))) {
+          void sendFolder(entries, truncated);
+        } else {
+          sendFiles(entries.map((en) => en.file));
+        }
+      })
+      .catch(() => sendFiles(dt.files));
   }
 
   async function pasteFromDevice() {
@@ -1250,6 +1344,20 @@ export default function MobileApp() {
 
               <input ref={fileInput} type="file" multiple hidden
                 onChange={(e) => { if (e.target.files) sendFiles(e.target.files); e.target.value = ''; }} />
+              <input
+                ref={(el) => {
+                  folderInput.current = el;
+                  // webkitdirectory chưa có trong type React chuẩn: gắn thuộc tính trực tiếp.
+                  el?.setAttribute('webkitdirectory', '');
+                }}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files) void sendFolder(entriesFromFolderInput(e.target.files));
+                  e.target.value = '';
+                }}
+              />
               <input ref={photoInput} type="file" accept="image/*,video/*" multiple hidden
                 onChange={(e) => { if (e.target.files) sendFiles(e.target.files); e.target.value = ''; }} />
               <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden
@@ -1297,14 +1405,27 @@ export default function MobileApp() {
                 📁 Chọn file hoặc ảnh để gửi
               </button>
 
-              {/* Hai nút phụ gọn bên dưới */}
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
+              {/* Ba nút phụ gọn bên dưới */}
+              <div className="mt-3 grid grid-cols-3 gap-2.5">
                 <button
                   type="button"
                   className="btn-soft min-h-[48px] text-sm"
                   onClick={() => photoInput.current?.click()}
                 >
                   🖼️ Thư viện ảnh
+                </button>
+                <button
+                  type="button"
+                  className="btn-soft min-h-[48px] text-sm"
+                  onClick={() => {
+                    if (!supportsFolderPicker()) {
+                      toast('Trình duyệt này chưa hỗ trợ chọn thư mục — hãy kéo-thả thư mục vào khung này hoặc chọn từng file', 'info');
+                      return;
+                    }
+                    folderInput.current?.click();
+                  }}
+                >
+                  📂 Chọn thư mục
                 </button>
                 <button
                   type="button"
@@ -1317,6 +1438,8 @@ export default function MobileApp() {
               </div>
 
               <p className="mt-3 text-xs leading-relaxed text-slate-300">
+                Gửi thư mục giữ nguyên cấu trúc thư mục con trên PC (kéo-thả thư mục vào khung này cũng được):
+                tối đa 500 file, tổng 8 GB, sâu tối đa 8 cấp mỗi lần gửi; thư mục rỗng không được tạo lại.
                 Ảnh HEIC (thường từ iPhone) tự tạo thêm bản JPG trên PC để mở dễ hơn, ảnh gốc vẫn giữ nguyên.
               </p>
 
@@ -1416,7 +1539,9 @@ export default function MobileApp() {
                       return (
                         <li key={j.id} className="rounded-2xl border border-white/12 bg-white/[0.05] px-4 py-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                            <span className="min-w-0 flex-1 truncate font-medium text-slate-50">{j.name}</span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-slate-50" title={j.relativePath ?? j.name}>
+                              {j.relativePath ? `📂 ${j.relativePath}` : j.name}
+                            </span>
                             <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.cls}`}>
                               {badge.text}
                             </span>

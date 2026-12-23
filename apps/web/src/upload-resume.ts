@@ -59,8 +59,14 @@ function getStorage(custom?: StorageLike | null): StorageLike | null {
   }
 }
 
-export function fileResumeFingerprint(file: { name: string; size: number; lastModified?: number }): string {
-  return `${file.name}:${file.size}:${file.lastModified ?? 0}`;
+export function fileResumeFingerprint(
+  file: { name: string; size: number; lastModified?: number },
+  relativePath?: string,
+): string {
+  // File cùng tên/size/mtime ở hai thư mục con khác nhau phải là hai phiên nối tiếp riêng.
+  return relativePath
+    ? `${relativePath}:${file.size}:${file.lastModified ?? 0}`
+    : `${file.name}:${file.size}:${file.lastModified ?? 0}`;
 }
 
 function loadResumeMap(storage?: StorageLike | null): Record<string, StoredResumeEntry> {
@@ -136,6 +142,10 @@ function isAbortLike(err: unknown, signal?: AbortSignal): boolean {
 
 export interface ResumableUploadOptions {
   file: File;
+  /** Đường dẫn tương đối khi gửi thư mục (r4), vd "Goc/con/file.txt". */
+  relativePath?: string;
+  /** Batch gửi thư mục server cấp (bắt buộc đi cùng relativePath). */
+  folderBatchId?: string;
   token?: string | null;
   baseUrl?: string;
   chunkSize?: number;
@@ -175,6 +185,8 @@ export async function uploadFileResumable<TFile = unknown>(
 ): Promise<ResumableUploadResult<TFile>> {
   const {
     file,
+    relativePath,
+    folderBatchId,
     token,
     baseUrl = '',
     chunkSize: requestedChunkSize = DEFAULT_UPLOAD_CHUNK_BYTES,
@@ -195,7 +207,7 @@ export async function uploadFileResumable<TFile = unknown>(
   const authHeaders: Record<string, string> = {};
   if (token) authHeaders.Authorization = `Bearer ${token}`;
 
-  const fingerprint = fileResumeFingerprint(file);
+  const fingerprint = fileResumeFingerprint(file, relativePath);
   const meter = new TransferMeter(file.size);
   let uploadId = '';
   let chunkSize = requestedChunkSize;
@@ -236,8 +248,16 @@ export async function uploadFileResumable<TFile = unknown>(
           chunkSize: number;
           status: string;
           expiresAt: number;
+          relativePath?: string;
         }>;
-        if (body.ok && body.data && body.data.status === 'uploading' && body.data.size === file.size) {
+        if (
+          body.ok &&
+          body.data &&
+          body.data.status === 'uploading' &&
+          body.data.size === file.size &&
+          // Phiên cũ phải cùng đích thư mục; lệch đường dẫn thì tạo phiên mới thay vì ghi nhầm chỗ.
+          (body.data.relativePath ?? undefined) === (relativePath ?? undefined)
+        ) {
           uploadId = body.data.uploadId;
           offset = Math.min(file.size, Math.max(0, body.data.offset));
           chunkSize = body.data.chunkSize || requestedChunkSize;
@@ -263,6 +283,7 @@ export async function uploadFileResumable<TFile = unknown>(
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           filename: file.name,
+          ...(relativePath ? { relativePath, folderBatchId } : {}),
           size: file.size,
           mime: file.type || 'application/octet-stream',
           chunkSize: requestedChunkSize,

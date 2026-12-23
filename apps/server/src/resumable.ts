@@ -31,6 +31,10 @@ export interface ResumableUploadRecord {
   deviceId: string;
   deviceName: string;
   filename: string;
+  /** Đường dẫn tương đối khi gửi thư mục (r4): lưu trong metadata để hoàn tất đúng cấu trúc kể cả sau khi server khởi động lại. */
+  relativePath?: string;
+  /** Batch gửi thư mục chứa file này (chỉ để truy vết; trần batch ép lúc init). */
+  folderBatchId?: string;
   size: number;
   mime: string;
   chunkSize: number;
@@ -125,6 +129,8 @@ export class ResumableUploadManager {
     deviceId: string;
     deviceName: string;
     filename: string;
+    relativePath?: string;
+    folderBatchId?: string;
     size: number;
     mime?: string;
     chunkSize?: number;
@@ -150,6 +156,8 @@ export class ResumableUploadManager {
       deviceId: params.deviceId,
       deviceName: params.deviceName,
       filename: params.filename,
+      ...(params.relativePath ? { relativePath: params.relativePath } : {}),
+      ...(params.folderBatchId ? { folderBatchId: params.folderBatchId } : {}),
       size: params.size,
       mime: params.mime ?? "application/octet-stream",
       chunkSize,
@@ -211,6 +219,7 @@ export class ResumableUploadManager {
       data: {
         uploadId: rec.id,
         filename: rec.filename,
+        ...(rec.relativePath ? { relativePath: rec.relativePath } : {}),
         size: rec.size,
         offset: rec.offset,
         chunkSize: rec.chunkSize,

@@ -360,6 +360,43 @@ check(
     resComplete.body?.data?.checksumStatus === "verified",
 );
 
+// Gửi thư mục (r4): khai batch -> file lồng thư mục con qua nối tiếp -> receipt đúng cấu trúc
+const folderPayload = Buffer.from("smoke-folder-nested");
+const folderBatch = await json("/api/folder-uploads", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ rootName: "SmokeFolder", fileCount: 1, totalBytes: folderPayload.length }),
+});
+const folderInit = await json("/api/uploads/init", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({
+    filename: "nested.txt",
+    relativePath: "SmokeFolder/thu-muc-con/nested.txt",
+    folderBatchId: folderBatch.body?.data?.batchId,
+    size: folderPayload.length,
+  }),
+});
+const folderUploadId = folderInit.body?.data?.uploadId ?? "";
+await json(`/api/uploads/${folderUploadId}/chunk`, {
+  method: "PUT",
+  headers: { ...auth2, "content-type": "application/octet-stream", "x-chunk-offset": "0" },
+  body: folderPayload,
+});
+const folderComplete = await json(`/api/uploads/${folderUploadId}/complete`, {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({}),
+});
+check(
+  "gửi thư mục giữ cấu trúc + receipt Đã lưu trên PC (r4)",
+  folderBatch.status === 200 &&
+    folderComplete.status === 200 &&
+    folderComplete.body?.data?.receipt?.saved === true &&
+    folderComplete.body?.data?.receipt?.relativePath === "SmokeFolder/thu-muc-con/nested.txt",
+  `receipt=${JSON.stringify(folderComplete.body?.data?.receipt ?? null)}`,
+);
+
 const badHashForm = new FormData();
 badHashForm.append("file", new Blob([Buffer.from("sai-hash")]), "smoke-bad-hash.txt");
 const badHashRes = await json("/api/upload", {

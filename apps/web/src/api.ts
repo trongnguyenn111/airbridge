@@ -707,12 +707,35 @@ export function uploadFileWithResume(
   file: File,
   onProgress: (metrics: ResumableUploadProgress) => void,
   signal?: AbortSignal,
+  folder?: { relativePath: string; folderBatchId: string },
 ): Promise<ResumableUploadResult<FileItem>> {
   return uploadFileResumable<FileItem>({
     file,
+    ...(folder ? { relativePath: folder.relativePath, folderBatchId: folder.folderBatchId } : {}),
     token: auth.token,
     onProgress,
     signal,
+  });
+}
+
+export interface FolderBatchCreated {
+  batchId: string;
+  rootName: string;
+  fileCount: number;
+  totalBytes: number;
+  expiresAt: number;
+  limits: { maxFiles: number; maxTotalBytes: number; maxPathSegments: number };
+}
+
+/** Khai báo một lần gửi thư mục để server cấp batch + ép trần số file/tổng dung lượng (r4). */
+export function createFolderBatch(input: {
+  rootName: string;
+  fileCount: number;
+  totalBytes: number;
+}): Promise<FolderBatchCreated> {
+  return request<FolderBatchCreated>('/api/folder-uploads', {
+    method: 'POST',
+    body: JSON.stringify(input),
   });
 }
 

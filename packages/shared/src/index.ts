@@ -16,6 +16,33 @@ export const CLIENT_SHA256_DESKTOP_MAX_BYTES = 512 * 1024 * 1024;
 /** Kích thước mỗi chunk mặc định cho upload nối tiếp (2 MB). */
 export const DEFAULT_RESUMABLE_CHUNK_BYTES = 2 * 1024 * 1024;
 
+/**
+ * Giới hạn gửi thư mục từ web (thiết bị đã ghép đôi, vòng r4) — server là nơi ép trần thật,
+ * client chỉ kiểm tra trước để báo sớm. Khách QR không dùng đường này, vẫn giữ giới hạn phiên khách cũ.
+ */
+/** Tối đa số file trong một lần gửi thư mục. */
+export const FOLDER_UPLOAD_MAX_FILES = 500;
+/** Tối đa tổng dung lượng một lần gửi thư mục (8 GiB); từng file vẫn tối đa 4 GiB như upload nối tiếp. */
+export const FOLDER_UPLOAD_MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024;
+/** Tối đa số đoạn đường dẫn tương đối (gồm tên thư mục gốc và tên file), vd "Goc/a/b/file.txt" = 4. */
+export const FOLDER_UPLOAD_MAX_PATH_SEGMENTS = 8;
+/** Tối đa độ dài chuỗi đường dẫn tương đối (ký tự). */
+export const FOLDER_UPLOAD_MAX_PATH_CHARS = 512;
+
+/** Phiên gửi thư mục server cấp: client gắn batchId + relativePath vào từng file nối tiếp. */
+export interface FolderUploadBatchInfo {
+  batchId: string;
+  rootName: string;
+  fileCount: number;
+  totalBytes: number;
+  expiresAt: number;
+  limits: {
+    maxFiles: number;
+    maxTotalBytes: number;
+    maxPathSegments: number;
+  };
+}
+
 export interface DeviceInfo {
   id: string;
   name: string;
@@ -385,6 +412,8 @@ export interface ResumableUploadInitResponse {
 export interface ResumableUploadStatusResponse {
   uploadId: string;
   filename: string;
+  /** Đường dẫn tương đối trong thư mục gửi lên (chỉ có khi gửi thư mục, vòng r4). */
+  relativePath?: string;
   size: number;
   offset: number;
   chunkSize: number;
