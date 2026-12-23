@@ -609,6 +609,20 @@ check(
   `export=${r9Export.status} smuggled=${r9Smuggled.status} import=${r9Import.status}`,
 );
 
+// 18. v1.4.0 Vòng r10: chẩn đoán kết nối — đủ 6 mục LAN/mDNS/HTTPS/relay,
+// trạng thái trung thực, không token/secret trong phản hồi.
+const r10Diag = await json("/api/diagnostics");
+const r10Checks = r10Diag.body?.data?.checks ?? [];
+check(
+  "chẩn đoán kết nối 6 mục, không bí mật (r10)",
+  r10Diag.status === 200 &&
+    r10Checks.map((c) => c.id).join(",") === "server,lan-ip,mdns,https,relay,devices" &&
+    r10Checks.every((c) => ["ok", "warn", "error", "off", "unknown"].includes(c.status)) &&
+    Object.values(r10Diag.body?.data?.summary ?? {}).reduce((a, b) => a + b, 0) === 6 &&
+    !JSON.stringify(r10Diag.body).toLowerCase().includes("tokenhash"),
+  `status=${r10Diag.status} summary=${JSON.stringify(r10Diag.body?.data?.summary ?? {})}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

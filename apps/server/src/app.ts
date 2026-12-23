@@ -43,6 +43,7 @@ import {
   validatePasteImageMeta,
 } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
+import { buildDiagnostics } from "./diagnostics.js";
 import {
   GUEST_MAX_TEXT_CHARS,
   GUEST_MAX_TEXT_COUNT,
@@ -5079,6 +5080,69 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       activeUploadTasks.delete(taskId);
       resolveDone();
     }
+  });
+
+  // ---- Chẩn đoán kết nối (r10): localhost/thiết bị đã ghép; khách QR bị
+  // chặn bởi hook cách ly token khách. Chỉ đọc trạng thái sẵn có — không tự
+  // kết nối ra relay/Internet, không trả token/secret/phòng relay/tên thiết bị.
+  app.get("/api/diagnostics", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const lanAddresses: { name: string; address: string }[] = [];
+    for (const [name, ifaces] of Object.entries(os.networkInterfaces())) {
+      for (const iface of ifaces ?? []) {
+        if (iface.family === "IPv4" && !iface.internal) {
+          lanAddresses.push({ name, address: iface.address });
+        }
+      }
+    }
+    const tlsStatus = await tlsManager.getStatus({
+      enabled: settings.httpsEnabled,
+      active: httpsActive,
+      lanIpAddress: lanIp(),
+      httpsPort,
+    });
+    const relayStatus = getRemoteRelayStatus();
+    const mdnsStatus = getMdnsStatus();
+    return {
+      ok: true,
+      data: buildDiagnostics({
+        version: AIRBRIDGE_VERSION,
+        platform: adapter.platform,
+        port,
+        httpsPort,
+        lanAddresses,
+        chosenLanIp: lanIp(),
+        mdns: {
+          enabled: mdnsStatus.enabled,
+          active: mdnsStatus.active,
+          hostname: mdnsStatus.hostname,
+          ...(mdnsStatus.error ? { error: mdnsStatus.error } : {}),
+        },
+        https: {
+          enabled: tlsStatus.enabled,
+          active: tlsStatus.active,
+          hasCert: tlsStatus.hasCert,
+          ...(tlsStatus.validTo ? { validTo: tlsStatus.validTo } : {}),
+          ...(tlsStatus.restartRequired !== undefined
+            ? { restartRequired: tlsStatus.restartRequired }
+            : {}),
+        },
+        relay: {
+          enabled: relayStatus.enabled,
+          relayUrl: relayStatus.relayUrl,
+          senderUrl: relayStatus.senderUrl,
+          hasRegisterToken: relayStatus.hasRegisterToken,
+          activeSessionState: relayStatus.activeSession?.state ?? null,
+          ...(relayStatus.recentSessions[0]?.lastError
+            ? { lastError: relayStatus.recentSessions[0].lastError }
+            : {}),
+        },
+        devices: {
+          paired: devices.length,
+          online: devices.filter((d) => (sockets.get(d.id)?.size ?? 0) > 0).length,
+        },
+      }),
+    };
   });
 
   // ---- Tùy chọn HTTPS mạng nhà (CA cục bộ, mặc định TẮT) ----

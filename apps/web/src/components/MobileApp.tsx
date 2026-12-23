@@ -25,6 +25,7 @@ import { decideBootstrapSession, defaultDeviceName, loadSavedMobileTab, saveMobi
 import { matchDesktopShortcut } from '../shortcuts';
 import { formatEta, formatSpeed, matchesClipSearch, sentVsSavedLabel } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
+import DiagnosticsSection from './DiagnosticsSection';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
 import SmartInboxSection from './SmartInboxSection';
@@ -2002,7 +2003,7 @@ export default function MobileApp() {
               {/* Phím tắt iPhone & thông số kỹ thuật gấp gọn trong Cài đặt nâng cao */}
               <details className="mt-5 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-slate-200">
                 <summary className="min-h-[36px] cursor-pointer font-semibold text-slate-100">
-                  ⚙️ Cài đặt nâng cao: Địa chỉ .local &amp; Phím tắt iPhone (Shortcuts)
+                  ⚙️ Cài đặt nâng cao: Địa chỉ .local, Phím tắt iPhone &amp; Chẩn đoán kết nối
                 </summary>
                 <div className="mt-3 space-y-3 text-sm leading-relaxed text-slate-300">
                   {status?.mdns?.active && status?.localUrl ? (
@@ -2037,6 +2038,7 @@ export default function MobileApp() {
                     📋 Sao chép mã ghép nối cho Phím tắt
                   </button>
                   <p className="text-xs text-slate-400">Giữ bí mật mã ghép nối này — không gửi cho người lạ.</p>
+                  <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
                 </div>
               </details>
             </section>

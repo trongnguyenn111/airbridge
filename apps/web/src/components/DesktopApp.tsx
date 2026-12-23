@@ -20,6 +20,7 @@ import {
 import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import DesktopSendSection from './DesktopSendSection';
+import DiagnosticsSection from './DiagnosticsSection';
 import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection from './RemoteRelaySection';
 import SmartInboxSection from './SmartInboxSection';
@@ -1538,6 +1539,9 @@ export default function DesktopApp() {
                   </div>
                 )}
               </div>
+
+              {/* Chẩn đoán kết nối: LAN/mDNS/HTTPS/relay + báo cáo sao chép đã che bí mật */}
+              <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
 
               {/* Cài đặt nâng cao: gấp gọn mặc định */}
               <details

@@ -521,6 +521,34 @@ export interface LocalTlsStatus {
   restartRequired?: boolean;
 }
 
+/**
+ * Chẩn đoán kết nối trong app (vòng r10): từng mục báo trạng thái trung thực —
+ * "off" là tính năng đang tắt theo cài đặt (không phải lỗi), "unknown" là cấu
+ * hình trông đủ nhưng chưa kiểm chứng thật (vd chưa kết nối thử tới relay),
+ * tuyệt đối không báo "ok" cho thứ chưa đo.
+ */
+export type DiagnosticStatus = "ok" | "warn" | "error" | "off" | "unknown";
+
+export type DiagnosticCheckId = "server" | "lan-ip" | "mdns" | "https" | "relay" | "devices";
+
+export interface DiagnosticCheck {
+  id: DiagnosticCheckId;
+  status: DiagnosticStatus;
+  title: string;
+  /** Kết quả cụ thể đo được trên máy chủ lúc chạy chẩn đoán. */
+  detail: string;
+  /** Gợi ý sửa khi mục chưa đạt; rỗng khi không cần làm gì. */
+  hint?: string;
+}
+
+export interface ConnectionDiagnostics {
+  checkedAt: string;
+  version: string;
+  platform: string;
+  checks: DiagnosticCheck[];
+  summary: Record<DiagnosticStatus, number>;
+}
+
 export type RemotePowerAction =
   | "power-shutdown"
   | "power-restart"

@@ -370,6 +370,23 @@ export interface LocalTlsStatus {
   sanDns?: string[];
   restartRequired?: boolean;
 }
+export type DiagnosticStatus = 'ok' | 'warn' | 'error' | 'off' | 'unknown';
+export type DiagnosticCheckId = 'server' | 'lan-ip' | 'mdns' | 'https' | 'relay' | 'devices';
+export interface DiagnosticCheck {
+  id: DiagnosticCheckId;
+  status: DiagnosticStatus;
+  title: string;
+  detail: string;
+  hint?: string;
+}
+export interface ConnectionDiagnostics {
+  checkedAt: string;
+  version: string;
+  platform: string;
+  checks: DiagnosticCheck[];
+  summary: Record<DiagnosticStatus, number>;
+}
+
 export interface SettingsBackup {
   kind: 'airbridge-settings';
   version: 1;
@@ -607,6 +624,8 @@ export const api = {
       method: 'POST',
       body: '{}',
     }),
+  // ---- Chẩn đoán kết nối (r10): chỉ đọc trạng thái, không chứa bí mật ----
+  diagnostics: () => request<ConnectionDiagnostics>('/api/diagnostics'),
   // ---- HTTPS cục bộ (tùy chọn) ----
   tlsStatus: () => request<LocalTlsStatus>('/api/tls/status'),
   generateTlsCert: () => request<LocalTlsStatus>('/api/tls/generate', { method: 'POST', body: '{}' }),
