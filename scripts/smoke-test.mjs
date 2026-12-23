@@ -623,6 +623,45 @@ check(
   `status=${r10Diag.status} summary=${JSON.stringify(r10Diag.body?.data?.summary ?? {})}`,
 );
 
+// 19. v1.4.0 Vòng 11: phím tắt toàn cục Ctrl+Alt+A + kéo-thả toàn cửa sổ +
+// thông báo nhận file xong — mặc định BẬT, tắt/bật qua PUT localhost, bundle
+// web có lớp phủ thả file + công tắc Cài đặt.
+const r11Before = await json("/api/settings");
+const r11Off = await json("/api/settings", {
+  method: "PUT",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ desktopNotifications: false, globalShortcutEnabled: false }),
+});
+const r11Bad = await json("/api/settings", {
+  method: "PUT",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ desktopNotifications: "tat" }),
+});
+const r11On = await json("/api/settings", {
+  method: "PUT",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ desktopNotifications: true, globalShortcutEnabled: true }),
+});
+let bundleHasR11 = false;
+if (assetMatch) {
+  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
+  bundleHasR11 =
+    bundle.includes("Thả file để gửi sang iPhone") &&
+    bundle.includes("Ctrl+Alt+A") &&
+    bundle.includes("Thông báo desktop khi nhận file xong");
+}
+check(
+  "phím tắt Ctrl+Alt+A + thả file toàn cửa sổ + thông báo nhận xong mặc định bật, tắt/bật được (r11)",
+  r11Before.body?.data?.settings?.desktopNotifications === true &&
+    r11Before.body?.data?.settings?.globalShortcutEnabled === true &&
+    r11Off.body?.data?.settings?.desktopNotifications === false &&
+    r11Off.body?.data?.settings?.globalShortcutEnabled === false &&
+    r11Bad.status === 400 &&
+    r11On.body?.data?.settings?.desktopNotifications === true &&
+    bundleHasR11,
+  `off=${r11Off.status} bad=${r11Bad.status} on=${r11On.status} bundle=${bundleHasR11}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

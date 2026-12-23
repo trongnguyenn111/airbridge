@@ -332,6 +332,10 @@ export interface AirBridgeSettings {
   remoteRelayUrl: string;
   /** Origin HTTPS tin cậy độc lập relay phát trang gửi file (mặc định GitHub Pages docs/remote.html). */
   remoteRelaySenderUrl: string;
+  /** Thông báo desktop khi nhận/gửi file xong (mặc định BẬT; tắt trong Cài đặt hoặc menu Tray). */
+  desktopNotifications: boolean;
+  /** Phím tắt toàn cục Ctrl+Alt+A mở cửa sổ kéo-thả gửi nhanh trong app Electron (mặc định BẬT). */
+  globalShortcutEnabled: boolean;
 }
 
 /** Định danh file sao lưu cấu hình xuất từ Cài đặt (không bao giờ chứa token/secret). */

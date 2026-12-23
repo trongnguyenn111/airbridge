@@ -1,10 +1,11 @@
 // AirBridge Desktop — Electron System Tray cho Windows.
 // Khởi động server AirBridge (cổng 8765) như tiến trình con, Tray để mở UI desktop,
-// cửa sổ kéo-thả gửi file sang iPhone, tích hợp chuột phải Explorer (HKCU, guard win32),
-// mở thư mục nhận, xem trạng thái và thoát.
+// cửa sổ kéo-thả gửi file sang iPhone (phím tắt toàn cục Ctrl+Alt+A, tắt được),
+// thông báo desktop khi nhận file xong qua WebSocket localhost (tắt được),
+// tích hợp chuột phải Explorer (HKCU, guard win32), mở thư mục nhận, xem trạng thái và thoát.
 // Không crash khi headless/CI: chỉ typecheck/build trên Linux, không chạy GUI trong CI.
 // LƯU Ý: Hành vi Tray/BrowserWindow/Explorer trên Windows thật chưa được kiểm chứng thực tế.
-import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, Notification, shell, Tray } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,6 +17,13 @@ import {
   streamLocalFileToAirBridge,
   unregisterExplorerContextMenu,
 } from "./windows-integration";
+import {
+  GLOBAL_SHORTCUT_ACCELERATOR,
+  GLOBAL_SHORTCUT_LABEL,
+  parseReceiveEvent,
+  ReceiveNotificationCoalescer,
+  shortcutSyncAction,
+} from "./desktop-events";
 
 const parsedPort = Number(process.env.AIRBRIDGE_PORT ?? 8765);
 const PORT =
@@ -28,6 +36,17 @@ let dropWindow: BrowserWindow | null = null;
 let serverProc: ChildProcess | null = null;
 let statusLabel = "Trạng thái: đang khởi động…";
 let contextMenuEnabled = false;
+// Đồng bộ từ /api/settings (mặc định BẬT cả hai, khớp DEFAULT_SETTINGS phía server).
+let notificationsEnabled = true;
+let shortcutEnabled = true;
+let shortcutRegistered = false;
+let shortcutFailedThisSession = false;
+let desktopWs: WebSocket | null = null;
+let desktopWsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let desktopWsBackoffMs = 1000;
+let quitting = false;
+const receiveCoalescer = new ReceiveNotificationCoalescer();
+let receiveFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 interface RuntimePaths {
   serverEntry: string;
@@ -112,10 +131,16 @@ async function fetchPairedDevices(): Promise<PairedDeviceSummary[]> {
   }
 }
 
-function notifyUser(title: string, body: string): void {
+function notifyUser(title: string, body: string, onClick?: () => void): void {
+  if (!notificationsEnabled) {
+    console.log(`[AirBridge] (thông báo đang tắt) ${title}: ${body}`);
+    return;
+  }
   try {
     if (Notification.isSupported()) {
-      new Notification({ title, body }).show();
+      const notification = new Notification({ title, body });
+      if (onClick) notification.on("click", onClick);
+      notification.show();
       return;
     }
   } catch {
@@ -150,6 +175,160 @@ function openDropWindow(paths: RuntimePaths): void {
     dropWindow = null;
   });
   void dropWindow.loadURL(DROP_WINDOW_URL);
+}
+
+/** Phím tắt toàn cục: đang hiện và có tiêu điểm thì ẩn, còn lại mở/đưa lên trước. */
+function toggleDropWindow(paths: RuntimePaths): void {
+  if (dropWindow && !dropWindow.isDestroyed() && dropWindow.isVisible() && dropWindow.isFocused()) {
+    dropWindow.hide();
+    return;
+  }
+  openDropWindow(paths);
+}
+
+function syncGlobalShortcut(paths: RuntimePaths): void {
+  const action = shortcutSyncAction({
+    enabled: shortcutEnabled,
+    registered: shortcutRegistered,
+    failedThisSession: shortcutFailedThisSession,
+  });
+  if (action === "unregister") {
+    globalShortcut.unregister(GLOBAL_SHORTCUT_ACCELERATOR);
+    shortcutRegistered = false;
+    shortcutFailedThisSession = false;
+  } else if (action === "register") {
+    try {
+      shortcutRegistered = globalShortcut.register(GLOBAL_SHORTCUT_ACCELERATOR, () =>
+        toggleDropWindow(paths),
+      );
+    } catch {
+      shortcutRegistered = false;
+    }
+    if (!shortcutRegistered) {
+      // Phím bị ứng dụng khác chiếm: ghi rõ ở menu Tray, không giành lại mỗi vòng poll.
+      shortcutFailedThisSession = true;
+      console.log(
+        `[AirBridge] Không đăng ký được phím tắt ${GLOBAL_SHORTCUT_LABEL} (có thể bị ứng dụng khác chiếm).`,
+      );
+    }
+  }
+}
+
+interface DesktopSettingsPatch {
+  desktopNotifications?: boolean;
+  globalShortcutEnabled?: boolean;
+}
+
+/** Áp cài đặt desktop từ server/Tray: cập nhật cờ, đồng bộ phím tắt, vẽ lại menu. */
+function applyDesktopSettings(patch: DesktopSettingsPatch, paths: RuntimePaths): void {
+  if (typeof patch.desktopNotifications === "boolean") {
+    notificationsEnabled = patch.desktopNotifications;
+    if (!notificationsEnabled) {
+      receiveCoalescer.clear();
+      if (receiveFlushTimer) {
+        clearTimeout(receiveFlushTimer);
+        receiveFlushTimer = null;
+      }
+    }
+  }
+  if (typeof patch.globalShortcutEnabled === "boolean") {
+    if (patch.globalShortcutEnabled && !shortcutEnabled) {
+      shortcutFailedThisSession = false; // tắt rồi bật lại = thử đăng ký lại
+    }
+    shortcutEnabled = patch.globalShortcutEnabled;
+  }
+  syncGlobalShortcut(paths);
+  refreshMenu(paths);
+}
+
+async function toggleDesktopSetting(
+  key: "desktopNotifications" | "globalShortcutEnabled",
+  paths: RuntimePaths,
+): Promise<void> {
+  const next = key === "desktopNotifications" ? !notificationsEnabled : !shortcutEnabled;
+  let ok = false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ [key]: next }),
+    });
+    ok = res.ok;
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    void dialog.showErrorBox(
+      "AirBridge",
+      "Máy chủ AirBridge chưa sẵn sàng nên chưa lưu được cài đặt. Hãy thử lại sau vài giây.",
+    );
+    refreshMenu(paths);
+    return;
+  }
+  applyDesktopSettings({ [key]: next }, paths);
+}
+
+/**
+ * Nghe WebSocket desktop trên localhost để báo ngay khi nhận file xong, kể cả
+ * khi cửa sổ kéo-thả đang đóng và app chỉ chạy ở Tray. Tự nối lại với backoff
+ * khi server khởi động lại; nhiều file dồn dập gom thành 1 thông báo.
+ */
+function connectDesktopWs(paths: RuntimePaths): void {
+  if (quitting || desktopWs) return;
+  let ws: WebSocket;
+  try {
+    ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+  } catch {
+    scheduleDesktopWsReconnect(paths);
+    return;
+  }
+  desktopWs = ws;
+  ws.addEventListener("open", () => {
+    desktopWsBackoffMs = 1000;
+  });
+  ws.addEventListener("message", (event: MessageEvent) => {
+    if (!notificationsEnabled || typeof event.data !== "string") return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    const received = parseReceiveEvent(parsed);
+    if (!received) return;
+    receiveCoalescer.add(received);
+    if (!receiveFlushTimer) {
+      receiveFlushTimer = setTimeout(() => {
+        receiveFlushTimer = null;
+        const note = receiveCoalescer.flush();
+        if (note) {
+          notifyUser(note.title, note.body, () => void shell.openExternal(DESKTOP_URL));
+        }
+      }, receiveCoalescer.delayMs);
+    }
+  });
+  const onDown = () => {
+    if (desktopWs === ws) desktopWs = null;
+    scheduleDesktopWsReconnect(paths);
+  };
+  ws.addEventListener("close", onDown);
+  ws.addEventListener("error", () => {
+    try {
+      ws.close();
+    } catch {
+      /* close handler sẽ hẹn nối lại */
+    }
+  });
+}
+
+function scheduleDesktopWsReconnect(paths: RuntimePaths): void {
+  if (quitting || desktopWsReconnectTimer) return;
+  const delay = desktopWsBackoffMs;
+  desktopWsBackoffMs = Math.min(15_000, desktopWsBackoffMs * 2);
+  desktopWsReconnectTimer = setTimeout(() => {
+    desktopWsReconnectTimer = null;
+    connectDesktopWs(paths);
+  }, delay);
 }
 
 /** Xử lý gửi 1 hoặc nhiều file từ chuột phải Explorer (--send-file) hoặc kéo thả vào Tray. */
@@ -248,11 +427,18 @@ async function fetchStatus(paths: RuntimePaths, attempt = 0): Promise<void> {
     const res = await fetch(`http://127.0.0.1:${PORT}/api/settings`);
     if (!res.ok) throw new Error(String(res.status));
     const body = (await res.json()) as {
-      data?: { version?: string; devices?: number; effectiveDownloadDir?: string };
+      data?: {
+        version?: string;
+        devices?: number;
+        effectiveDownloadDir?: string;
+        settings?: DesktopSettingsPatch;
+      };
     };
     const data = body.data ?? {};
     statusLabel = `Trạng thái: đang chạy v${data.version ?? "?"} · ${data.devices ?? 0} thiết bị · cổng ${PORT}`;
     if (data.effectiveDownloadDir) paths.downloadDir = data.effectiveDownloadDir;
+    // Đồng bộ công tắc thông báo/phím tắt người dùng đổi trong trang Cài đặt.
+    if (data.settings) applyDesktopSettings(data.settings, paths);
   } catch {
     statusLabel = "Trạng thái: server chưa phản hồi";
     // Server vừa khởi động có thể chưa kịp nghe cổng: thử lại với backoff tăng dần.
@@ -285,7 +471,9 @@ function refreshMenu(paths: RuntimePaths): void {
     { label: statusLabel, enabled: false },
     { type: "separator" },
     {
-      label: "📤 Gửi file sang iPhone (cửa sổ kéo-thả)",
+      label: shortcutRegistered
+        ? `📤 Gửi file sang iPhone (cửa sổ kéo-thả · ${GLOBAL_SHORTCUT_LABEL})`
+        : "📤 Gửi file sang iPhone (cửa sổ kéo-thả)",
       click: () => openDropWindow(paths),
     },
     {
@@ -301,6 +489,28 @@ function refreshMenu(paths: RuntimePaths): void {
       click: () => void fetchStatus(paths),
     },
   ];
+
+  template.push(
+    { type: "separator" },
+    {
+      label: "🔔 Thông báo khi nhận file xong",
+      type: "checkbox",
+      checked: notificationsEnabled,
+      click: () => void toggleDesktopSetting("desktopNotifications", paths),
+    },
+    {
+      label: `⌨️ Phím tắt toàn cục ${GLOBAL_SHORTCUT_LABEL} mở cửa sổ kéo-thả`,
+      type: "checkbox",
+      checked: shortcutEnabled,
+      click: () => void toggleDesktopSetting("globalShortcutEnabled", paths),
+    },
+  );
+  if (shortcutEnabled && shortcutFailedThisSession) {
+    template.push({
+      label: `⚠️ ${GLOBAL_SHORTCUT_LABEL} đang bị ứng dụng khác chiếm — tắt/bật lại để thử lại`,
+      enabled: false,
+    });
+  }
 
   if (process.platform === "win32") {
     template.push(
@@ -381,6 +591,8 @@ if (!app.requestSingleInstanceLock()) {
           `Không tạo được biểu tượng khay hệ thống: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+      syncGlobalShortcut(paths);
+      connectDesktopWs(paths);
       void fetchStatus(paths);
       const initialSendFiles = parseSendFileArgs(process.argv);
       if (initialSendFiles.length > 0) {
@@ -400,6 +612,18 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("before-quit", () => {
+    quitting = true;
+    globalShortcut.unregisterAll();
+    shortcutRegistered = false;
+    if (desktopWsReconnectTimer) clearTimeout(desktopWsReconnectTimer);
+    if (receiveFlushTimer) clearTimeout(receiveFlushTimer);
+    receiveCoalescer.clear();
+    try {
+      desktopWs?.close();
+    } catch {
+      /* đang thoát */
+    }
+    desktopWs = null;
     if (dropWindow && !dropWindow.isDestroyed()) {
       dropWindow.destroy();
       dropWindow = null;

@@ -94,6 +94,8 @@ export const DEFAULT_SETTINGS: AirBridgeSettings = {
   remoteRelayEnabled: false, // mặc định TẮT: gửi file khác mạng cần relay tự host
   remoteRelayUrl: "",
   remoteRelaySenderUrl: DEFAULT_REMOTE_SENDER_URL,
+  desktopNotifications: true, // mặc định BẬT: báo khi nhận file xong, tắt được trong Cài đặt/Tray
+  globalShortcutEnabled: true, // mặc định BẬT: Ctrl+Alt+A mở cửa sổ kéo-thả (Electron), tắt được nếu trùng phím app khác
 };
 
 const BOOLEAN_KEYS: readonly (
@@ -109,6 +111,8 @@ const BOOLEAN_KEYS: readonly (
   | "httpsEnabled"
   | "mdnsEnabled"
   | "remoteRelayEnabled"
+  | "desktopNotifications"
+  | "globalShortcutEnabled"
 )[] = [
   "heicConvert",
   "heicKeepOriginal",
@@ -122,6 +126,8 @@ const BOOLEAN_KEYS: readonly (
   "httpsEnabled",
   "mdnsEnabled",
   "remoteRelayEnabled",
+  "desktopNotifications",
+  "globalShortcutEnabled",
 ];
 
 type NumericSettingKey =
@@ -281,6 +287,8 @@ export const EXPORTABLE_SETTING_KEYS: readonly (keyof AirBridgeSettings)[] = [
   "remoteRelayEnabled",
   "remoteRelayUrl",
   "remoteRelaySenderUrl",
+  "desktopNotifications",
+  "globalShortcutEnabled",
 ];
 
 /**

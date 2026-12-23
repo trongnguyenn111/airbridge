@@ -1,6 +1,7 @@
-// Logic thuần nhận diện phím tắt desktop: "/" hoặc Ctrl/Cmd+K focus ô tìm clipboard, Esc đóng lightbox/modal.
+// Logic thuần nhận diện phím tắt desktop: "/" hoặc Ctrl/Cmd+K focus ô tìm clipboard,
+// Ctrl/Cmd+O mở hộp chọn file gửi sang thiết bị đã ghép, Esc đóng lightbox/modal.
 
-export type DesktopShortcutAction = 'focus-clipboard-search' | 'close-modal';
+export type DesktopShortcutAction = 'focus-clipboard-search' | 'close-modal' | 'open-send-picker';
 
 export interface KeyEventLike {
   key: string;
@@ -49,6 +50,9 @@ export function matchDesktopShortcut(
   const keyLower = event.key.toLowerCase();
   if ((event.ctrlKey || event.metaKey) && !event.altKey && keyLower === 'k') {
     return 'focus-clipboard-search';
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && keyLower === 'o') {
+    return 'open-send-picker';
   }
 
   if (

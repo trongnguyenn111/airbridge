@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   formatBytes,
   sendFileFromDesktop,
@@ -12,6 +12,12 @@ interface DesktopSendSectionProps {
   compact?: boolean;
   onSent?: (fileName: string, size: number) => void;
   className?: string;
+  /** File thả ở bất kỳ đâu trong cửa sổ desktop (DesktopApp gom rồi chuyển vào đây). */
+  droppedFiles?: { files: File[]; nonce: number } | null;
+  onDroppedConsumed?: () => void;
+  /** Tăng số này để mở hộp chọn file (phím tắt Ctrl/Cmd+O). */
+  openPickerNonce?: number;
+  onOpenPickerConsumed?: () => void;
 }
 
 interface OutboundJob {
@@ -28,6 +34,10 @@ export default function DesktopSendSection({
   compact = false,
   onSent,
   className = '',
+  droppedFiles = null,
+  onDroppedConsumed,
+  openPickerNonce = 0,
+  onOpenPickerConsumed,
 }: DesktopSendSectionProps) {
   const toast = useToast();
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
@@ -75,8 +85,28 @@ export default function DesktopSendSection({
     }
   }
 
+  const handleSendFilesRef = useRef(handleSendFiles);
+  handleSendFilesRef.current = handleSendFiles;
+  const lastDroppedNonceRef = useRef(0);
+  useEffect(() => {
+    if (!droppedFiles || droppedFiles.nonce === lastDroppedNonceRef.current) return;
+    lastDroppedNonceRef.current = droppedFiles.nonce;
+    const files = droppedFiles.files;
+    onDroppedConsumed?.();
+    if (files.length > 0) void handleSendFilesRef.current(files);
+  }, [droppedFiles?.nonce]);
+
+  const lastPickerNonceRef = useRef(0);
+  useEffect(() => {
+    if (openPickerNonce === 0 || openPickerNonce === lastPickerNonceRef.current) return;
+    lastPickerNonceRef.current = openPickerNonce;
+    onOpenPickerConsumed?.(); // xóa nonce để chuyển tab quay lại không tự mở hộp chọn file
+    fileInputRef.current?.click();
+  }, [openPickerNonce, onOpenPickerConsumed]);
+
   function onDrop(e: DragEvent) {
     e.preventDefault();
+    e.stopPropagation(); // thả đúng khung này thì không để handler toàn cửa sổ gửi trùng
     setDragOver(false);
     void handleSendFiles(e.dataTransfer.files);
   }
@@ -89,7 +119,8 @@ export default function DesktopSendSection({
             📤 Gửi file từ PC sang iPhone
           </h2>
           <p className="mt-0.5 text-sm text-slate-300">
-            Kéo thả file vào khung bên dưới — iPhone đang mở AirBridge sẽ hiện nút tải ngay.
+            Kéo thả file vào khung bên dưới — hoặc thả ở bất kỳ đâu trong cửa sổ này, bấm
+            Ctrl+O để chọn file. iPhone đang mở AirBridge sẽ hiện nút tải ngay.
           </p>
         </div>
         {devices.length > 1 && (

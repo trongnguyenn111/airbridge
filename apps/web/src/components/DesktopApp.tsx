@@ -12,6 +12,9 @@ import {
   type TransferHistoryEntry,
 } from '../history';
 import { DEFAULT_PIN_TTL_MS, getPairingCountdown } from '../pairing';
+import {
+  buildReceiveNotification, hasDraggedFiles, shouldShowWebNotification,
+} from '../desktop-notify';
 import { matchDesktopShortcut } from '../shortcuts';
 import {
   FORCED_OFF_LABELS, parseSettingsBackupText, sensitiveEnabledInBackup,
@@ -101,10 +104,15 @@ export default function DesktopApp() {
   const settingsImportInputRef = useRef<HTMLInputElement>(null);
   const [remoteAudit, setRemoteAudit] = useState<RemoteAuditEntry[]>([]);
   const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
+  const [windowDragOver, setWindowDragOver] = useState(false);
+  const [droppedFiles, setDroppedFiles] = useState<{ files: File[]; nonce: number } | null>(null);
+  const [openPickerNonce, setOpenPickerNonce] = useState(0);
 
+  const isDropModeRef = useRef(false);
   const isDropMode =
     typeof location !== 'undefined' &&
     new URLSearchParams(location.search).get('mode') === 'drop';
+  isDropModeRef.current = isDropMode;
 
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
@@ -112,6 +120,10 @@ export default function DesktopApp() {
   const pendingFocusClipSearchRef = useRef(false);
   const qrCloseBtnRef = useRef<HTMLButtonElement>(null);
   const downloadDirDirtyRef = useRef(false);
+  const settingsInfoRef = useRef<SettingsInfo | null>(null);
+  settingsInfoRef.current = settingsInfo;
+  const dragDepthRef = useRef(0);
+  const dropSeqRef = useRef(0);
 
   const retryWaitSec = useRetryCountdown(wsStatus.state === 'reconnecting' ? wsStatus.nextRetryAt : null);
 
@@ -129,6 +141,35 @@ export default function DesktopApp() {
     setTransferHistory([]);
     toast('Đã xóa lịch sử truyền', 'ok');
   }, [toast]);
+
+  const notifyReceive = useCallback(
+    (kind: 'upload' | 'camera', fileName: string, from?: string) => {
+      const enabled = settingsInfoRef.current?.settings.desktopNotifications ?? true;
+      const permission = typeof Notification !== 'undefined' ? Notification.permission : null;
+      if (
+        !shouldShowWebNotification({
+          enabled,
+          permission,
+          documentHidden: document.hidden,
+          documentHasFocus: document.hasFocus(),
+          isDropMode: isDropModeRef.current,
+        })
+      ) {
+        return;
+      }
+      try {
+        const content = buildReceiveNotification({ kind, fileName, from });
+        const notif = new Notification(content.title, { body: content.body, tag: content.tag });
+        notif.onclick = () => {
+          window.focus();
+          notif.close();
+        };
+      } catch {
+        /* trình duyệt không cho hiện thông báo thì toast trong trang vẫn còn */
+      }
+    },
+    [],
+  );
 
   const loadSettings = useCallback(async (forceSyncInput = false) => {
     try {
@@ -351,6 +392,26 @@ export default function DesktopApp() {
     }
   }
 
+  async function handleToggleDesktopNotifications(enabled: boolean) {
+    if (enabled && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        /* người dùng từ chối thì app Electron vẫn báo như thường */
+      }
+    }
+    await patchSettings(
+      { desktopNotifications: enabled },
+      enabled ? 'Đã bật thông báo desktop khi nhận file xong' : 'Đã tắt thông báo desktop',
+    );
+    if (enabled && typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+      toast(
+        'Trình duyệt đang chặn thông báo của trang này nên tab trình duyệt sẽ không báo; app AirBridge (Electron) vẫn hiện thông báo như thường.',
+        'info',
+      );
+    }
+  }
+
   async function handleExportSettings() {
     setSettingsBackupBusy(true);
     try {
@@ -565,6 +626,7 @@ export default function DesktopApp() {
         } else if (msg.type === 'upload') {
           const name = msg.file?.name ?? '';
           toast(`📥 Nhận file mới: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          if (name) notifyReceive('upload', name, msg.from);
           if (name) {
             setTransferHistory(
               appendTransferHistory({
@@ -602,6 +664,7 @@ export default function DesktopApp() {
         } else if (msg.type === 'camera') {
           const name = msg.file?.name ?? '';
           toast(`📸 Ảnh mới chụp: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          if (name) notifyReceive('camera', name, msg.from);
           if (name) {
             setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done' }));
           }
@@ -655,7 +718,7 @@ export default function DesktopApp() {
       handle.close();
       wsRef.current = null;
     };
-  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteRelay, loadRemoteAudit, copyText, toast]);
+  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteRelay, loadRemoteAudit, copyText, toast, notifyReceive]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -685,6 +748,14 @@ export default function DesktopApp() {
       if (action === 'close-modal') {
         e.preventDefault();
         setQrLightboxOpen(false);
+      } else if (action === 'open-send-picker') {
+        e.preventDefault();
+        if ((devices?.length ?? 0) === 0) {
+          toast('Chưa có iPhone nào kết nối. Hãy ghép đôi iPhone trước rồi gửi file.', 'error');
+        } else {
+          setActiveTab('inbox');
+          setOpenPickerNonce((n) => n + 1);
+        }
       } else if (action === 'focus-clipboard-search') {
         e.preventDefault();
         if (activeTab === 'clip') {
@@ -698,7 +769,51 @@ export default function DesktopApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [qrLightboxOpen, activeTab]);
+  }, [qrLightboxOpen, activeTab, devices, toast]);
+
+  // Kéo-thả file ở bất kỳ đâu trong cửa sổ desktop: hiện lớp phủ, thả là gửi
+  // tới thiết bị đã ghép (chuyển về tab Hộp thư để thấy tiến trình). Chỉ chặn
+  // khi kéo file thật — kéo chữ vào ô nhập giữ nguyên. preventDefault ở
+  // dragover/drop cũng ngăn trình duyệt tự mở file làm mất trang AirBridge.
+  useEffect(() => {
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasDraggedFiles(e.dataTransfer?.types)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setWindowDragOver(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!hasDraggedFiles(e.dataTransfer?.types)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasDraggedFiles(e.dataTransfer?.types)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setWindowDragOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasDraggedFiles(e.dataTransfer?.types)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setWindowDragOver(false);
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length === 0) return;
+      if (!isDropModeRef.current) setActiveTab('inbox');
+      dropSeqRef.current += 1;
+      setDroppedFiles({ files, nonce: dropSeqRef.current });
+    };
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
 
   useEffect(() => {
     if (!qrLightboxOpen) return;
@@ -786,13 +901,37 @@ export default function DesktopApp() {
 
   const activeStep = isPinActive ? 2 : (devices?.length ?? 0) > 0 || lastPairedDevice ? 3 : 1;
 
+  const dragOverlay = windowDragOver ? (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-cyan-500/15 p-6 backdrop-blur-[2px]"
+    >
+      <div className="rounded-[2rem] border-4 border-dashed border-cyan-300 bg-slate-950/80 px-8 py-10 text-center">
+        <div className="text-5xl">📲</div>
+        <p className="mt-3 text-xl font-bold text-slate-50">Thả file để gửi sang iPhone</p>
+        <p className="mt-1 text-sm text-slate-300">
+          {(devices?.length ?? 0) === 0
+            ? 'Chưa có iPhone nào ghép đôi — ghép đôi trước đã nhé'
+            : devices?.length === 1
+              ? `Gửi tới ${devices[0]?.deviceName ?? devices[0]?.name ?? 'iPhone'}`
+              : `Gửi tới tất cả ${devices?.length} thiết bị đã ghép (hoặc chọn đích trong khung gửi)`}
+        </p>
+      </div>
+    </div>
+  ) : null;
+
   // Chế độ cửa sổ kéo-thả gọn cho Electron Tray / Explorer trên Windows (?mode=drop)
   if (isDropMode) {
     return (
       <div className="mx-auto w-full max-w-lg px-4 py-5">
+        {dragOverlay}
         <DesktopSendSection
           compact
           devices={devices ?? []}
+          droppedFiles={droppedFiles}
+          onDroppedConsumed={() => setDroppedFiles(null)}
+          openPickerNonce={openPickerNonce}
+          onOpenPickerConsumed={() => setOpenPickerNonce(0)}
           onSent={(fileName, size) => {
             setTransferHistory(
               appendTransferHistory({
@@ -816,6 +955,7 @@ export default function DesktopApp() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-6 sm:pt-8">
+      {dragOverlay}
       <header className="glass flex flex-wrap items-center justify-between gap-3 rounded-3xl px-5 py-4">
         <div className="flex items-center gap-3">
           <img src="/icons/icon.png" alt="" className="h-11 w-11 rounded-2xl" />
@@ -1284,6 +1424,10 @@ export default function DesktopApp() {
 
           <DesktopSendSection
             devices={devices ?? []}
+            droppedFiles={droppedFiles}
+            onDroppedConsumed={() => setDroppedFiles(null)}
+            openPickerNonce={openPickerNonce}
+            onOpenPickerConsumed={() => setOpenPickerNonce(0)}
             onSent={(fileName, size) => {
               setTransferHistory(
                 appendTransferHistory({
@@ -1481,6 +1625,36 @@ export default function DesktopApp() {
                   <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
                     checked={settingsInfo.settings.remoteEnabled}
                     onChange={(e) => void patchSettings({ remoteEnabled: e.target.checked }, e.target.checked ? 'Đã bật điều khiển PC' : 'Đã tắt điều khiển PC')} />
+                </label>
+
+                <label className="flex min-h-[56px] items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-100">🔔 Thông báo desktop khi nhận file xong</span>
+                    <span className="block text-xs text-slate-300">
+                      Mặc định BẬT. App AirBridge trên máy tính hiện thông báo hệ điều hành khi iPhone gửi
+                      file/ảnh xong (nhiều file dồn dập gom thành 1 thông báo), kể cả khi chỉ chạy ở khay
+                      hệ thống. Bật ở đây cũng xin quyền thông báo cho tab trình duyệt này khi tab đang ẩn —
+                      nếu đã dùng app AirBridge thì không cần cấp quyền trình duyệt để tránh báo trùng.
+                    </span>
+                  </span>
+                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
+                    checked={settingsInfo.settings.desktopNotifications}
+                    onChange={(e) => void handleToggleDesktopNotifications(e.target.checked)} />
+                </label>
+
+                <label className="flex min-h-[56px] items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-100">⌨️ Phím tắt toàn cục Ctrl+Alt+A</span>
+                    <span className="block text-xs text-slate-300">
+                      Mặc định BẬT (chỉ app AirBridge trên máy tính). Bấm ở bất kỳ đâu để mở/ẩn cửa sổ
+                      kéo-thả gửi nhanh sang thiết bị đã ghép; trong trang này còn có Ctrl+O chọn file gửi,
+                      Ctrl+K tìm chữ đã chép, Esc đóng hộp thoại. Nếu phím bị ứng dụng khác chiếm, tắt mục
+                      này hoặc đổi phím tắt của ứng dụng kia rồi bật lại.
+                    </span>
+                  </span>
+                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
+                    checked={settingsInfo.settings.globalShortcutEnabled}
+                    onChange={(e) => void patchSettings({ globalShortcutEnabled: e.target.checked }, e.target.checked ? 'Đã bật phím tắt Ctrl+Alt+A' : 'Đã tắt phím tắt Ctrl+Alt+A')} />
                 </label>
               </div>
 

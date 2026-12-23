@@ -226,6 +226,8 @@ export interface AirBridgeSettings {
   remoteRelayEnabled: boolean;
   remoteRelayUrl: string;
   remoteRelaySenderUrl: string;
+  desktopNotifications: boolean;
+  globalShortcutEnabled: boolean;
 }
 
 export type RemoteRelaySessionState =
