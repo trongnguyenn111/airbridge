@@ -149,7 +149,7 @@ export interface ResumableUploadOptions {
   token?: string | null;
   baseUrl?: string;
   chunkSize?: number;
-  kind?: 'upload' | 'camera';
+  kind?: 'upload' | 'camera' | 'paste';
   /** Ngưỡng tối đa tính SHA-256 trên client (mặc định 256 MB mobile / 512 MB desktop). */
   maxClientHashBytes?: number;
   /** Cho phép truyền trước hash (chủ yếu dùng trong test sai checksum). */

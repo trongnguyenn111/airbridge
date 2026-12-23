@@ -37,7 +37,10 @@ import {
   AIRBRIDGE_PORT,
   AIRBRIDGE_VERSION,
   DEFAULT_REMOTE_SENDER_URL,
+  PASTE_IMAGE_MAX_BYTES,
   isValidSha256Hex,
+  pasteImageMagicMatches,
+  validatePasteImageMeta,
 } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
 import {
@@ -3504,7 +3507,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       mime?: string;
       chunkSize?: number;
       expectedSha256?: string;
-      kind?: "upload" | "camera";
+      kind?: "upload" | "camera" | "paste";
     };
   }>("/api/uploads/init", async (req, reply) => {
     const device = requireAuth(req, reply);
@@ -3521,6 +3524,25 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     ) {
       return reply.code(400).send({ ok: false, error: "Kích thước file không hợp lệ (tối đa 4 GB)" });
     }
+    // Dán ảnh từ clipboard (r5): ép trần riêng ngay lúc init — chỉ PNG/JPEG/GIF/WebP/BMP,
+    // đuôi file khớp MIME, tối đa 25 MiB. Magic bytes kiểm lại lúc complete.
+    if (body.kind === "paste") {
+      const verdict = validatePasteImageMeta({
+        mime: typeof body.mime === "string" ? body.mime : "",
+        size: body.size,
+        filename: body.filename,
+      });
+      if (!verdict.ok) {
+        const status = verdict.reason === "too-large" ? 413 : 415;
+        const error =
+          verdict.reason === "too-large"
+            ? `Ảnh dán vượt giới hạn ${Math.round(PASTE_IMAGE_MAX_BYTES / (1024 * 1024))} MB mỗi ảnh`
+            : verdict.reason === "empty"
+              ? "Ảnh dán trống (0 byte)"
+              : "Ảnh dán chỉ nhận định dạng PNG/JPEG/GIF/WebP/BMP với đuôi file khớp";
+        return reply.code(status).send({ ok: false, error });
+      }
+    }
     if (body.expectedSha256 !== undefined && body.expectedSha256 !== "" && !isValidSha256Hex(body.expectedSha256)) {
       return reply.code(400).send({ ok: false, error: "Mã SHA-256 kỳ vọng không hợp lệ" });
     }
@@ -3528,8 +3550,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     // và giữ chỗ trong batch (trần số file/tổng dung lượng) trước khi tạo phiên nối tiếp.
     let folderPath: ReturnType<typeof parseFolderRelativePath> = null;
     if (body.relativePath !== undefined || body.folderBatchId !== undefined) {
-      if (body.kind === "camera") {
-        return reply.code(400).send({ ok: false, error: "Ảnh chụp không gửi kèm cấu trúc thư mục" });
+      if (body.kind === "camera" || body.kind === "paste") {
+        return reply.code(400).send({ ok: false, error: "Ảnh chụp/dán không gửi kèm cấu trúc thư mục" });
       }
       folderPath = parseFolderRelativePath(body.relativePath, body.filename);
       if (!folderPath) {
@@ -3562,7 +3584,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ...(typeof body.expectedSha256 === "string" && body.expectedSha256
         ? { expectedSha256: body.expectedSha256 }
         : {}),
-      kind: body.kind === "camera" ? "camera" : "upload",
+      kind: body.kind === "camera" || body.kind === "paste" ? body.kind : "upload",
     });
     return { ok: true, data: created };
   });
@@ -3710,6 +3732,25 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
 
       const { record, partPath, actualSha256, expectedSha256, checksumStatus } = verified;
+      // Ảnh dán (r5): magic bytes phải khớp định dạng đã khai lúc init — file giả danh
+      // .png không vào Hộp thư; file tạm bị xóa, không để lại rác chờ TTL.
+      if (record.kind === "paste") {
+        const head = Buffer.alloc(16);
+        const handle = await fsp.open(partPath, "r");
+        try {
+          await handle.read(head, 0, head.length, 0);
+        } finally {
+          await handle.close().catch(() => undefined);
+        }
+        if (!pasteImageMagicMatches(record.mime, head)) {
+          await resumableUploads.cleanupRecord(record.id);
+          return reply.code(415).send({
+            ok: false,
+            error: "Nội dung ảnh dán không khớp định dạng đã khai (PNG/JPEG/GIF/WebP/BMP) — đã từ chối, không lưu vào Hộp thư",
+          });
+        }
+      }
+      const inboxSource: InboxItemSource = record.kind === "paste" ? "clipboard" : record.kind;
       if (checksumStatus === "mismatch" && expectedSha256) {
         const { inboxItem } = await quarantineChecksumMismatch({
           srcPath: partPath,
@@ -3719,7 +3760,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           actualSha256,
           expectedSha256,
           from: device.name,
-          source: record.kind,
+          source: inboxSource,
           exceptDeviceId: device.id,
         });
         await resumableUploads.cleanupMetadataOnly(record.id);
@@ -3796,7 +3837,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         ...(expectedSha256 ? { expectedSha256 } : {}),
         checksumStatus,
         from: device.name,
-        source: record.kind,
+        source: inboxSource,
         exceptDeviceId: device.id,
         // Gửi cả thư mục không tự mở từng file trên PC (tránh mở hàng loạt cửa sổ).
         allowAutoOpen: !folderPath,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { formatBytes, toVietnameseError, type ChecksumStatus, type GuestPublicInfo } from '../api';
 import { ApiError, httpStatusMessage } from '../errors';
+import { extractPastedFiles, planPasteImages, PASTE_IMAGE_MAX_BYTES, PASTE_IMAGE_MAX_COUNT } from '../paste-image';
 import { getClientSha256MaxBytes, hashBlobIncremental } from '../sha256';
 import { useToast } from './Toasts';
 
@@ -251,6 +252,42 @@ export default function GuestApp() {
     });
   }
 
+  // Dán ảnh từ clipboard (r5): đi đường upload khách cũ nên giữ nguyên giới hạn phiên
+  // (số file/tổng dung lượng/duyệt của chủ PC); trần hiệu lực là min(trần ảnh dán, giới hạn khách).
+  useEffect(() => {
+    if (!info || expired || fatalError) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = extractPastedFiles(e.clipboardData);
+      if (files.length === 0) return;
+      e.preventDefault();
+      const remainingFiles = Math.max(0, info.limits.maxFiles - info.usage.filesCount);
+      if (remainingFiles === 0) {
+        toast('Phiên khách đã đủ số file — hãy nhờ chủ máy tạo mã QR mới', 'error');
+        return;
+      }
+      const plan = planPasteImages(files, {
+        maxBytes: Math.min(PASTE_IMAGE_MAX_BYTES, info.limits.maxFileBytes),
+        maxCount: Math.min(PASTE_IMAGE_MAX_COUNT, remainingFiles),
+      });
+      if (plan.rejected.length > 0) {
+        const first = plan.rejected[0]!;
+        toast(
+          `Không dán được ${first.name}: ${first.reason}${plan.rejected.length > 1 ? ` (và ${plan.rejected.length - 1} mục nữa)` : ''}`,
+          'error',
+        );
+      }
+      if (plan.accepted.length > 0) {
+        toast(`🖼️ Đang gửi ${plan.accepted.length} ảnh vừa dán sang PC…`, 'info');
+        void (async () => {
+          for (const file of plan.accepted) await sendOneFile(file);
+        })();
+      }
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+    // sendOneFile dùng info/token hiện tại; đăng ký lại khi info đổi (sau mỗi lần gửi).
+  }, [info, expired, fatalError, toast]);
+
   async function handleFilesChosen(list: FileList | null) {
     if (!list || list.length === 0) return;
     for (const file of [...list]) {
@@ -409,6 +446,9 @@ export default function GuestApp() {
             <p className="mt-3 text-xs text-slate-300">
               Đã gửi <strong>{info.usage.filesCount}/{info.limits.maxFiles}</strong> file · tối đa{' '}
               <strong>{formatBytes(info.limits.maxFileBytes)}</strong> mỗi file.
+            </p>
+            <p className="mt-1 text-xs text-cyan-200">
+              🖼️ Hoặc sao chép ảnh rồi dán (Ctrl+V / chạm giữ → Dán) — ảnh gửi như file thường, vẫn theo giới hạn phiên khách ở trên.
             </p>
 
             {uploads.length > 0 && (

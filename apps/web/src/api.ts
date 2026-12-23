@@ -708,9 +708,11 @@ export function uploadFileWithResume(
   onProgress: (metrics: ResumableUploadProgress) => void,
   signal?: AbortSignal,
   folder?: { relativePath: string; folderBatchId: string },
+  kind?: 'upload' | 'camera' | 'paste',
 ): Promise<ResumableUploadResult<FileItem>> {
   return uploadFileResumable<FileItem>({
     file,
+    ...(kind ? { kind } : {}),
     ...(folder ? { relativePath: folder.relativePath, folderBatchId: folder.folderBatchId } : {}),
     token: auth.token,
     onProgress,

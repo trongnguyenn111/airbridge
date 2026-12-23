@@ -29,6 +29,73 @@ export const FOLDER_UPLOAD_MAX_PATH_SEGMENTS = 8;
 /** Tối đa độ dài chuỗi đường dẫn tương đối (ký tự). */
 export const FOLDER_UPLOAD_MAX_PATH_CHARS = 512;
 
+/**
+ * Dán ảnh từ clipboard trên web (vòng r5): ảnh dán đi đường upload nối tiếp như file thường
+ * (tiến trình + receipt "Đã lưu trên PC" + vào Hộp thư, source "clipboard"), nhưng bị ép thêm
+ * trần riêng vì clipboard là nguồn không tin cậy: chỉ định dạng raster phổ biến (không SVG —
+ * chứa script; không HEIC/TIFF), mỗi ảnh tối đa 25 MiB, tối đa 10 ảnh mỗi lần dán.
+ * Server ép thật lúc init (MIME + đuôi file khớp + dung lượng) và lúc complete (magic bytes
+ * khớp định dạng đã khai); client chỉ kiểm tra trước để báo sớm. Khách QR dán ảnh vẫn qua
+ * đường upload khách cũ và giữ nguyên giới hạn phiên khách (thấp hơn thì lấy giới hạn khách).
+ */
+export const PASTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+export const PASTE_IMAGE_MAX_COUNT = 10;
+/** MIME ảnh dán được phép -> đuôi file chuẩn. */
+export const PASTE_IMAGE_MIME_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+  "image/bmp": ".bmp",
+};
+
+export type PasteImageRejectReason = "unsupported-format" | "empty" | "too-large" | "extension-mismatch";
+
+/** Kiểm tra metadata ảnh dán (MIME + dung lượng + đuôi file nếu có). Thuần, dùng cả client/server. */
+export function validatePasteImageMeta(meta: {
+  mime: string;
+  size: number;
+  filename?: string;
+  maxBytes?: number;
+}): { ok: true; extension: string } | { ok: false; reason: PasteImageRejectReason } {
+  const mime = (meta.mime.split(";")[0] ?? "").trim().toLowerCase();
+  const extension = PASTE_IMAGE_MIME_EXTENSIONS[mime];
+  if (!extension) return { ok: false, reason: "unsupported-format" };
+  if (!Number.isSafeInteger(meta.size) || meta.size <= 0) return { ok: false, reason: "empty" };
+  const maxBytes = meta.maxBytes ?? PASTE_IMAGE_MAX_BYTES;
+  if (meta.size > maxBytes) return { ok: false, reason: "too-large" };
+  if (meta.filename !== undefined) {
+    const lower = meta.filename.toLowerCase();
+    const extOk =
+      lower.endsWith(extension) || (mime === "image/jpeg" && lower.endsWith(".jpeg"));
+    if (!extOk) return { ok: false, reason: "extension-mismatch" };
+  }
+  return { ok: true, extension };
+}
+
+/** Magic bytes đầu file có khớp định dạng ảnh đã khai không (chặn file giả danh .png). */
+export function pasteImageMagicMatches(mime: string, head: Uint8Array): boolean {
+  const clean = (mime.split(";")[0] ?? "").trim().toLowerCase();
+  const startsWith = (bytes: number[], offset = 0): boolean =>
+    head.length >= offset + bytes.length && bytes.every((b, i) => head[offset + i] === b);
+  const ascii = (text: string, offset = 0): boolean =>
+    startsWith([...text].map((c) => c.charCodeAt(0)), offset);
+  switch (clean) {
+    case "image/png":
+      return startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/jpeg":
+      return startsWith([0xff, 0xd8, 0xff]);
+    case "image/gif":
+      return ascii("GIF87a") || ascii("GIF89a");
+    case "image/webp":
+      return ascii("RIFF") && ascii("WEBP", 8);
+    case "image/bmp":
+      return ascii("BM");
+    default:
+      return false;
+  }
+}
+
 /** Phiên gửi thư mục server cấp: client gắn batchId + relativePath vào từng file nối tiếp. */
 export interface FolderUploadBatchInfo {
   batchId: string;

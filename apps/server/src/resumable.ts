@@ -39,7 +39,7 @@ export interface ResumableUploadRecord {
   mime: string;
   chunkSize: number;
   offset: number;
-  kind: "upload" | "camera";
+  kind: "upload" | "camera" | "paste";
   expectedSha256?: string;
   status: "uploading" | "verifying" | "done" | "mismatch" | "cancelled";
   checksumStatus?: ChecksumStatus;
@@ -135,7 +135,7 @@ export class ResumableUploadManager {
     mime?: string;
     chunkSize?: number;
     expectedSha256?: string;
-    kind?: "upload" | "camera";
+    kind?: "upload" | "camera" | "paste";
     now?: number;
   }): Promise<ResumableUploadInitResponse> {
     await fsp.mkdir(this.uploadsDir, { recursive: true });

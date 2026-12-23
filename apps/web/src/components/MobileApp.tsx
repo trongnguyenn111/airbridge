@@ -15,6 +15,7 @@ import {
   type FolderFileEntry,
 } from '../folder';
 import { isExpiredPinError } from '../pairing';
+import { extractPastedFiles, planPasteImages } from '../paste-image';
 import { decideBootstrapSession, defaultDeviceName, loadSavedMobileTab, saveMobileTab, type MobileTab } from '../session';
 import { matchDesktopShortcut } from '../shortcuts';
 import { formatEta, formatSpeed, matchesClipSearch, sentVsSavedLabel } from '../transfer';
@@ -123,6 +124,8 @@ export default function MobileApp() {
   const jobFilesRef = useRef<Map<number, File>>(new Map());
   // File thuộc lần gửi thư mục nào (r4): giữ tới khi gửi xong để Gửi lại vẫn đúng cấu trúc.
   const jobFolderRef = useRef<Map<number, { relativePath: string; folderBatchId: string }>>(new Map());
+  // Ảnh dán từ clipboard (r5): giữ kind tới khi gửi xong để Gửi lại vẫn bị ép trần ảnh dán.
+  const jobKindRef = useRef<Map<number, 'paste'>>(new Map());
   // Gửi lại 1 chạm từ lịch sử: chỉ giữ tham chiếu File trong phiên này (không lưu nội dung,
   // không qua localStorage). Tải lại trang là trình duyệt không cho đọc lại file cũ -> nút tự ẩn.
   const historyFilesRef = useRef<Map<string, File>>(new Map());
@@ -521,6 +524,7 @@ export default function MobileApp() {
         const file = jobFilesRef.current.get(jobId);
         if (!file) continue;
         const folder = jobFolderRef.current.get(jobId);
+        const jobKind = jobKindRef.current.get(jobId);
         const displayName = folder?.relativePath ?? file.name;
 
         const controller = new AbortController();
@@ -551,6 +555,7 @@ export default function MobileApp() {
             (metrics) => updateJobProgress(jobId, metrics),
             controller.signal,
             folder,
+            jobKind,
           );
           const savedFiles = result.files;
           const convError = savedFiles.find((f) => f.conversionError)?.conversionError;
@@ -559,6 +564,7 @@ export default function MobileApp() {
           const isDangerous = savedFiles.some((f) => f.dangerous);
           jobFilesRef.current.delete(jobId);
           jobFolderRef.current.delete(jobId);
+          jobKindRef.current.delete(jobId);
           setJobs((prev) =>
             prev.map((x) =>
               x.id === jobId
@@ -682,7 +688,7 @@ export default function MobileApp() {
     processQueueRef.current = processQueue;
   }, [processQueue]);
 
-  function sendFiles(list: FileList | File[]) {
+  function sendFiles(list: FileList | File[], kind?: 'paste') {
     const chosen = [...list];
     if (!chosen.length) return;
     queuePausedRef.current = false;
@@ -690,6 +696,7 @@ export default function MobileApp() {
     const newJobs: UploadJob[] = chosen.map((f) => {
       const id = ++jobSeq.current;
       jobFilesRef.current.set(id, f);
+      if (kind) jobKindRef.current.set(id, kind);
       pendingQueueRef.current.push(id);
       return {
         id,
@@ -875,6 +882,7 @@ export default function MobileApp() {
         else {
           jobFilesRef.current.delete(j.id);
           jobFolderRef.current.delete(j.id);
+          jobKindRef.current.delete(j.id);
         }
       }
       return keep;
@@ -1077,6 +1085,34 @@ export default function MobileApp() {
       })
       .catch(() => sendFiles(dt.files));
   }
+
+  // Dán ảnh từ clipboard (r5): chỉ chặn sự kiện paste khi clipboard có file; dán chữ
+  // vào ô nhập vẫn hoạt động như cũ. Ảnh hợp lệ vào hàng đợi gửi thường (tiến trình +
+  // receipt "Đã lưu trên PC"), server ép trần 25 MB + định dạng PNG/JPEG/GIF/WebP/BMP.
+  useEffect(() => {
+    if (!paired) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = extractPastedFiles(e.clipboardData);
+      if (files.length === 0) return;
+      e.preventDefault();
+      const plan = planPasteImages(files);
+      if (plan.rejected.length > 0) {
+        const first = plan.rejected[0]!;
+        toast(
+          `Không dán được ${first.name}: ${first.reason}${plan.rejected.length > 1 ? ` (và ${plan.rejected.length - 1} mục nữa)` : ''}`,
+          'error',
+        );
+      }
+      if (plan.accepted.length > 0) {
+        setTab('send');
+        sendFiles(plan.accepted, 'paste');
+        toast(`🖼️ Đang gửi ${plan.accepted.length} ảnh vừa dán vào Hộp thư PC…`, 'info');
+      }
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+    // sendFiles dùng ref/setState ổn định; đăng ký lại khi trạng thái ghép đôi đổi.
+  }, [paired, toast]);
 
   async function pasteFromDevice() {
     if (!navigator.clipboard?.readText) {
@@ -1654,6 +1690,9 @@ export default function MobileApp() {
               <h2 className="text-xl font-bold text-slate-50">📋 Chép &amp; dán chữ</h2>
               <p className="mt-1 text-sm text-slate-300">
                 Gửi đoạn chữ sang PC để dán ngay bằng Ctrl+V, hoặc lấy chữ vừa sao chép trên PC về iPhone.
+              </p>
+              <p className="mt-1 text-sm text-cyan-200">
+                🖼️ Dán ảnh cũng được: sao chép ảnh rồi dán (Ctrl+V / chạm giữ → Dán) ở bất kỳ tab nào — ảnh vào Hộp thư PC như file ảnh (PNG/JPEG/GIF/WebP/BMP, tối đa 25 MB/ảnh, 10 ảnh/lần).
               </p>
 
               <label htmlFor="clip-text" className="mb-1.5 mt-4 block text-sm font-medium text-slate-200">

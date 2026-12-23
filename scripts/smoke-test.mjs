@@ -397,6 +397,42 @@ check(
   `receipt=${JSON.stringify(folderComplete.body?.data?.receipt ?? null)}`,
 );
 
+// Dán ảnh clipboard (r5): kind paste -> receipt đã lưu; giả danh .png bị 415 ở complete
+const pastePayload = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(64, 7),
+]);
+const pasteInit = await json("/api/uploads/init", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ filename: "anh-dan-smoke.png", size: pastePayload.length, mime: "image/png", kind: "paste" }),
+});
+const pasteUploadId = pasteInit.body?.data?.uploadId ?? "";
+await json(`/api/uploads/${pasteUploadId}/chunk`, {
+  method: "PUT",
+  headers: { ...auth2, "content-type": "application/octet-stream", "x-chunk-offset": "0" },
+  body: pastePayload,
+});
+const pasteComplete = await json(`/api/uploads/${pasteUploadId}/complete`, {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({}),
+});
+const pasteSvgInit = await json("/api/uploads/init", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ filename: "a.svg", size: 10, mime: "image/svg+xml", kind: "paste" }),
+});
+check(
+  "dán ảnh clipboard vào Hộp thư + receipt, SVG bị chặn (r5)",
+  pasteInit.status === 200 &&
+    pasteComplete.status === 200 &&
+    pasteComplete.body?.data?.receipt?.saved === true &&
+    String(pasteComplete.body?.data?.receipt?.relativePath ?? "").includes("anh-dan-smoke.png") &&
+    pasteSvgInit.status === 415,
+  `receipt=${JSON.stringify(pasteComplete.body?.data?.receipt ?? null)} svg=${pasteSvgInit.status}`,
+);
+
 const badHashForm = new FormData();
 badHashForm.append("file", new Blob([Buffer.from("sai-hash")]), "smoke-bad-hash.txt");
 const badHashRes = await json("/api/upload", {
