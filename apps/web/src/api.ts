@@ -160,6 +160,16 @@ export interface InboxResponse {
   settings: AirBridgeSettings;
 }
 
+export interface InboxBulkDeleteResult {
+  /** Id đã gỡ khỏi hộp thư (file trên đĩa đã xóa, trừ khi có ghi chú ở notes). */
+  deleted: string[];
+  /** Id bị bỏ qua, không xóa: not-found / not-inbox-file / unsafe-path / delete-failed. */
+  skipped: { id: string; reason: string }[];
+  /** Ghi chú cho id đã gỡ: shared-path-kept-file / file-already-missing. */
+  notes: { id: string; reason: string }[];
+  total: number;
+}
+
 export interface Status {
   paired: boolean;
   deviceName?: string;
@@ -439,6 +449,7 @@ export type WsEvent =
   | { type: 'presence'; deviceId?: string; online?: boolean }
   | { type: 'upload'; file?: FileItem; from?: string }
   | { type: 'inbox'; item?: InboxItem }
+  | { type: 'inbox-deleted'; ids?: string[] }
   | { type: 'clipboard'; item?: { text?: string; from?: string; at?: string; source?: ClipboardSource } }
   | { type: 'open-link'; url?: string; from?: string }
   | { type: 'revoke'; deviceId?: string }
@@ -490,13 +501,23 @@ export const api = {
     }),
   status: () => request<Status>('/api/status'),
   files: () => request<FileItem[]>('/api/files'),
-  inbox: (params?: { filter?: string; q?: string }) => {
+  inbox: (params?: { filter?: string; q?: string; from?: string; to?: string; ext?: string }) => {
     const qs = new URLSearchParams();
     if (params?.filter && params.filter !== 'all') qs.set('filter', params.filter);
     if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.ext) qs.set('ext', params.ext);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<InboxResponse>(`/api/inbox${suffix}`);
   },
+  // Xóa hàng loạt file trong Hộp thư (r8): chỉ gửi id mục + xác nhận tường
+  // minh, không bao giờ gửi đường dẫn — server tự tra mục và chống traversal.
+  bulkDeleteInbox: (ids: string[]) =>
+    request<InboxBulkDeleteResult>('/api/inbox/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids, confirm: true }),
+    }),
   sendInboxText: (payload: { text?: string; url?: string }) =>
     request<InboxItem>('/api/inbox/text', { method: 'POST', body: JSON.stringify(payload) }),
   saveInboxText: (id: string) =>

@@ -451,13 +451,114 @@ export function hasBlockedUrlScheme(raw: string): boolean {
   return scheme !== "http" && scheme !== "https";
 }
 
-function normalizeVietnamese(text: string): string {
+/** Bỏ dấu tiếng Việt + thường hóa để tìm không dấu ("anh dep" khớp "Ảnh đẹp", đ→d). */
+export function foldVietnameseText(text: string): string {
   return text
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d")
     .replace(/Đ/g, "d")
     .toLowerCase();
+}
+
+const normalizeVietnamese = foldVietnameseText;
+
+/**
+ * Kiểm tra chặt ngày lọc YYYY-MM-DD là ngày lịch thật (2026-02-30 bị loại).
+ * Trả chuỗi chuẩn hóa hoặc null nếu không hợp lệ.
+ */
+export function parseInboxDateFilter(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/** Chuẩn hóa lọc đuôi file: "pdf"/".PDF" → ".pdf"; lạ/quá dài → null. */
+export function parseInboxExtFilter(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  if (!/^\.?[a-z0-9]{1,16}$/.test(trimmed)) return null;
+  return trimmed.startsWith(".") ? trimmed : `.${trimmed}`;
+}
+
+/** Ngày cục bộ (theo giờ máy chủ) của một mục, dạng YYYY-MM-DD; null nếu `at` hỏng. */
+export function inboxItemLocalDate(at: string): string | null {
+  const parsed = new Date(at);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return formatLocalDateFolder(parsed);
+}
+
+export type InboxFileDeleteStatus = "deleted" | "missing" | "unsafe";
+
+/**
+ * Xóa đúng 1 file bên trong baseDir theo đường dẫn tương đối POSIX đã lưu
+ * trong hộp thư. Chống traversal nhiều lớp: từng đoạn tên phải an toàn,
+ * lstat từng cấp chặn symlink/thư mục, realpath phải nằm strictly inside
+ * realpath của baseDir. Không bao giờ xóa thư mục hay file ngoài baseDir.
+ * - "deleted": đã xóa file thật.
+ * - "missing": đường dẫn hợp lệ nhưng file/thư mục cha không còn (bản ghi cũ).
+ * - "unsafe": traversal/symlink/không phải file thường → không đụng gì.
+ */
+export async function deleteInboxFileSafely(
+  baseDir: string,
+  relativePosixPath: string,
+): Promise<InboxFileDeleteStatus> {
+  if (
+    !relativePosixPath ||
+    relativePosixPath.startsWith("/") ||
+    relativePosixPath.includes("\\") ||
+    relativePosixPath.includes("\0")
+  ) {
+    return "unsafe";
+  }
+  const segments = relativePosixPath.split("/");
+  if (segments.length === 0 || segments.length > 8) return "unsafe";
+  for (const seg of segments) {
+    if (!isSafePathSegment(seg)) return "unsafe";
+  }
+
+  const root = path.resolve(baseDir);
+  const realRoot = await fsp.realpath(root).catch(() => null);
+  if (!realRoot) return "missing";
+  let current = root;
+  for (let i = 0; i < segments.length; i += 1) {
+    current = path.join(current, segments[i]!);
+    if (!isStrictlyInside(root, current)) return "unsafe";
+    const st = await fsp.lstat(current).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    });
+    if (!st) return "missing";
+    if (st.isSymbolicLink()) return "unsafe";
+    if (i < segments.length - 1) {
+      if (!st.isDirectory()) return "unsafe";
+    } else if (!st.isFile()) {
+      return "unsafe";
+    }
+  }
+
+  const realFile = await fsp.realpath(current).catch(() => null);
+  if (!realFile || !isStrictlyInside(realRoot, realFile)) return "unsafe";
+  try {
+    await fsp.unlink(current);
+    return "deleted";
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    throw err;
+  }
 }
 
 export type InboxFilter =
@@ -622,11 +723,22 @@ export class InboxStore {
     return true;
   }
 
-  query(options: { filter?: string; q?: string } = {}): InboxItem[] {
+  /**
+   * Tìm/lọc hộp thư (vòng r8): tên/nội dung không dấu đa từ (mọi từ đều phải
+   * khớp, thứ tự tự do), loại file (filter theo nhóm/kind), đuôi file (ext),
+   * khoảng ngày cục bộ bao gồm hai đầu (from/to dạng YYYY-MM-DD đã kiểm chứng
+   * ở route; giá trị hỏng ở đây bị bỏ qua thay vì lọc sai).
+   */
+  query(
+    options: { filter?: string; q?: string; from?: string; to?: string; ext?: string } = {},
+  ): InboxItem[] {
     const filter = (options.filter ?? "all").trim().toLowerCase();
-    const rawQuery = (options.q ?? "").trim();
-    const lowerQuery = rawQuery.toLowerCase();
-    const foldedQuery = rawQuery ? normalizeVietnamese(rawQuery) : "";
+    const tokens = foldVietnameseText(options.q ?? "")
+      .split(/\s+/)
+      .filter(Boolean);
+    const from = options.from ? parseInboxDateFilter(options.from) : null;
+    const to = options.to ? parseInboxDateFilter(options.to) : null;
+    const ext = options.ext ? parseInboxExtFilter(options.ext) : null;
 
     return this.items.filter((item) => {
       if (filter && filter !== "all") {
@@ -650,23 +762,36 @@ export class InboxStore {
         }
       }
 
-      if (!rawQuery) return true;
-      const fields = [
-        item.title,
-        item.text ?? "",
-        item.url ?? "",
-        item.from,
-        item.relativePath ?? "",
-        item.categoryLabel ?? "",
-        item.duplicateOf ?? "",
-        item.warning ?? "",
-      ];
-      for (const f of fields) {
-        if (!f) continue;
-        if (f.toLowerCase().includes(lowerQuery)) return true;
-        if (normalizeVietnamese(f).includes(foldedQuery)) return true;
+      if (ext) {
+        if (item.kind !== "file") return false;
+        const nameExt = path.extname(item.title).toLowerCase();
+        const pathExt = item.relativePath
+          ? path.posix.extname(item.relativePath).toLowerCase()
+          : "";
+        if (nameExt !== ext && pathExt !== ext) return false;
       }
-      return false;
+
+      if (from || to) {
+        const localDate = inboxItemLocalDate(item.at);
+        if (!localDate) return false;
+        if (from && localDate < from) return false;
+        if (to && localDate > to) return false;
+      }
+
+      if (tokens.length === 0) return true;
+      const haystack = normalizeVietnamese(
+        [
+          item.title,
+          item.text ?? "",
+          item.url ?? "",
+          item.from,
+          item.relativePath ?? "",
+          item.categoryLabel ?? "",
+          item.duplicateOf ?? "",
+          item.warning ?? "",
+        ].join("\n"),
+      );
+      return tokens.every((token) => haystack.includes(token));
     });
   }
 }

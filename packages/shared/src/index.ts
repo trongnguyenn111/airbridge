@@ -640,6 +640,7 @@ export type WsEvent =
   | { type: "upload"; file: TransferItem; from: string }
   | { type: "camera"; file: TransferItem; from: string }
   | { type: "inbox"; item: InboxItem }
+  | { type: "inbox-deleted"; ids: string[] }
   | { type: "clipboard"; item: ClipboardItem }
   | { type: "revoke"; deviceId: string }
   | { type: "open-link"; url: string; from: string }

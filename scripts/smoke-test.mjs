@@ -537,6 +537,46 @@ if (assetMatch) {
 }
 check("web có chọn nén ảnh JPG/HEIC + ước tính trước gửi (r7)", bundleHasOptimize);
 
+// 16. v1.4.0 Vòng 8: tìm/lọc Hộp thư không dấu + ngày + đuôi, xóa hàng loạt
+// có xác nhận (thiếu confirm 400 không xóa; có confirm xóa file + bản ghi).
+const r8Form = new FormData();
+r8Form.append("file", new Blob([Buffer.from("anh-dep-smoke")]), "Ảnh đẹp smoke.jpg");
+const r8Up = await json("/api/upload", { method: "POST", headers: auth2, body: r8Form });
+const r8Id = r8Up.body?.data?.files?.[0]?.inboxId ?? "";
+const r8Today = new Date();
+const r8Date = [
+  r8Today.getFullYear(),
+  String(r8Today.getMonth() + 1).padStart(2, "0"),
+  String(r8Today.getDate()).padStart(2, "0"),
+].join("-");
+const r8Search = await json(
+  `/api/inbox?q=${encodeURIComponent("dep anh smoke")}&filter=images&ext=jpg&from=${r8Date}&to=${r8Date}`,
+  { headers: auth2 },
+);
+const r8NoConfirm = await json("/api/inbox/bulk-delete", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ ids: [r8Id] }),
+});
+const r8Delete = await json("/api/inbox/bulk-delete", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ ids: [r8Id], confirm: true }),
+});
+const r8After = await json("/api/inbox", { headers: auth2 });
+check(
+  "tìm không dấu + lọc ngày/đuôi + xóa hàng loạt có xác nhận (r8)",
+  r8Up.status === 200 &&
+    Boolean(r8Id) &&
+    r8Search.status === 200 &&
+    r8Search.body?.data?.items?.some((i) => i.id === r8Id) &&
+    r8NoConfirm.status === 400 &&
+    r8Delete.status === 200 &&
+    r8Delete.body?.data?.deleted?.includes(r8Id) &&
+    !r8After.body?.data?.items?.some((i) => i.id === r8Id),
+  `search=${r8Search.status} noConfirm=${r8NoConfirm.status} delete=${r8Delete.status}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

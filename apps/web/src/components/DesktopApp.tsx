@@ -373,6 +373,18 @@ export default function DesktopApp() {
     }
   }
 
+  async function handleBulkDeleteInbox(ids: string[]) {
+    try {
+      const result = await api.bulkDeleteInbox(ids);
+      const gone = new Set(result.deleted);
+      setInboxItems((prev) => prev.filter((x) => !gone.has(x.id)));
+      void loadInbox();
+      return result;
+    } catch (e) {
+      throw new Error(toVietnameseError(e, 'Không xóa được file đã chọn'));
+    }
+  }
+
   async function handleSaveInboxText(item: InboxItem) {
     try {
       const res = await api.saveInboxText(item.id);
@@ -466,6 +478,9 @@ export default function DesktopApp() {
           const opened = window.open(msg.url, '_blank', 'noopener');
           if (opened) toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok');
           else toast(`Trình duyệt chặn mở tab mới — hãy cho phép popup hoặc mở link: ${msg.url}`, 'error');
+        } else if (msg.type === 'inbox-deleted' && msg.ids) {
+          const gone = new Set(msg.ids);
+          setInboxItems((prev) => prev.filter((x) => !gone.has(x.id)));
         } else if (msg.type === 'inbox' && msg.item) {
           const incoming = msg.item;
           setInboxItems((prev) => {
@@ -1194,6 +1209,7 @@ export default function DesktopApp() {
             onOpenItem={handleOpenInboxItem}
             onOpenFolder={handleOpenInboxFolder}
             onSaveText={handleSaveInboxText}
+            onBulkDelete={handleBulkDeleteInbox}
           />
 
           <DesktopSendSection

@@ -61,13 +61,17 @@ import {
   BLOCKED_LINK_WARNING,
   DANGEROUS_FILE_WARNING,
   InboxStore,
+  MAX_INBOX_ITEMS,
   MAX_INBOX_TEXT_CHARS,
   TEXT_SAVE_FOLDER,
   classifyFile,
   computeInboxSubdirSegments,
+  deleteInboxFileSafely,
   ensureSafeSubdir,
   hasBlockedUrlScheme,
   isDangerousFilename,
+  parseInboxDateFilter,
+  parseInboxExtFilter,
   resolveSafeRelativeFile,
   toPosixRelativePath,
 } from "./inbox.js";
@@ -2980,11 +2984,36 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   // ---- Hộp thư PC thông minh (Smart PC Inbox) ----
-  app.get<{ Querystring: { filter?: string; q?: string } }>("/api/inbox", async (req, reply) => {
+  // Tìm không dấu đa từ (q) + lọc loại (filter) + đuôi file (ext) + khoảng
+  // ngày cục bộ bao gồm hai đầu (from/to=YYYY-MM-DD). Tham số ngày/đuôi sai
+  // dạng trả 400 rõ ràng thay vì âm thầm bỏ lọc (vòng r8).
+  app.get<{
+    Querystring: { filter?: string; q?: string; from?: string; to?: string; ext?: string };
+  }>("/api/inbox", async (req, reply) => {
     if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const rawFrom = typeof req.query?.from === "string" ? req.query.from.trim() : "";
+    const rawTo = typeof req.query?.to === "string" ? req.query.to.trim() : "";
+    const rawExt = typeof req.query?.ext === "string" ? req.query.ext.trim() : "";
+    const from = rawFrom ? parseInboxDateFilter(rawFrom) : null;
+    const to = rawTo ? parseInboxDateFilter(rawTo) : null;
+    const ext = rawExt ? parseInboxExtFilter(rawExt) : null;
+    if ((rawFrom && !from) || (rawTo && !to)) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: "Ngày lọc phải dạng YYYY-MM-DD và là ngày thật" });
+    }
+    if (from && to && from > to) {
+      return reply.code(400).send({ ok: false, error: "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc" });
+    }
+    if (rawExt && !ext) {
+      return reply.code(400).send({ ok: false, error: "Đuôi file lọc không hợp lệ (vd pdf hoặc .pdf)" });
+    }
     const items = inbox.query({
       ...(typeof req.query?.filter === "string" ? { filter: req.query.filter } : {}),
       ...(typeof req.query?.q === "string" ? { q: req.query.q } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(ext ? { ext } : {}),
     });
     return {
       ok: true,
@@ -3193,6 +3222,110 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       return serveValidatedFile(req, reply, resolved.filePath, resolved.baseName);
     },
   });
+
+  // Xóa hàng loạt file trong Hộp thư (vòng r8). An toàn nhiều lớp:
+  // - Bắt buộc xác nhận tường minh { confirm: true } (thiếu → 400, không xóa gì).
+  // - Chỉ nhận id của mục đang có trong hộp thư, KHÔNG nhận đường dẫn từ client:
+  //   mục chữ/link, id lạ, file cách ly (không có relativePath) đều bị bỏ qua.
+  // - File thật chỉ xóa qua deleteInboxFileSafely: chặn traversal/symlink,
+  //   chỉ file thường strictly inside thư mục nhận hiện tại.
+  // - Đường dẫn còn được mục khác (không bị chọn) tham chiếu thì giữ file,
+  //   chỉ gỡ bản ghi đã chọn. File đã mất trên đĩa → gỡ bản ghi cũ.
+  app.post<{ Body: { ids?: unknown; confirm?: unknown } }>(
+    "/api/inbox/bulk-delete",
+    async (req, reply) => {
+      if (!requireAuthOrLocalhost(req, reply)) return reply;
+      const body = req.body ?? {};
+      if (body.confirm !== true) {
+        return reply.code(400).send({
+          ok: false,
+          error: "Cần xác nhận xóa (confirm: true) — chưa xóa mục nào",
+        });
+      }
+      if (!Array.isArray(body.ids) || body.ids.length === 0) {
+        return reply.code(400).send({ ok: false, error: "Chưa chọn mục nào để xóa" });
+      }
+      if (body.ids.length > MAX_INBOX_ITEMS) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: `Tối đa ${MAX_INBOX_ITEMS} mục mỗi lần xóa` });
+      }
+      const ids: string[] = [];
+      for (const raw of body.ids) {
+        if (typeof raw !== "string" || !raw || raw.length > 128) {
+          return reply.code(400).send({ ok: false, error: "Danh sách mục xóa không hợp lệ" });
+        }
+        if (!ids.includes(raw)) ids.push(raw);
+      }
+
+      const selected = new Set(ids);
+      const deleted: string[] = [];
+      const skipped: { id: string; reason: string }[] = [];
+      const notes: { id: string; reason: string }[] = [];
+      for (const id of ids) {
+        const item = inbox.get(id);
+        if (!item) {
+          skipped.push({ id, reason: "not-found" });
+          continue;
+        }
+        if (item.kind !== "file" || !item.relativePath || item.quarantined) {
+          skipped.push({ id, reason: "not-inbox-file" });
+          continue;
+        }
+        const stillReferenced = inbox
+          .list()
+          .some(
+            (other) =>
+              other.id !== id &&
+              !selected.has(other.id) &&
+              other.kind === "file" &&
+              other.relativePath === item.relativePath,
+          );
+        if (stillReferenced) {
+          inbox.remove(id);
+          deleted.push(id);
+          notes.push({ id, reason: "shared-path-kept-file" });
+          continue;
+        }
+        let status: Awaited<ReturnType<typeof deleteInboxFileSafely>>;
+        try {
+          status = await deleteInboxFileSafely(downloadDir, item.relativePath);
+        } catch (err) {
+          logStructuredError(
+            req.log,
+            {
+              event: "inbox.bulk-delete",
+              code: "INBOX_DELETE_ERROR",
+              statusCode: 500,
+              method: req.method,
+              path: req.url,
+              reqId: req.id,
+              reason: err instanceof Error ? err.message : String(err),
+            },
+            "error",
+          );
+          skipped.push({ id, reason: "delete-failed" });
+          continue;
+        }
+        if (status === "unsafe") {
+          skipped.push({ id, reason: "unsafe-path" });
+          continue;
+        }
+        inbox.remove(id);
+        deleted.push(id);
+        if (status === "missing") notes.push({ id, reason: "file-already-missing" });
+      }
+
+      if (deleted.length > 0) {
+        await saveInbox();
+        broadcast({ type: "inbox-deleted", ids: deleted });
+      }
+      return {
+        ok: true,
+        data: { deleted, skipped, notes, total: inbox.list().length },
+      };
+    },
+  );
 
   // Instant Camera-to-PC: chụp trên iPhone gửi thẳng lên PC.
   app.post("/api/camera", async (req, reply) => {

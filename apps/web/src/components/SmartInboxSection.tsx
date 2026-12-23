@@ -5,10 +5,19 @@ import {
   formatTime,
   type AirBridgeSettings,
   type FileItem,
+  type InboxBulkDeleteResult,
   type InboxCategory,
   type InboxItem,
   type PlatformCapabilities,
 } from '../api';
+import {
+  isBulkDeletableInboxItem,
+  listInboxExtensions,
+  matchesInboxDateRange,
+  matchesInboxExtension,
+  matchesInboxSearch,
+  summarizeInboxSelection,
+} from '../inbox-filter';
 import { getPreviewKind } from '../preview';
 import {
   extractSmartTextEntities,
@@ -43,6 +52,7 @@ interface SmartInboxSectionProps {
   onOpenItem: (item: InboxItem) => Promise<void>;
   onOpenFolder: (item: InboxItem) => Promise<void>;
   onSaveText: (item: InboxItem) => Promise<void>;
+  onBulkDelete?: (ids: string[]) => Promise<InboxBulkDeleteResult>;
   onPreviewFile?: (file: FileItem) => void;
   onDownloadFile?: (file: FileItem) => void;
   onCancelDownload?: (key: string) => void;
@@ -79,15 +89,6 @@ const EXTRA_FILTERS: { id: FilterId; label: string }[] = [
 ];
 
 const LARGE_BLOB_WARN_BYTES = 250 * 1024 * 1024;
-
-function foldVietnamese(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'd')
-    .toLowerCase();
-}
 
 function itemIcon(item: InboxItem): string {
   if (item.dangerous) return '⚠️';
@@ -135,27 +136,6 @@ function isWarningItem(item: InboxItem): boolean {
     item.conversionError ||
     item.checksumStatus === 'mismatch',
   );
-}
-
-function matchesItemSearch(item: InboxItem, query: string): boolean {
-  const trimmed = query.trim();
-  if (!trimmed) return true;
-  const raw = trimmed.toLowerCase();
-  const folded = foldVietnamese(trimmed);
-  const fields = [
-    item.title,
-    item.text ?? '',
-    item.url ?? '',
-    item.from,
-    item.relativePath ?? '',
-    item.categoryLabel ?? '',
-    item.duplicateOf ?? '',
-    item.warning ?? '',
-  ];
-  return fields.some((f) => {
-    if (!f) return false;
-    return f.toLowerCase().includes(raw) || foldVietnamese(f).includes(folded);
-  });
 }
 
 /**
@@ -281,6 +261,7 @@ export default function SmartInboxSection({
   onOpenItem,
   onOpenFolder,
   onSaveText,
+  onBulkDelete,
   onPreviewFile,
   onDownloadFile,
   onCancelDownload,
@@ -297,6 +278,16 @@ export default function SmartInboxSection({
   const [sendingText, setSendingText] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDangerousFolderId, setConfirmDangerousFolderId] = useState<string | null>(null);
+  // Lọc ngày/đuôi + chọn xóa hàng loạt (r8)
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [extFilter, setExtFilter] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [deleteNotice, setDeleteNotice] = useState('');
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     if (!confirmDangerousFolderId) return;
@@ -306,10 +297,41 @@ export default function SmartInboxSection({
 
   const warningCount = useMemo(() => items.filter(isWarningItem).length, [items]);
 
+  const extensions = useMemo(() => listInboxExtensions(items), [items]);
+
   const filteredItems = useMemo(
-    () => items.filter((item) => matchesFilter(item, filter) && matchesItemSearch(item, query)),
-    [items, filter, query],
+    () =>
+      items.filter(
+        (item) =>
+          matchesFilter(item, filter) &&
+          matchesInboxSearch(item, query) &&
+          matchesInboxDateRange(item, dateFrom, dateTo) &&
+          matchesInboxExtension(item, extFilter),
+      ),
+    [items, filter, query, dateFrom, dateTo, extFilter],
   );
+
+  const selectableFiltered = useMemo(
+    () => filteredItems.filter(isBulkDeletableInboxItem),
+    [filteredItems],
+  );
+  const selection = useMemo(
+    () => summarizeInboxSelection(items, selectedIds),
+    [items, selectedIds],
+  );
+  const hasActiveFilter = Boolean(
+    query || filter !== 'all' || dateFrom || dateTo || extFilter,
+  );
+
+  // Mục đã bị xóa/đổi trạng thái ở nơi khác thì tự rời khỏi lựa chọn.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(items.filter(isBulkDeletableInboxItem).map((i) => i.id));
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items]);
 
   // Các file có sẵn trên đĩa từ trước khi có Hộp thư.
   const unindexedFiles = useMemo(() => {
@@ -342,6 +364,46 @@ export default function SmartInboxSection({
       await fn();
     } finally {
       setBusyId((cur) => (cur === id ? null : cur));
+    }
+  }
+
+  function toggleSelected(id: string) {
+    setConfirmBulkDelete(false);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setConfirmBulkDelete(false);
+  }
+
+  async function handleBulkDelete() {
+    if (!onBulkDelete || selection.count === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    setDeleteError('');
+    try {
+      const result = await onBulkDelete([...selectedIds]);
+      const kept = result.notes.filter((n) => n.reason === 'shared-path-kept-file').length;
+      setDeleteNotice(
+        `Đã xóa ${result.deleted.length} file khỏi Hộp thư PC` +
+          (result.skipped.length > 0 ? `, bỏ qua ${result.skipped.length} mục không xóa được` : '') +
+          (kept > 0 ? ` (${kept} file còn mục khác dùng chung nên giữ file trên đĩa)` : '') +
+          '.',
+      );
+      exitSelectMode();
+    } catch (e) {
+      setDeleteError(
+        e instanceof Error ? e.message : 'Không xóa được — kiểm tra kết nối rồi thử lại',
+      );
+      setConfirmBulkDelete(false);
+    } finally {
+      setBulkDeleting(false);
     }
   }
 
@@ -487,6 +549,179 @@ export default function SmartInboxSection({
               })}
             </div>
           )}
+
+          {/* Lọc theo ngày nhận + đuôi file (r8) */}
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <label className="flex min-w-[9.5rem] flex-1 flex-col gap-1 text-xs font-medium text-slate-300 sm:flex-none">
+              Từ ngày
+              <input
+                type="date"
+                aria-label="Lọc từ ngày"
+                className="field min-h-[44px] !py-2 text-sm [color-scheme:dark]"
+                value={dateFrom}
+                max={dateTo || undefined}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+            </label>
+            <label className="flex min-w-[9.5rem] flex-1 flex-col gap-1 text-xs font-medium text-slate-300 sm:flex-none">
+              Đến ngày
+              <input
+                type="date"
+                aria-label="Lọc đến ngày"
+                className="field min-h-[44px] !py-2 text-sm [color-scheme:dark]"
+                value={dateTo}
+                min={dateFrom || undefined}
+                onChange={(e) => setDateTo(e.target.value)}
+              />
+            </label>
+            <label className="flex min-w-[9.5rem] flex-1 flex-col gap-1 text-xs font-medium text-slate-300 sm:flex-none">
+              Đuôi file
+              <select
+                aria-label="Lọc theo đuôi file"
+                className="field min-h-[44px] !py-2 text-sm [color-scheme:dark]"
+                value={extFilter}
+                onChange={(e) => setExtFilter(e.target.value)}
+              >
+                <option value="">Mọi đuôi file</option>
+                {extensions.map((ext) => (
+                  <option key={ext} value={ext}>
+                    {ext}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter('all');
+                  setQuery('');
+                  setDateFrom('');
+                  setDateTo('');
+                  setExtFilter('');
+                }}
+                className="btn-ghost min-h-[44px] !px-3 text-sm"
+              >
+                ✕ Xóa lọc
+              </button>
+            )}
+            {onBulkDelete && !selectMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode(true);
+                  setDeleteNotice('');
+                  setDeleteError('');
+                }}
+                className="btn-soft ml-auto min-h-[44px] !px-3.5 text-sm"
+              >
+                ☑️ Chọn để xóa
+              </button>
+            )}
+          </div>
+
+          {deleteNotice && (
+            <p role="status" className="mt-3 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
+              ✅ {deleteNotice}
+            </p>
+          )}
+          {deleteError && (
+            <p role="alert" className="mt-3 rounded-2xl border border-rose-400/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+              ⚠️ {deleteError}
+            </p>
+          )}
+
+          {/* Thanh chọn xóa hàng loạt (r8): chỉ file trong hộp thư chọn được */}
+          {onBulkDelete && selectMode && (
+            <div className="mt-3 rounded-2xl border border-rose-400/35 bg-rose-500/[0.07] px-4 py-3.5">
+              <p className="text-sm font-medium text-slate-100">
+                Đã chọn {selection.count} file
+                {selection.count > 0 ? ` · ${formatBytes(selection.totalBytes)}` : ''}
+                <span className="font-normal text-slate-300">
+                  {' '}— chỉ file trong Hộp thư mới chọn/xóa được, chữ/link giữ nguyên.
+                </span>
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={selectableFiltered.length === 0 || bulkDeleting}
+                  onClick={() => {
+                    setConfirmBulkDelete(false);
+                    setSelectedIds(new Set(selectableFiltered.map((i) => i.id)));
+                  }}
+                  className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+                >
+                  Chọn tất cả đang hiện ({selectableFiltered.length} file)
+                </button>
+                <button
+                  type="button"
+                  disabled={selection.count === 0 || bulkDeleting}
+                  onClick={() => {
+                    setConfirmBulkDelete(false);
+                    setSelectedIds(new Set());
+                  }}
+                  className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-sm"
+                >
+                  Bỏ chọn
+                </button>
+                <button
+                  type="button"
+                  disabled={selection.count === 0 || bulkDeleting}
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="btn-danger min-h-[44px] !rounded-xl !px-4 text-sm"
+                >
+                  🗑️ Xóa đã chọn ({selection.count})
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  onClick={exitSelectMode}
+                  className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-sm"
+                >
+                  Thoát
+                </button>
+              </div>
+
+              {confirmBulkDelete && selection.count > 0 && (
+                <div
+                  role="alertdialog"
+                  aria-label="Xác nhận xóa file đã chọn"
+                  className="mt-3 rounded-xl border border-rose-400/45 bg-black/30 px-3.5 py-3"
+                >
+                  <p className="text-sm font-semibold text-rose-100">
+                    Xóa vĩnh viễn {selection.count} file ({formatBytes(selection.totalBytes)}) khỏi
+                    máy tính? Không khôi phục được.
+                  </p>
+                  <ul className="mt-1.5 list-inside list-disc text-xs leading-relaxed text-slate-300">
+                    {selection.names.slice(0, 5).map((name, idx) => (
+                      <li key={`${name}-${idx}`} className="break-all">{name}</li>
+                    ))}
+                    {selection.names.length > 5 && (
+                      <li>…và {selection.names.length - 5} file nữa</li>
+                    )}
+                  </ul>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={() => void handleBulkDelete()}
+                      className="btn-danger min-h-[44px] !rounded-xl !px-4 text-sm"
+                    >
+                      {bulkDeleting ? 'Đang xóa…' : `🗑️ Xóa vĩnh viễn ${selection.count} file`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={() => setConfirmBulkDelete(false)}
+                      className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+                    >
+                      Hủy, giữ lại
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
 
@@ -536,6 +771,9 @@ export default function SmartInboxSection({
             onClick={() => {
               setFilter('all');
               setQuery('');
+              setDateFrom('');
+              setDateTo('');
+              setExtFilter('');
             }}
             className="btn-soft mt-3 text-sm"
           >
@@ -588,6 +826,28 @@ export default function SmartInboxSection({
               }`}
             >
               <div className="flex items-start gap-3">
+                {selectMode && onBulkDelete && (
+                  isBulkDeletableInboxItem(item) ? (
+                    <label className="flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Chọn xóa file ${item.title}`}
+                        className="h-6 w-6 accent-rose-500"
+                        checked={selectedIds.has(item.id)}
+                        disabled={bulkDeleting}
+                        onChange={() => toggleSelected(item.id)}
+                      />
+                    </label>
+                  ) : (
+                    <span
+                      className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-xs text-slate-400"
+                      title="Chỉ file trong Hộp thư mới xóa hàng loạt được"
+                      aria-hidden="true"
+                    >
+                      —
+                    </span>
+                  )
+                )}
                 <span className="mt-0.5 text-2xl leading-none" aria-hidden="true">
                   {itemIcon(item)}
                 </span>

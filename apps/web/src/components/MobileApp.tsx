@@ -451,6 +451,10 @@ export default function MobileApp() {
             });
           }
           void loadClip();
+        } else if (msg.type === 'inbox-deleted' && msg.ids) {
+          const gone = new Set(msg.ids);
+          setInboxItems((prev) => prev.filter((x) => !gone.has(x.id)));
+          void loadFiles();
         } else if (msg.type === 'inbox' && msg.item) {
           const incoming = msg.item;
           setInboxItems((prev) => {
@@ -1151,6 +1155,20 @@ export default function MobileApp() {
     } catch (e) {
       if (isUnauthorizedError(e)) { handleAuthLoss(toVietnameseError(e)); return; }
       toast(toVietnameseError(e, 'Không mở được thư mục trên PC'), 'error');
+    }
+  }
+
+  async function handleBulkDeleteInbox(ids: string[]) {
+    try {
+      const result = await api.bulkDeleteInbox(ids);
+      const gone = new Set(result.deleted);
+      setInboxItems((prev) => prev.filter((x) => !gone.has(x.id)));
+      void loadInbox();
+      void loadFiles();
+      return result;
+    } catch (e) {
+      if (isUnauthorizedError(e)) handleAuthLoss(toVietnameseError(e));
+      throw new Error(toVietnameseError(e, 'Không xóa được file đã chọn'));
     }
   }
 
@@ -1875,6 +1893,7 @@ export default function MobileApp() {
               onOpenItem={handleOpenInboxItem}
               onOpenFolder={handleOpenInboxFolder}
               onSaveText={handleSaveInboxText}
+              onBulkDelete={handleBulkDeleteInbox}
               onPreviewFile={(f) => setPreviewFile(f)}
               onDownloadFile={(f) => void startDownload(f)}
               onCancelDownload={cancelDownload}
