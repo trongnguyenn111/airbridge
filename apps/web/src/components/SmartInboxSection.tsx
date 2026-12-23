@@ -10,6 +10,12 @@ import {
   type PlatformCapabilities,
 } from '../api';
 import { getPreviewKind } from '../preview';
+import {
+  extractSmartTextEntities,
+  validateSmartLink,
+  validateSmartPhone,
+  type SmartTextEntity,
+} from '../smart-text';
 import { formatEta, formatSpeed } from '../transfer';
 
 export interface InboxDownloadState {
@@ -150,6 +156,107 @@ function matchesItemSearch(item: InboxItem, query: string): boolean {
     if (!f) return false;
     return f.toLowerCase().includes(raw) || foldVietnamese(f).includes(folded);
   });
+}
+
+/**
+ * Thẻ thông minh trích từ nội dung chữ (vòng r6): link http/https, SĐT VN/quốc tế,
+ * mã OTP. Chỉ hành động khi người dùng bấm — không tự mở/gọi/sao chép.
+ * href được kiểm chứng lại ngay trước khi render (phòng thủ nhiều lớp):
+ * link chỉ http/https không chứa user:pass@, SĐT chỉ tel:+E.164/tổng đài.
+ */
+function SmartEntityCards({
+  entities,
+  onCopyText,
+}: {
+  entities: SmartTextEntity[];
+  onCopyText: (text: string) => void;
+}) {
+  if (entities.length === 0) return null;
+  return (
+    <div className="mt-3 space-y-2" aria-label="Link, số điện thoại và mã trích từ nội dung">
+      {entities.map((entity) => {
+        const key = `${entity.kind}:${entity.value}:${entity.start}`;
+        if (entity.kind === 'link') {
+          const href = entity.href ? validateSmartLink(entity.href) : null;
+          if (!href) return null;
+          return (
+            <div
+              key={key}
+              className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-400/35 bg-indigo-500/10 px-3 py-2"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-indigo-100">🔗 Liên kết · {entity.host}</p>
+                <p className="truncate text-sm text-slate-100" title={href}>{href}</p>
+              </div>
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+                className="btn-primary !rounded-xl !px-3.5 text-sm"
+              >
+                🌐 Mở link
+              </a>
+              <button
+                type="button"
+                onClick={() => onCopyText(href)}
+                className="btn-soft !rounded-xl !px-3.5 text-sm"
+              >
+                📋 Sao chép
+              </button>
+            </div>
+          );
+        }
+        if (entity.kind === 'phone') {
+          const phone = validateSmartPhone(entity.value);
+          if (!phone) return null;
+          return (
+            <div
+              key={key}
+              className="flex flex-wrap items-center gap-2 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-3 py-2"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-emerald-100">📞 Số điện thoại</p>
+                <p className="text-sm font-medium text-slate-100">{entity.display}</p>
+              </div>
+              <a href={phone.href} className="btn-primary !rounded-xl !px-3.5 text-sm">
+                📞 Gọi
+              </a>
+              <button
+                type="button"
+                onClick={() => onCopyText(entity.value)}
+                className="btn-soft !rounded-xl !px-3.5 text-sm"
+              >
+                📋 Sao chép
+              </button>
+            </div>
+          );
+        }
+        return (
+          <div
+            key={key}
+            className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/10 px-3 py-2"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-amber-100">
+                🔑 Mã xác thực (OTP) — đừng chia sẻ mã này cho ai
+              </p>
+              <p className="font-mono text-base font-bold tracking-widest text-slate-50">
+                {entity.display}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onCopyText(entity.value)}
+              className="btn-primary !rounded-xl !px-3.5 text-sm"
+            >
+              📋 Sao chép mã
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function matchesFilter(item: InboxItem, filter: FilterId): boolean {
@@ -458,6 +565,16 @@ export default function SmartInboxSection({
             (item.kind === 'file' || Boolean(item.savedFilePath));
           const isSafeLink = item.kind === 'link' && item.linkSafety !== 'blocked' && Boolean(item.url);
           const askingDangerousFolder = confirmDangerousFolderId === item.id;
+          // Thẻ link/SĐT/OTP trích từ chữ; mục link thuần đã có nút "Mở trên PC"
+          // nên bỏ thẻ trùng đúng URL đó, mục bị chặn scheme không hiện thẻ nào.
+          const smartEntities =
+            (item.kind === 'text' || item.kind === 'link') &&
+            item.text &&
+            item.linkSafety !== 'blocked'
+              ? extractSmartTextEntities(item.text).filter(
+                  (e) => !(item.kind === 'link' && e.kind === 'link' && e.value === item.url),
+                )
+              : [];
 
           return (
             <li
@@ -589,6 +706,8 @@ export default function SmartInboxSection({
                   </span>
                 )}
               </div>
+
+              <SmartEntityCards entities={smartEntities} onCopyText={onCopyText} />
 
               {item.dangerous && (
                 <p className="mt-2 text-xs leading-relaxed text-amber-100">

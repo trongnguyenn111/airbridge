@@ -433,6 +433,26 @@ check(
   `receipt=${JSON.stringify(pasteComplete.body?.data?.receipt ?? null)} svg=${pasteSvgInit.status}`,
 );
 
+// Thẻ thông minh trong Hộp thư (r6): text hỗn hợp link/SĐT/OTP + scheme xấu
+// lưu dạng text, không tự mở; trích thẻ phía web được Vitest r6 kiểm riêng.
+const smartText =
+  "Mã OTP của bạn là 123456, gọi 0905 023 564, xem https://example.com/help đừng bấm javascript:alert(1)";
+const smartRes = await json("/api/inbox/text", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ text: smartText }),
+});
+const smartInbox = await json("/api/inbox", { headers: auth2 });
+check(
+  "chữ hỗn hợp link/SĐT/OTP vào Hộp thư dạng text, không tự mở (r6)",
+  smartRes.status === 200 &&
+    smartRes.body?.data?.kind === "text" &&
+    smartRes.body?.data?.url === undefined &&
+    smartRes.body?.data?.autoOpened === undefined &&
+    smartInbox.body?.data?.items?.some((i) => i.text === smartText),
+  `kind=${smartRes.body?.data?.kind} autoOpened=${smartRes.body?.data?.autoOpened}`,
+);
+
 const badHashForm = new FormData();
 badHashForm.append("file", new Blob([Buffer.from("sai-hash")]), "smoke-bad-hash.txt");
 const badHashRes = await json("/api/upload", {
