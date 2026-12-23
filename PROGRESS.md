@@ -66,6 +66,23 @@ Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chư
 - [x] Test Vitest **127/127** (`v140.test.ts` 13 + `v140-relay.test.ts` 16, gồm mutex đồng thời, PING giữ phiên/idle bảo vệ, mDNS EPERM/conflict `-2`/rate-limit/known-answer/LAN-only, flood hello, partial write, zero-plaintext, `wss://` TLS thật & benchmark 10 MiB local), smoke HTTP thật **50/50**, Rust relay `cargo test` **26/26**, typecheck/lint/build PASS (Linux, 0 dependency mới)
 - [ ] Đo thực tế trên Windows thật (Dell) + iPhone thật (iOS Safari `.local`, `docs/remote.html`, 4G/CGNAT qua VPS relay `wss://`, tường lửa UDP 5353 & `shutdown.exe` thật)
 
+## v1.4.0 — Vòng 3–15 (đêm 23–24/12/2026, Muse Spark viết, 0 dependency mới) — chưa tag/release, chờ duyệt
+- [x] Vòng 3 (`fa3908e`): phân biệt “Đã gửi” ≠ “Đã lưu trên PC” bằng biên nhận server (`receipt.saved`) + lịch sử truyền chỉ metadata, gửi lại 1 chạm + trau chuốt web Android (ghi rõ chưa đo Android thật) — Vitest 133/133, smoke 51/51
+- [x] Vòng 4 (`c2a09f0`): gửi cả thư mục từ web giữ cấu trúc (`webkitdirectory` + kéo-thả), trần server 500 file/8 GB/8 cấp, chặn traversal/symlink/tên cấm Windows, biên nhận từng file; khách QR giữ giới hạn cũ — Vitest 145/145, smoke 52/52
+- [x] Vòng 5 (`3b69d6c`): dán ảnh clipboard thẳng vào Hộp thư PC (kể cả khách QR qua đường upload cũ), chỉ PNG/JPEG/GIF/WebP/BMP, ≤25 MB/ảnh, ≤10 ảnh/lần dán, kiểm magic bytes phía server — Vitest 154/154, smoke 53/53
+- [x] Vòng 6 (`b78c1f3`): thẻ link `http`/`https`/SĐT hợp lệ/mã OTP có ngữ cảnh trong Hộp thư, bấm mới mở/gọi/sao chép, chặn `javascript:`/`data:`/scheme lạ — Vitest 166/166, smoke 54/54
+- [x] Vòng 7 (`61d9325`): nén ảnh JPG/HEIC tùy chọn trên điện thoại (Giữ gốc mặc định; nhẹ/vừa/mạnh), hiện dung lượng ước tính từng ảnh + tổng trước khi gửi, chỉ gửi bản nén khi nhỏ hơn gốc ≥2% — Vitest 180/180, smoke 55/55
+- [x] Vòng 8 (`0c28918`): tìm Hộp thư không dấu đa từ + lọc loại/khoảng ngày/đuôi file + xóa hàng loạt xác nhận 2 bước, chỉ file thật trong Hộp thư, server chặn traversal/symlink — Vitest 190/190, smoke 56/56
+- [x] Vòng 9 (`175747c`): xuất/nhập cấu hình sao lưu chỉ allowlist, không token/secret, localhost-only, nhập ép tắt công tắc nhạy cảm + xác nhận 2 bước — Vitest 200/200, smoke 57/57
+- [x] Vòng 10 (`eb55a8f`): chẩn đoán kết nối trong app (server/LAN IP/mDNS `.local`/HTTPS LAN/relay/thiết bị đã ghép) trạng thái trung thực đạt/cảnh báo/lỗi/tắt/chưa xác minh + sao chép báo cáo đã che IP/tên máy/secret — Vitest 211/211, smoke 58/58
+- [x] Vòng 11 (`a03e005`): phím tắt toàn cục `Ctrl+Alt+A` + `Ctrl+O`, kéo-thả toàn cửa sổ desktop, thông báo nhận file xong (Electron tray + web khi tab ẩn), mặc định BẬT tắt được — Vitest 222/222, smoke 59/59
+- [x] Vòng 12 (`770cfa4`): giao diện sáng/tối theo hệ thống + chọn tay lưu `localStorage`, tương phản WCAG ≥4.5:1 khóa bằng test, nút ≥44px — Vitest 232/232, smoke 60/60
+- [x] Vòng 13 (`5150dd0`): i18n giao diện chính Việt/Anh/Trung theo ngôn ngữ trình duyệt + chọn tay lưu `localStorage`, 3 từ điển khóa cùng khóa/placeholder bằng test (chuỗi sâu nâng cao còn tiếng Việt, chưa tuyên bố dịch 100%) — Vitest 242/242, smoke 61/61
+- [x] Vòng 14 (`9143474`): tách chunk web theo route + `react-vendor`, cache immutable cho asset có hash, nạp lười `heic-convert`, `tsc` incremental — đo trước/sau trên Linux (JS ban đầu Mobile −24,1%, Desktop −17,2%, Guest −45,9%; chi tiết CHANGELOG) — Vitest 249/249, smoke 62/62
+- [x] Vòng 15 (`770d78c`): kiểm chứng bảo mật auth/guest/relay/power/settings — sửa qua mặt hook bằng percent-encoding (`/%61pi/...`), quản lý phiên khách chỉ localhost, trần flood khung text relay + dọn file cách ly mồ côi, dọn bucket rate limiter, cảnh báo chuyển hướng khi nhập cấu hình — Vitest **257/257**, smoke **63/63**
+- [x] Tổng mới nhất trên `master` `770d78c` (CI xanh): Vitest **257/257**, smoke HTTP thật **63/63**, Rust relay `cargo test` **26/26** (không đổi mã Rust vòng 3–15), typecheck/lint/build PASS trên Linux, 0 dependency mới; README 3 ngôn ngữ/CHANGELOG/PROGRESS đã đồng bộ vòng 1–15, link nội bộ 0 hỏng
+- [ ] **v1.4.0 chưa gắn tag, chưa release — chờ duyệt**; chưa đo Dell/Windows thật, iPhone thật, Android thật, 4G/CGNAT thật qua relay WSS công khai (không tuyên bố 100%)
+
 ## Kế hoạch dài hạn (nợ thiết kế — chưa triển khai)
 - [ ] Gửi tiếp khi đứt sóng 4G giữa phiên relay (resumable over relay) & kiểm chứng 4G/CGNAT thật (xem `docs/remote-access-design.md`)
 - [ ] AirDrop thật qua AWDL (nghiên cứu dài hạn; không gắn tính năng giả)

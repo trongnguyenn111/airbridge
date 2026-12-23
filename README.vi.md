@@ -21,7 +21,7 @@
 
 </div>
 
-> **Phiên bản & trạng thái nói thẳng:** Bản **v1.3.0 đã phát hành chính thức ngày 23/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) kèm `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB). Mã nguồn hiện tại đang ở mốc **v1.4.0 (đang phát triển, chưa phát hành)**, bổ sung mDNS `.local` thuần Node + tắt/khởi động lại PC từ xa (vòng 1) và **Gửi file khác mạng mã hóa đầu-cuối (E2EE) qua relay WebSocket tự host** (vòng 2 — thiết kế được **Opus 5.5 / Arena Router** review, **0 dependency mới**). Kiểm thử tự động chạy xanh trên Linux (**Vitest 257/257**, **smoke HTTP thật 62/62**, **Rust relay `cargo test` 26/26**); **máy Windows Dell thật, iPhone thật (gồm iOS Safari `.local`, cảm ứng, `docs/remote.html`), Android Chrome thật và mạng 4G/CGNAT thật qua relay WSS công khai vẫn chưa đo thực tế** (không khẳng định 100%).
+> **Phiên bản & trạng thái nói thẳng:** Bản **v1.3.0 đã phát hành chính thức ngày 23/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) kèm `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB). Mã nguồn hiện tại đang ở mốc **v1.4.0 (đang phát triển, chưa phát hành)**, bổ sung mDNS `.local` thuần Node + tắt/khởi động lại PC từ xa (vòng 1) và **Gửi file khác mạng mã hóa đầu-cuối (E2EE) qua relay WebSocket tự host** (vòng 2 — thiết kế được **Opus 5.5 / Arena Router** review, **0 dependency mới**). Vòng 3–15 trong cùng cây mã chưa phát hành bổ sung: biên nhận Đã lưu trên PC + gửi lại từ lịch sử + trau chuốt web Android (3), gửi cả thư mục giữ cấu trúc (4), dán ảnh từ clipboard (5), thẻ link/SĐT/OTP (6), nén ảnh tùy chọn kèm ước tính dung lượng (7), tìm/lọc/xóa hàng loạt Hộp thư có xác nhận (8), xuất/nhập cấu hình không chứa secret (9), chẩn đoán kết nối trong app (10), phím tắt desktop + thông báo nhận file (11), giao diện sáng/tối theo hệ thống/chọn tay (12), chọn ngôn ngữ giao diện Việt/Anh/Trung (13), tối ưu hiệu năng bundle/khởi động có đo trước/sau (14) và rà soát bảo mật toàn diện (15). **v1.4.0 chưa được gắn tag hay phát hành — đang chờ duyệt** (chi tiết từng vòng bên dưới và trong [CHANGELOG.md](CHANGELOG.md)). Kiểm thử tự động chạy xanh trên Linux (**Vitest 257/257**, **smoke HTTP thật 63/63**, **Rust relay `cargo test` 26/26**); **máy Windows Dell thật, iPhone thật (gồm iOS Safari `.local`, cảm ứng, `docs/remote.html`), Android Chrome thật và mạng 4G/CGNAT thật qua relay WSS công khai vẫn chưa đo thực tế** (không khẳng định 100%).
 
 AirBridge kết nối **iPhone không jailbreak** với **máy Windows** qua Wi-Fi nhà — không tài khoản
 đám mây, không cần server công khai. Quét mã QR ghép đôi một lần bằng Camera iPhone (hoặc mở nhanh
@@ -180,7 +180,7 @@ Monorepo pnpm, TypeScript strict toàn bộ:
 ```bash
 pnpm typecheck   # tsc strict mọi gói
 pnpm lint        # eslint
-pnpm test        # build shared+server+web, Vitest (257) + smoke HTTP thật (62)
+pnpm test        # build shared+server+web, Vitest (257) + smoke HTTP thật (63)
 pnpm build       # shared + server + web + desktop
 ```
 

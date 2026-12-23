@@ -5,7 +5,7 @@ trên Windows/iPhone thật đều ghi rõ.
 
 ## [1.4.0] — Chưa phát hành (Unreleased)
 
-> **Trạng thái:** Đang phát triển trong working tree chưa commit/tag/phát hành (bản `.exe` đã phát hành chính thức trên GitHub Releases là **v1.3.0** ngày 23/12/2026).
+> **Trạng thái:** Đã commit trên `master` (`770d78c`, CI xanh) nhưng **chưa gắn tag, chưa phát hành — đang chờ duyệt** (bản `.exe` đã phát hành chính thức trên GitHub Releases là **v1.3.0** ngày 23/12/2026).
 > Kiểm thử tự động chạy trên Linux (**Vitest 257/257**, **smoke HTTP thật 63/63**, **Rust relay `cargo test` 26/26**, **0 dependency mới**);
 > **Windows thật (Dell), iPhone thật (iOS Safari), Android Chrome thật, mạng 4G/CGNAT thật và VPS relay WSS thật vẫn chưa đo** — gồm phân giải mDNS `.local` trên iOS Safari, thực thi `shutdown.exe` thật trên Windows và mở `docs/remote.html` trên iOS Safari thật qua 4G (không tuyên bố quá tay).
 >

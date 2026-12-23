@@ -21,7 +21,7 @@
 
 </div>
 
-> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。自动化检查目前在 Linux 上全部通过（**Vitest 257/257**、**真实 HTTP smoke 63/63**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）、真实 Android Chrome 设备以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
+> **版本与真实状态说明：** **v1.3.0 已于 2026 年 12 月 23 日正式发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0)，提供 `AirBridge.Setup.1.3.0.exe`（约 92.3 MB）与 `AirBridge-Portable-1.3.0.exe`（约 84.5 MB）。当前代码库处于 **v1.4.0（开发中，未发布）**，在纯 Node mDNS `.local` 与远程关机/重启（第一轮）的基础上新增 **自托管 WebSocket 中继端到端加密跨网传文件**（第二轮，架构由 **Opus 5.5 Arena Router** 评审，零新增依赖）。同一未发布代码树的第三至第十五轮新增：已保存到电脑回执 + 传输历史重新发送与 Android 网页打磨（3）、保留结构的文件夹发送（4）、剪贴板图片粘贴（5）、链接/电话/OTP 卡片（6）、带大小预估的可选照片压缩（7）、收件箱搜索/筛选/确认后批量删除（8）、不含密钥的设置导出/导入（9）、应用内连接诊断（10）、桌面快捷键 + 接收通知（11）、跟随系统/手动浅色深色主题（12）、越南语/英语/中文界面语言选择（13）、实测前后的包体积/启动性能优化（14）以及全面安全审计加固（15）。**v1.4.0 尚未打标签或发布——正在等待批准**（每轮详情见下文与 [CHANGELOG.md](CHANGELOG.md)）。自动化检查目前在 Linux 上全部通过（**Vitest 257/257**、**真实 HTTP smoke 63/63**、**Rust 中继 `cargo test` 26/26**）；**真实 Dell Windows 电脑、真实 iPhone（含 iOS Safari `.local`、触控、`docs/remote.html`）、真实 Android Chrome 设备以及经公网 WSS 中继的真实 4G/CGNAT 环境尚未实机测试**（不宣称 100% 完成）。
 
 AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑**——无云账号、无需公共中转。
 用 iPhone 相机扫码配对一次（或在 v1.4.0 中直接打开 `http://<电脑名>.local:8765`），即可双向传输
