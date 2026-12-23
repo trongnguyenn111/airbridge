@@ -233,6 +233,34 @@ export function isLocalhostIp(ip: string): boolean {
   return normalized === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized);
 }
 
+/**
+ * Chuẩn hóa pathname để so khớp bảo mật GIỐNG router: Fastify/find-my-way giải
+ * mã percent-encoding trước khi khớp route (vd `/%61pi/settings` khớp route
+ * `/api/settings`), nên hook so trên chuỗi thô sẽ bị qua mặt toàn bộ kiểm tra
+ * Origin/Host/cách ly token khách (CSRF + DNS rebinding đọc được cấu hình).
+ * Giải mã đúng MỘT lớp như router; chuỗi mã hóa hỏng thì giữ nguyên chuỗi thô
+ * nhưng vẫn coi là đường dẫn cần kiểm tra nếu chứa `%` (fail-closed).
+ */
+export function normalizedPathname(rawUrl: string): string {
+  const raw = rawUrl.split("?")[0] ?? "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** Đường dẫn có thuộc bề mặt API/WS phải qua hook bảo mật không (sau chuẩn hóa). */
+export function isProtectedPathname(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/") ||
+    pathname === "/ws" ||
+    // Percent-encoding hỏng không giải mã được: router gần như chắc chắn 404,
+    // nhưng vẫn áp kiểm tra thay vì để lọt qua hook.
+    pathname.includes("%")
+  );
+}
+
 /** Chỉ http/https; chặn javascript:/file:/data:, URL chứa mật khẩu và ký tự điều khiển. */
 export function parseHttpUrl(raw: unknown): URL | null {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) return null;
@@ -437,8 +465,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   // Shortcuts/app native không gửi Origin nên không bị ảnh hưởng.
   const ownHosts = localAddresses([mdnsIdentity.label, mdnsIdentity.hostname]);
   app.addHook("onRequest", async (req, reply) => {
-    const pathname = req.url.split("?")[0] ?? "";
-    if (!pathname.startsWith("/api/") && pathname !== "/ws") return;
+    const pathname = normalizedPathname(req.url);
+    if (!isProtectedPathname(pathname)) return;
     const host = (req.headers.host ?? "").toLowerCase();
     const origin = req.headers.origin;
     if (origin) {
@@ -651,7 +679,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       guestPending.add(pendingRec);
       await saveGuestPending();
       const pubItem = toPublicGuestPending(pendingRec);
-      broadcast({ type: "guest-pending", action: "added", item: pubItem });
+      broadcastToDesktop({ type: "guest-pending", action: "added", item: pubItem });
       return { pendingId: pendingRec.id };
     },
     onLog: (event, detail) => {
@@ -1164,7 +1192,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     reply: FastifyReply,
     rateKind: "upload" | "info",
   ): Promise<StoredGuestSession | null> {
-    const pathname = req.url.split("?")[0] ?? "";
+    const pathname = normalizedPathname(req.url);
     const shouldDrainBody =
       pathname === "/api/guest/public/upload" ||
       Boolean(req.headers["content-type"]?.toLowerCase().includes("multipart/form-data"));
@@ -1267,7 +1295,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const header = req.headers.authorization;
     const query = req.query as { token?: string } | undefined;
     // Token qua query chỉ cho WebSocket và tải file (thẻ <a> không gửi được header).
-    const pathname = req.url.split("?")[0] ?? "";
+    const pathname = normalizedPathname(req.url);
     const allowQuery =
       pathname === "/ws" ||
       pathname.startsWith("/api/files/") ||
@@ -4049,7 +4077,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, data: { cancelled: req.params.id } };
   });
 
-  // ---- QR Khách gửi file (Owner quản lý + Khách chỉ gửi vào Hộp thư / khu cách ly) ----
+  // ---- QR Khách gửi file (CHỈ chủ PC trên localhost quản lý + Khách chỉ gửi vào khu cách ly) ----
+  // Thiết bị đã ghép đôi KHÔNG được tạo/thu hồi phiên khách hay duyệt mục chờ:
+  // nếu không, điện thoại (token bị lộ/mất máy) có thể tự tạo phiên khách
+  // auto-accept vượt giới hạn chủ PC đã đặt, thu hồi phiên của chủ PC, hoặc tự
+  // duyệt file khách/relay khỏi khu cách ly — phá vỡ mô hình "chờ chủ PC duyệt"
+  // (cùng ranh giới localhost-only với cài đặt/thiết bị/relay/audit).
   app.post<{
     Body?: {
       label?: string;
@@ -4060,10 +4093,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       requireApproval?: boolean;
     };
   }>("/api/guest/sessions", async (req, reply) => {
-    const caller = requireAuthOrLocalhost(req, reply);
-    if (!caller) return reply;
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ tạo phiên khách từ máy chủ PC" });
+    }
     const body = req.body ?? {};
-    const createdBy = caller.device?.name ?? "Máy tính";
+    const createdBy = "Máy tính";
     const { session, token } = guestSessions.create({
       label: body.label,
       ttlMinutes: body.ttlMinutes,
@@ -4081,7 +4115,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ? `${scheme}://${mdnsIdentity.hostname}:${port}/guest?token=${token}`
       : undefined;
     const qrDataUrl = await QRCode.toDataURL(guestUrl, { width: 320, margin: 1 });
-    broadcast({ type: "guest-session", sessionId: session.id, action: "created" });
+    broadcastToDesktop({ type: "guest-session", sessionId: session.id, action: "created" });
     return {
       ok: true,
       data: {
@@ -4095,7 +4129,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.get("/api/guest/sessions", async (req, reply) => {
-    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ xem phiên khách từ máy chủ PC" });
+    }
     return {
       ok: true,
       data: {
@@ -4107,29 +4143,34 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.delete<{ Params: { id: string } }>("/api/guest/sessions/:id", async (req, reply) => {
-    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ thu hồi phiên khách từ máy chủ PC" });
+    }
     const revoked = guestSessions.revoke(req.params.id);
     if (!revoked) {
       return reply.code(404).send({ ok: false, error: "Không thấy phiên khách" });
     }
     await saveGuestSessions();
-    broadcast({ type: "guest-session", sessionId: revoked.id, action: "revoked" });
+    broadcastToDesktop({ type: "guest-session", sessionId: revoked.id, action: "revoked" });
     return { ok: true, data: { session: toPublicGuestSession(revoked) } };
   });
 
   app.get("/api/guest/pending", async (req, reply) => {
-    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ xem mục chờ duyệt từ máy chủ PC" });
+    }
     return { ok: true, data: { items: guestPending.listPublic() } };
   });
 
   app.post<{ Params: { id: string } }>("/api/guest/pending/:id/approve", async (req, reply) => {
-    const caller = requireAuthOrLocalhost(req, reply);
-    if (!caller) return reply;
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ duyệt mục chờ từ máy chủ PC" });
+    }
     const pendingItem = guestPending.get(req.params.id);
     if (!pendingItem) {
       return reply.code(404).send({ ok: false, error: "Không thấy mục chờ duyệt" });
     }
-    const exceptDeviceId = caller.device ? caller.device.id : "__desktop__";
+    const exceptDeviceId = "__desktop__";
     const isRemoteItem = pendingItem.sessionId.startsWith("remote:");
     const itemSource: InboxItemSource = isRemoteItem ? "remote" : "guest";
     const fromLabel = isRemoteItem
@@ -4147,7 +4188,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       });
       inbox.update(inboxItem.id, { guestSessionId: pendingItem.sessionId });
       await saveInbox();
-      broadcast({ type: "guest-pending", action: "approved", id: pendingItem.id });
+      broadcastToDesktop({ type: "guest-pending", action: "approved", id: pendingItem.id });
       return { ok: true, data: { item: inbox.get(inboxItem.id) ?? inboxItem } };
     }
 
@@ -4191,7 +4232,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
     guestPending.remove(pendingItem.id);
     await saveGuestPending();
-    broadcast({ type: "guest-pending", action: "approved", id: pendingItem.id });
+    broadcastToDesktop({ type: "guest-pending", action: "approved", id: pendingItem.id });
     return {
       ok: true,
       data: {
@@ -4203,7 +4244,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.post<{ Params: { id: string } }>("/api/guest/pending/:id/reject", async (req, reply) => {
-    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ từ chối mục chờ từ máy chủ PC" });
+    }
     const pendingItem = guestPending.remove(req.params.id);
     if (!pendingItem) {
       return reply.code(404).send({ ok: false, error: "Không thấy mục chờ duyệt" });
@@ -4215,7 +4258,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       }
     }
     await saveGuestPending();
-    broadcast({ type: "guest-pending", action: "rejected", id: pendingItem.id });
+    broadcastToDesktop({ type: "guest-pending", action: "rejected", id: pendingItem.id });
     return { ok: true, data: { rejected: pendingItem.id } };
   });
 
@@ -4292,7 +4335,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         reservation.commitText();
         await Promise.all([saveGuestSessions(), saveGuestPending()]);
         const pubItem: GuestPendingItem = toPublicGuestPending(pendingRec);
-        broadcast({ type: "guest-pending", action: "added", item: pubItem });
+        broadcastToDesktop({ type: "guest-pending", action: "added", item: pubItem });
         return {
           ok: true,
           data: {
@@ -4912,7 +4955,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           committedCount += 1;
           const pubItem = toPublicGuestPending(pendingRec);
           pendingResults.push(pubItem);
-          broadcast({ type: "guest-pending", action: "added", item: pubItem });
+          broadcastToDesktop({ type: "guest-pending", action: "added", item: pubItem });
         } else {
           let ingested: { files: TransferItem[]; inboxItems: InboxItem[] };
           try {
@@ -4949,7 +4992,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
       await saveGuestSessions();
       if (requireApproval) await saveGuestPending();
-      broadcast({ type: "guest-session", sessionId: session.id, action: "updated" });
+      broadcastToDesktop({ type: "guest-session", sessionId: session.id, action: "updated" });
 
       return {
         ok: true,
@@ -5537,7 +5580,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     }));
   }
   app.setNotFoundHandler(async (req, reply) => {
-    const pathname = req.url.split("?")[0] ?? "";
+    const pathname = normalizedPathname(req.url);
     if (pathname.startsWith("/api/") || pathname === "/ws" || !hasWebDist) {
       return reply.code(404).send({ ok: false, error: "Không thấy đường dẫn" });
     }

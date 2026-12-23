@@ -15,10 +15,15 @@ We aim to acknowledge reports within a few days.
   Internet** and do not use AirBridge on public/guest Wi-Fi.
 - Pairing uses a 6-digit PIN that expires after 60 seconds, works once, and is
   destroyed after 5 wrong attempts (malformed PINs count as attempts).
-  Creating a PIN, revoking devices, and changing settings are restricted to
-  **localhost** (the PC itself). Cross-origin browser requests and requests
+  Creating a PIN, revoking devices, changing settings, and managing guest
+  QR sessions / approving quarantined guest or relay files are restricted to
+  **localhost** (the PC itself) — a paired device cannot create auto-accept
+  guest sessions, revoke the owner's sessions, or approve held files.
+  Cross-origin browser requests and requests
   whose `Host` is not one of this machine's own addresses (DNS rebinding)
-  are rejected with 403, so a website you visit cannot drive AirBridge.
+  are rejected with 403, so a website you visit cannot drive AirBridge;
+  pathnames are percent-decoding-normalized exactly like the router before
+  these checks, so encoded paths (`/%61pi/...`) cannot bypass them.
 - Each paired device gets a random 32-byte token; only its SHA-256 hash is
   stored (`data/devices.json`, atomic writes). Revoking a device immediately
   closes its WebSocket (code 4401) and invalidates its token.

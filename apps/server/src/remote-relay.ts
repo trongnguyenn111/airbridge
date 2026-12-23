@@ -444,11 +444,34 @@ export class RemoteRelayManager {
 
     rt.ws.on("text", (text: string) => {
       if (rt.closing) return;
+      // Khung text điều khiển cũng phải chịu trần hàng đợi như khung nhị phân:
+      // relay bị xâm nhập/lỗi có thể flood PING/PEER_JOINED (mỗi khung tới
+      // 512 KiB) để hàng đợi inbound phình vô hạn trong RAM phía PC.
+      rt.pendingInbound += 1;
+      const hardCap = Math.max(16, this.limits.maxInflight * 4);
+      if (rt.pendingInbound > hardCap) {
+        void this.terminateRuntime(
+          rt,
+          "error",
+          "Relay gửi khung điều khiển vượt quá cửa sổ luồng cho phép — đã đóng phiên",
+          4429,
+        );
+        return;
+      }
+      if (rt.pendingInbound > this.limits.maxInflight + 2) {
+        rt.ws.pause();
+      }
       rt.inboundQueue = rt.inboundQueue
         .then(() => this.handleRelayControl(rt, text))
         .catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err);
           return this.terminateRuntime(rt, "error", msg, 4400);
+        })
+        .finally(() => {
+          rt.pendingInbound = Math.max(0, rt.pendingInbound - 1);
+          if (!rt.closing && rt.pendingInbound <= this.limits.maxInflight) {
+            rt.ws.resume();
+          }
         });
     });
 
@@ -1167,20 +1190,38 @@ export class RemoteRelayManager {
       const quarantineRelPath = toPosixRelativePath(this.opts.guestQuarantineDir, finalPath);
       const cls = classifyFile(af.displayName, af.mime, true);
 
-      const { pendingId } = await this.opts.onFileReceived({
-        sessionId: `remote:${rt.info.id}`,
-        sessionLabel: `Từ xa · ${rt.info.label}`,
-        displayName: af.displayName,
-        size: af.declaredSize,
-        ...(af.mime ? { mime: af.mime } : {}),
-        sha256: computedFileSha,
-        manifestHash: computedManifest,
-        quarantineRelPath,
-        category: cls.category,
-        categoryLabel: cls.categoryLabel,
-        dangerous: cls.dangerous,
-        ...(cls.warning ? { warning: cls.warning } : {}),
-      });
+      let pendingId: string;
+      try {
+        ({ pendingId } = await this.opts.onFileReceived({
+          sessionId: `remote:${rt.info.id}`,
+          sessionLabel: `Từ xa · ${rt.info.label}`,
+          displayName: af.displayName,
+          size: af.declaredSize,
+          ...(af.mime ? { mime: af.mime } : {}),
+          sha256: computedFileSha,
+          manifestHash: computedManifest,
+          quarantineRelPath,
+          category: cls.category,
+          categoryLabel: cls.categoryLabel,
+          dangerous: cls.dangerous,
+          ...(cls.warning ? { warning: cls.warning } : {}),
+        }));
+      } catch (err) {
+        // Ghi hàng chờ duyệt thất bại (vd đĩa đầy khi lưu guest-pending):
+        // xóa file .bin vừa đổi tên để không để lại file mồ côi ăn quota
+        // khu cách ly mà chủ PC không thấy/không duyệt/xóa được qua UI.
+        await fsp.rm(finalPath, { force: true }).catch(() => undefined);
+        delete rt.info.currentFile;
+        const msg = err instanceof Error ? err.message : "Không lưu được file vào hàng chờ duyệt";
+        await this.sendEncryptedControl(rt, {
+          type: "ERROR",
+          code: "PENDING_SAVE_FAILED",
+          fileId: af.fileId,
+          message: "PC không lưu được file vào hàng chờ duyệt — vui lòng gửi lại",
+        }).catch(() => undefined);
+        await this.terminateRuntime(rt, "error", msg, 1011);
+        return;
+      }
 
       rt.info.receivedFiles += 1;
       rt.info.receivedBytes += af.declaredSize;

@@ -639,6 +639,15 @@ export class GuestRateLimiter {
     const max = kind === "upload" ? this.cfg.uploadMax : this.cfg.infoMax;
     const windowMs = kind === "upload" ? this.cfg.uploadWindowMs : this.cfg.infoWindowMs;
     const bucketKey = `${kind}:${key}`;
+    // Dọn cơ hội các bucket đã hết cửa sổ để Map không phình vô hạn theo số
+    // IP/phiên khách từng ghé (server chạy dài ngày trên PC chủ).
+    if (this.buckets.size > 1024) {
+      const sweepCutoff = now - Math.max(this.cfg.uploadWindowMs, this.cfg.infoWindowMs);
+      for (const [k, v] of this.buckets) {
+        while (v.length > 0 && v[0]! <= sweepCutoff) v.shift();
+        if (v.length === 0) this.buckets.delete(k);
+      }
+    }
     const list = this.buckets.get(bucketKey) ?? [];
     const cutoff = now - windowMs;
     while (list.length > 0 && list[0]! <= cutoff) {

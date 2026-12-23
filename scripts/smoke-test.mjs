@@ -728,6 +728,20 @@ check(
   `chunks=${bundleFiles.length} entryCache=${entryCacheControl} homeCache=${homeRes.headers.get("cache-control")}`,
 );
 
+// 23. v1.4.0 Vòng 15: kiểm chứng bảo mật — đường dẫn percent-encoding
+// (/%61pi/...) không qua mặt hook Origin/cách ly token khách.
+const encodedOrigin = await json("/%61pi/settings/export", {
+  headers: { origin: "http://evil.example" },
+});
+const encodedGuest = await json("/%61pi/settings", {
+  headers: { "x-guest-token": guestToken },
+});
+check(
+  "đường dẫn mã hóa %61pi không qua mặt Origin/token khách (r15)",
+  encodedOrigin.status === 403 && encodedGuest.status === 403,
+  `origin=${encodedOrigin.status} guest=${encodedGuest.status}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

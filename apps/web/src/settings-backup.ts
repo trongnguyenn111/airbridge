@@ -78,6 +78,31 @@ export function sensitiveEnabledInBackup(envelope: SettingsBackupEnvelope): stri
   return Object.keys(FORCED_OFF_LABELS).filter((key) => envelope.settings[key] === true);
 }
 
+/**
+ * Trường "chuyển hướng" trong file: thư mục nhận + địa chỉ relay/trang gửi.
+ * Các trường này được khôi phục nguyên vẹn (không ép tắt như công tắc nhạy
+ * cảm), nên hộp xác nhận phải hiện rõ giá trị để chủ PC nhận ra file lạ đang
+ * trỏ thư mục nhận/relay/trang gửi sang nơi khác trước khi bấm nhập — trang
+ * gửi lạ sẽ nhận fragment bí mật của QR gửi từ xa khi chủ PC tạo phiên.
+ */
+export function redirectSettingsInBackup(
+  envelope: SettingsBackupEnvelope,
+): { key: string; label: string; value: string }[] {
+  const fields: { key: string; label: string }[] = [
+    { key: 'downloadDir', label: 'Thư mục nhận file' },
+    { key: 'remoteRelayUrl', label: 'Địa chỉ relay gửi từ xa' },
+    { key: 'remoteRelaySenderUrl', label: 'Trang gửi từ xa' },
+  ];
+  const out: { key: string; label: string; value: string }[] = [];
+  for (const { key, label } of fields) {
+    const value = envelope.settings[key];
+    if (typeof value === 'string' && value.trim() !== '') {
+      out.push({ key, label, value: value.trim().slice(0, 200) });
+    }
+  }
+  return out;
+}
+
 /** Tóm tắt 1 dòng cho hộp xác nhận nhập. */
 export function summarizeSettingsBackup(envelope: SettingsBackupEnvelope): string {
   const count = Object.keys(envelope.settings).length;

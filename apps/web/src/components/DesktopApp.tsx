@@ -17,7 +17,7 @@ import {
 } from '../desktop-notify';
 import { matchDesktopShortcut } from '../shortcuts';
 import {
-  FORCED_OFF_LABELS, parseSettingsBackupText, sensitiveEnabledInBackup,
+  FORCED_OFF_LABELS, parseSettingsBackupText, redirectSettingsInBackup, sensitiveEnabledInBackup,
   settingsBackupFilename, summarizeSettingsBackup, type SettingsBackupEnvelope,
 } from '../settings-backup';
 import { matchesClipSearch } from '../transfer';
@@ -1698,6 +1698,15 @@ export default function DesktopApp() {
                       {summarizeSettingsBackup(pendingSettingsImport.envelope)})? Cài đặt hiện
                       tại sẽ bị thay toàn bộ.
                     </p>
+                    {redirectSettingsInBackup(pendingSettingsImport.envelope).length > 0 && (
+                      <p className="mt-1">
+                        File sẽ trỏ:{' '}
+                        {redirectSettingsInBackup(pendingSettingsImport.envelope)
+                          .map((f) => `${f.label} → ${f.value}`)
+                          .join('; ')}
+                        . Chỉ nhập nếu đây đúng là máy/relay của bạn.
+                      </p>
+                    )}
                     {sensitiveEnabledInBackup(pendingSettingsImport.envelope).length > 0 && (
                       <p className="mt-1">
                         File đang bật:{' '}
