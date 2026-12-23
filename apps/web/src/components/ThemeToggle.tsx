@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react';
+import { useI18n } from './I18nProvider';
+import type { MessageKey } from '../i18n';
 import {
   applyTheme,
   loadThemePreference,
   parseThemePreference,
   saveThemePreference,
   systemPrefersDark,
-  THEME_LABELS,
   THEME_PREFERENCES,
   THEME_STORAGE_KEY,
   type ThemePreference,
 } from '../theme';
+
+const THEME_LABEL_KEYS: Record<ThemePreference, MessageKey> = {
+  system: 'theme.system',
+  light: 'theme.light',
+  dark: 'theme.dark',
+};
 
 const THEME_ICONS: Record<ThemePreference, string> = {
   system: '🖥️',
@@ -23,6 +30,7 @@ const THEME_ICONS: Record<ThemePreference, string> = {
  * của máy là giao diện đổi theo ngay; tab khác đổi lựa chọn cũng đồng bộ.
  */
 export default function ThemeToggle({ className = '' }: { className?: string }) {
+  const { t } = useI18n();
   const [preference, setPreference] = useState<ThemePreference>(() => loadThemePreference());
 
   useEffect(() => {
@@ -51,7 +59,7 @@ export default function ThemeToggle({ className = '' }: { className?: string }) 
   return (
     <div
       role="group"
-      aria-label="Chế độ giao diện sáng tối"
+      aria-label={t('theme.groupLabel')}
       className={`flex items-center gap-1 rounded-2xl border border-white/15 bg-white/[0.06] p-1 ${className}`}
     >
       {THEME_PREFERENCES.map((option) => {
@@ -69,7 +77,7 @@ export default function ThemeToggle({ className = '' }: { className?: string }) 
             }`}
           >
             <span aria-hidden="true">{THEME_ICONS[option]}</span>
-            {THEME_LABELS[option]}
+            {t(THEME_LABEL_KEYS[option])}
           </button>
         );
       })}

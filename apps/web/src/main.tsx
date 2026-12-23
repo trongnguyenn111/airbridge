@@ -1,18 +1,23 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { I18nProvider } from './components/I18nProvider';
 import { ToastProvider } from './components/Toasts';
+import { applyLanguage, loadLanguagePreference } from './i18n';
 import { applyTheme, loadThemePreference } from './theme';
 import './index.css';
 
 // Áp giao diện sáng/tối ngay (index.html đã đặt trước khi vẽ; đây là lớp dự phòng).
 applyTheme(loadThemePreference());
+applyLanguage(loadLanguagePreference());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ToastProvider>
-      <App />
-    </ToastProvider>
+    <I18nProvider>
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    </I18nProvider>
   </StrictMode>,
 );
 

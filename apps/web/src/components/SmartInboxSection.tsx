@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useI18n } from './I18nProvider';
 import {
   downloadUrl,
   formatBytes,
@@ -270,6 +271,7 @@ export default function SmartInboxSection({
   fallbackFiles,
   className = '',
 }: SmartInboxSectionProps) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState<FilterId>('all');
   const [showExtraFilters, setShowExtraFilters] = useState(false);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -412,7 +414,7 @@ export default function SmartInboxSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-slate-50 sm:text-xl">
-            📥 Hộp thư PC{' '}
+            {t('section.inboxPc')}{' '}
             <span className="text-sm font-normal text-slate-300">({items.length})</span>
           </h2>
           <p className="mt-0.5 text-sm text-slate-300">

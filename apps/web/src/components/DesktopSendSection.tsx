@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useI18n } from './I18nProvider';
 import {
   formatBytes,
   sendFileFromDesktop,
@@ -39,6 +40,7 @@ export default function DesktopSendSection({
   openPickerNonce = 0,
   onOpenPickerConsumed,
 }: DesktopSendSectionProps) {
+  const { t } = useI18n();
   const toast = useToast();
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [dragOver, setDragOver] = useState(false);
@@ -116,7 +118,7 @@ export default function DesktopSendSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className={compact ? 'text-lg font-bold text-slate-50' : 'text-xl font-bold text-slate-50'}>
-            📤 Gửi file từ PC sang iPhone
+            {t('section.desktopSend')}
           </h2>
           <p className="mt-0.5 text-sm text-slate-300">
             Kéo thả file vào khung bên dưới — hoặc thả ở bất kỳ đâu trong cửa sổ này, bấm

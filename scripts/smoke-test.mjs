@@ -680,6 +680,26 @@ check(
   `html=${homeHtml.includes("airbridge.theme")} bundle=${bundleHasR12}`,
 );
 
+// 21. v1.4.0 Vòng 13: i18n UI chính Việt/Anh/Trung + chọn ngôn ngữ lưu local
+// — HTML khởi tạo lang trước khi vẽ (khóa airbridge.language), bundle có bộ
+// chọn + chuỗi cả 3 thứ tiếng.
+let bundleHasR13 = false;
+if (assetMatch) {
+  const bundle = await (await fetch(`${BASE}/${assetMatch[0]}`)).text();
+  bundleHasR13 =
+    bundle.includes("airbridge.language") &&
+    bundle.includes("Tiếng Việt") &&
+    bundle.includes("Send files") &&
+    bundle.includes("发送文件");
+}
+check(
+  "i18n Việt/Anh/Trung UI chính + chọn ngôn ngữ lưu local (r13)",
+  homeHtml.includes("airbridge.language") &&
+    homeHtml.includes("documentElement.lang") &&
+    bundleHasR13,
+  `html=${homeHtml.includes("airbridge.language")} bundle=${bundleHasR13}`,
+);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

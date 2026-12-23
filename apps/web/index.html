@@ -18,6 +18,30 @@
         document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
       })();
     </script>
+    <script>
+      // Ngôn ngữ trước khi vẽ trang: mặc định theo trình duyệt, lựa chọn tay
+      // lưu ở localStorage "airbridge.language" (i18n.ts) — đặt <html lang>
+      // đúng ngay từ đầu cho trình đọc màn hình/dịch tự động của trình duyệt.
+      (function () {
+        var pref = 'system';
+        try { pref = localStorage.getItem('airbridge.language') || 'system'; } catch (e) {}
+        var lang = pref;
+        if (lang !== 'vi' && lang !== 'en' && lang !== 'zh-CN') {
+          var tags = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'vi']);
+          lang = 'vi';
+          for (var i = 0; i < tags.length; i++) {
+            var tag = String(tags[i]).toLowerCase();
+            if (tag.indexOf('vi') === 0) { lang = 'vi'; break; }
+            if (tag.indexOf('zh') === 0) { lang = 'zh-CN'; break; }
+            if (tag) { lang = 'en'; break; }
+          }
+          pref = 'system';
+        }
+        document.documentElement.lang = lang;
+        document.documentElement.dataset.language = lang;
+        document.documentElement.dataset.languagePreference = pref;
+      })();
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="AirBridge" />

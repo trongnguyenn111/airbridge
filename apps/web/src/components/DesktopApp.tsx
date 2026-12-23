@@ -28,6 +28,7 @@ import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection from './RemoteRelaySection';
 import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
+import { LanguageToggle, useI18n } from './I18nProvider';
 import ThemeToggle from './ThemeToggle';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
@@ -62,6 +63,7 @@ const REMOTE_ACTION_LABELS: Record<string, string> = {
 };
 
 export default function DesktopApp() {
+  const { t } = useI18n();
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<DesktopTab>('inbox');
   const [serverName, setServerName] = useState('');
@@ -897,8 +899,8 @@ export default function DesktopApp() {
       : lastPairedDevice
         ? { label: `🟢 Vừa ghép: ${lastPairedDevice}`, cls: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100' }
         : (devices?.length ?? 0) > 0
-          ? { label: `🟢 ${devices?.length} thiết bị đã ghép`, cls: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100' }
-          : { label: '⚪ Chưa ghép iPhone', cls: 'border-white/15 bg-white/8 text-slate-200' };
+          ? { label: t('pair.devicesPaired', { count: devices?.length ?? 0 }), cls: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100' }
+          : { label: t('pair.noIphone'), cls: 'border-white/15 bg-white/8 text-slate-200' };
 
   const activeStep = isPinActive ? 2 : (devices?.length ?? 0) > 0 || lastPairedDevice ? 3 : 1;
 
@@ -909,13 +911,13 @@ export default function DesktopApp() {
     >
       <div className="rounded-[2rem] border-4 border-dashed border-cyan-300 bg-slate-950/80 px-8 py-10 text-center">
         <div className="text-5xl">📲</div>
-        <p className="mt-3 text-xl font-bold text-slate-50">Thả file để gửi sang iPhone</p>
+        <p className="mt-3 text-xl font-bold text-slate-50">{t('desktop.dropTitle')}</p>
         <p className="mt-1 text-sm text-slate-300">
           {(devices?.length ?? 0) === 0
-            ? 'Chưa có iPhone nào ghép đôi — ghép đôi trước đã nhé'
+            ? t('desktop.dropNoDevice')
             : devices?.length === 1
-              ? `Gửi tới ${devices[0]?.deviceName ?? devices[0]?.name ?? 'iPhone'}`
-              : `Gửi tới tất cả ${devices?.length} thiết bị đã ghép (hoặc chọn đích trong khung gửi)`}
+              ? t('desktop.dropOne', { name: devices[0]?.deviceName ?? devices[0]?.name ?? 'iPhone' })
+              : t('desktop.dropAll', { count: devices?.length ?? 0 })}
         </p>
       </div>
     </div>
@@ -927,6 +929,7 @@ export default function DesktopApp() {
       <div className="mx-auto w-full max-w-lg px-4 py-5">
         {dragOverlay}
         <ThemeToggle className="mb-3" />
+        <LanguageToggle className="mb-3" />
         <DesktopSendSection
           compact
           devices={devices ?? []}
@@ -948,7 +951,7 @@ export default function DesktopApp() {
         />
         <div className="mt-3 text-center">
           <a href="/desktop" className="inline-flex min-h-[44px] items-center text-sm text-slate-300 underline hover:text-white">
-            Mở giao diện AirBridge đầy đủ →
+            {t('desktop.openFull')}
           </a>
         </div>
       </div>
@@ -963,10 +966,10 @@ export default function DesktopApp() {
           <img src="/icons/icon.png" alt="" className="h-11 w-11 rounded-2xl" />
           <div>
             <h1 className="text-xl font-bold leading-tight text-slate-50">
-              AirBridge <span className="text-slate-300">· Máy tính</span>
+              AirBridge <span className="text-slate-300">{t('desktop.titleSuffix')}</span>
             </h1>
             <p className="text-sm text-slate-300">
-              {serverName ? `Máy: ${serverName} · Dùng trong Wi-Fi nhà` : 'Gửi file & điều khiển PC qua Wi-Fi nhà'}
+              {serverName ? t('desktop.subtitleNamed', { name: serverName }) : t('desktop.subtitle')}
             </p>
           </div>
         </div>
@@ -977,7 +980,8 @@ export default function DesktopApp() {
             hideRetryButton={wsStatus.state === 'reconnecting' || wsStatus.state === 'offline'}
           />
           <ThemeToggle />
-          <a href="/" className="btn-soft text-sm">Bản điện thoại →</a>
+          <LanguageToggle />
+          <a href="/" className="btn-soft text-sm">{t('desktop.phoneVersion')}</a>
         </div>
       </header>
 
@@ -988,17 +992,17 @@ export default function DesktopApp() {
         >
           <span>
             {wsStatus.state === 'offline'
-              ? '⚠️ Mất kết nối mạng — sẽ tự nối lại với AirBridge khi sẵn sàng.'
+              ? t('desktop.offlineBanner')
               : retryWaitSec !== null && retryWaitSec > 0
-                ? `⚠️ Mất kết nối tới AirBridge trên máy tính — tự nối lại sau ${retryWaitSec}s.`
-                : '⚠️ Đang thử nối lại tới máy chủ AirBridge…'}
+                ? t('desktop.reconnectBanner', { sec: retryWaitSec })
+                : t('desktop.reconnectingBanner')}
           </span>
           <button
             type="button"
             onClick={() => wsRef.current?.reconnectNow()}
             className="btn-warn !rounded-xl text-sm"
           >
-            Nối lại ngay
+            {t('ws.reconnectNow')}
           </button>
         </div>
       )}
@@ -1009,14 +1013,14 @@ export default function DesktopApp() {
           className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 px-4 py-3 text-sm text-amber-100"
         >
           <span>
-            🎟️ Có <strong>{guestPending.length} mục</strong> do khách gửi đang chờ bạn duyệt nhận.
+            {t('desktop.guestPending', { count: guestPending.length })}
           </span>
           <button
             type="button"
             onClick={() => setActiveTab('guest')}
             className="btn-warn !rounded-xl text-sm"
           >
-            Xem &amp; duyệt ngay →
+            {t('desktop.guestReview')}
           </button>
         </div>
       )}
@@ -1025,7 +1029,7 @@ export default function DesktopApp() {
       <div className="mt-5 grid gap-5 md:grid-cols-2">
         <section className="glass rounded-[2rem] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xl font-bold text-slate-50">🔗 Ghép đôi iPhone</h2>
+            <h2 className="text-xl font-bold text-slate-50">{t('pair.desktopTitle')}</h2>
             <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${pairingStatusBadge.cls}`}>
               {pairingStatusBadge.label}
             </span>
@@ -1036,19 +1040,19 @@ export default function DesktopApp() {
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                 activeStep > 1 ? 'bg-emerald-500/25 text-emerald-100' : 'bg-sky-500/25 text-sky-100'
               }`}>1</span>
-              <span>Bấm <strong>Tạo mã QR ghép đôi</strong> (cùng Wi-Fi nhà).</span>
+              <span>{t('pair.desktopStep1')}</span>
             </li>
             <li className="flex items-start gap-2.5">
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                 activeStep > 2 ? 'bg-emerald-500/25 text-emerald-100' : activeStep === 2 ? 'bg-amber-500/30 text-amber-100' : 'bg-white/10 text-slate-300'
               }`}>2</span>
-              <span>Dùng <strong>Camera iPhone</strong> quét mã QR hoặc nhập 6 số PIN.</span>
+              <span>{t('pair.desktopStep2')}</span>
             </li>
             <li className="flex items-start gap-2.5">
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                 activeStep === 3 ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/10 text-slate-300'
               }`}>3</span>
-              <span>Gửi file từ iPhone và xem ngay trong <strong>Hộp thư PC</strong> bên dưới.</span>
+              <span>{t('pair.desktopStep3')}</span>
             </li>
           </ol>
 
@@ -1126,13 +1130,13 @@ export default function DesktopApp() {
 
           {lastPairedDevice && !pairing && (
             <div className="mt-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/12 px-4 py-3 text-sm text-emerald-100">
-              ✅ Đã ghép đôi thành công với <strong>{lastPairedDevice}</strong>! Bạn có thể bắt đầu gửi file ngay.
+              {t('pair.success', { name: lastPairedDevice })}
             </div>
           )}
 
           {!pairing ? (
             <button className="btn-primary mt-4 min-h-[52px] w-full text-base" disabled={creating} onClick={() => void createPin()}>
-              {creating ? 'Đang tạo mã…' : (devices?.length ?? 0) > 0 ? '🔗 Tạo mã QR ghép thêm máy' : '🔗 Tạo mã QR ghép đôi'}
+              {creating ? t('pair.creatingQr') : (devices?.length ?? 0) > 0 ? t('pair.createQrMore') : t('pair.createQr')}
             </button>
           ) : (
             <div className="mt-5 flex flex-col items-center text-center">
@@ -1142,12 +1146,12 @@ export default function DesktopApp() {
                     <div className="relative">
                       <img
                         src={qr}
-                        alt="Mã QR đã hết giờ"
+                        alt={t('pair.qrExpiredAlt')}
                         className="w-52 max-w-full rounded-3xl bg-white p-2 opacity-35 grayscale shadow-2xl"
                       />
                       <span className="absolute inset-0 flex items-center justify-center">
                         <span className="rounded-xl border border-amber-400/50 bg-slate-950/90 px-3.5 py-1.5 text-sm font-bold text-amber-100 shadow-lg">
-                          ⏰ Đã hết giờ
+                          {t('pair.qrExpired')}
                         </span>
                       </span>
                     </div>
@@ -1155,7 +1159,7 @@ export default function DesktopApp() {
                     <button
                       type="button"
                       onClick={() => setQrLightboxOpen(true)}
-                      title="Bấm để phóng to mã QR"
+                      title={t('pair.qrZoomTitle')}
                       className="group relative rounded-3xl focus:outline-none focus:ring-4 focus:ring-sky-400/40"
                     >
                       <img
@@ -1164,14 +1168,14 @@ export default function DesktopApp() {
                         className="w-52 max-w-full rounded-3xl bg-white p-2 shadow-2xl transition group-hover:scale-[1.02]"
                       />
                       <span className="mt-1.5 block text-xs text-slate-300 group-hover:text-sky-200">
-                        🔍 Bấm vào mã QR để phóng to
+                        {t('pair.qrZoom')}
                       </span>
                     </button>
                   )}
                 </div>
               )}
 
-              <p className="mt-3 text-sm text-slate-300">Mã PIN (dùng 1 lần)</p>
+              <p className="mt-3 text-sm text-slate-300">{t('pair.pinOnce')}</p>
               <p className={`text-4xl font-extrabold tracking-[.28em] sm:text-5xl ${isPinExpired ? 'text-slate-400 line-through' : 'text-white'}`}>
                 {pairing.pin}
               </p>
@@ -1180,9 +1184,9 @@ export default function DesktopApp() {
                 <div className="mt-3 w-full max-w-xs">
                   {countdown.isExpired ? (
                     <div role="alert" className="rounded-2xl border border-amber-400/45 bg-amber-500/12 px-4 py-3.5 text-left text-sm leading-relaxed text-amber-100">
-                      <p className="font-semibold">⏰ Mã ghép đôi đã hết giờ.</p>
+                      <p className="font-semibold">{t('pair.expiredTitle')}</p>
                       <p className="mt-1 text-xs text-amber-100/90">
-                        Bấm nút bên dưới để tạo mã mới rồi quét lại trên iPhone.
+                        {t('pair.expiredBody')}
                       </p>
                       <button
                         type="button"
@@ -1190,17 +1194,17 @@ export default function DesktopApp() {
                         disabled={creating}
                         onClick={() => void createPin()}
                       >
-                        {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
+                        {creating ? t('pair.creatingShort') : t('pair.newCodeBtn')}
                       </button>
                     </div>
                   ) : (
                     <>
                       <div className="flex items-center justify-between text-sm font-semibold">
                         <span className={countdown.isUrgent ? 'text-amber-200' : 'text-cyan-200'}>
-                          ⏱️ Còn {countdown.formatted}
+                          {t('pair.timeLeft', { time: countdown.formatted })}
                         </span>
                         <span className="text-xs text-slate-300">
-                          {countdown.remainingSec} giây
+                          {t('pair.seconds', { sec: countdown.remainingSec })}
                         </span>
                       </div>
                       <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
@@ -1225,7 +1229,7 @@ export default function DesktopApp() {
               )}
               {!isPinExpired && (
                 <button className="btn-soft mt-4 text-sm" disabled={creating} onClick={() => void createPin()}>
-                  {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
+                  {creating ? t('pair.creatingShort') : t('pair.newCodeBtn')}
                 </button>
               )}
             </div>
@@ -1235,18 +1239,18 @@ export default function DesktopApp() {
         <section className="glass flex flex-col justify-between rounded-[2rem] p-5 sm:p-6">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xl font-bold text-slate-50">📱 Thiết bị đã ghép</h2>
-              <button className="btn-ghost !px-3 text-sm" onClick={() => void loadDevices()} aria-label="Làm mới danh sách thiết bị">
+              <h2 className="text-xl font-bold text-slate-50">{t('pair.devicesTitle')}</h2>
+              <button className="btn-ghost !px-3 text-sm" onClick={() => void loadDevices()} aria-label={t('pair.refreshDevices')}>
                 ↻
               </button>
             </div>
             {devicesError && (
               <p className="mt-4 rounded-2xl border border-rose-400/40 bg-rose-500/12 px-4 py-3 text-sm text-rose-100">{devicesError}</p>
             )}
-            {devices === null && !devicesError && <p className="mt-4 text-sm text-slate-300">Đang tải…</p>}
+            {devices === null && !devicesError && <p className="mt-4 text-sm text-slate-300">{t('common.loading')}</p>}
             {devices?.length === 0 && (
               <p className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm leading-relaxed text-slate-300">
-                Chưa có iPhone nào kết nối. Bấm <strong>Tạo mã QR ghép đôi</strong> ở khung bên cạnh rồi dùng Camera iPhone quét.
+                {t('pair.noDeviceYet')}
               </p>
             )}
             <ul className="mt-3.5 space-y-2.5">
@@ -1347,22 +1351,22 @@ export default function DesktopApp() {
       <nav
         className="glass mt-5 grid grid-cols-2 gap-1.5 rounded-3xl p-1.5 sm:grid-cols-4"
         role="tablist"
-        aria-label="Khu làm việc trên máy tính"
+        aria-label={t('tab.desktopWorkspace')}
       >
         {(
           [
-            { id: 'inbox', label: '📥 Hộp thư & Gửi file', badge: inboxItems.length > 0 ? String(inboxItems.length) : undefined, badgeWarn: false },
+            { id: 'inbox', label: t('tab.desktopInboxSend'), badge: inboxItems.length > 0 ? String(inboxItems.length) : undefined, badgeWarn: false },
             {
               id: 'guest',
-              label: '🎟️ QR khách',
-              badge: lanGuestPending.length > 0 ? `${lanGuestPending.length} chờ` : activeGuestCount > 0 ? 'Đang mở' : undefined,
+              label: t('tab.desktopGuest'),
+              badge: lanGuestPending.length > 0 ? t('common.pendingCount', { count: lanGuestPending.length }) : activeGuestCount > 0 ? t('tab.guestOpen') : undefined,
               badgeWarn: lanGuestPending.length > 0,
             },
-            { id: 'clip', label: '📋 Chép & dán', badge: undefined, badgeWarn: false },
+            { id: 'clip', label: t('tab.desktopClip'), badge: undefined, badgeWarn: false },
             {
               id: 'settings',
-              label: '⚙️ Cài đặt',
-              badge: remotePending.length > 0 ? `${remotePending.length} chờ` : undefined,
+              label: t('tab.desktopSettings'),
+              badge: remotePending.length > 0 ? t('common.pendingCount', { count: remotePending.length }) : undefined,
               badgeWarn: remotePending.length > 0,
             },
           ] as { id: DesktopTab; label: string; badge?: string; badgeWarn: boolean }[]
@@ -1479,7 +1483,7 @@ export default function DesktopApp() {
         <section className="glass mt-5 rounded-[2rem] p-5 sm:p-6">
           <h2 className="text-xl font-bold text-slate-50">📋 Chép &amp; dán chữ hai chiều</h2>
           <p className="mt-1 text-sm leading-relaxed text-slate-300">
-            Chữ iPhone gửi lên sẽ tự nằm sẵn trong bộ nhớ tạm Windows (bấm Ctrl+V để dán). Muốn gửi ngược sang iPhone, nhập bên dưới rồi bấm gửi.
+            {t('section.clipDesktopHint')}
           </p>
           <textarea ref={clipInputRef} className="field mt-4 resize-y text-sm" rows={3} placeholder="Nhập hoặc dán chữ cần gửi sang iPhone…"
             value={clipText} onChange={(e) => setClipText(e.target.value)} />
@@ -1563,7 +1567,7 @@ export default function DesktopApp() {
         <section className="glass mt-5 rounded-[2rem] p-5 sm:p-6">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-xl font-bold text-slate-50">⚙️ Cài đặt</h2>
+              <h2 className="text-xl font-bold text-slate-50">{t('section.settings')}</h2>
               <p className="mt-0.5 text-sm text-slate-300">
                 Mặc định đã an toàn và dễ dùng ngay — bạn chỉ cần chỉnh khi thật sự cần.
               </p>

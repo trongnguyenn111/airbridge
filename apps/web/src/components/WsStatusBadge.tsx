@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { WsConnStatus } from '../ws';
+import { useI18n } from './I18nProvider';
 
 interface WsStatusBadgeProps {
   status: WsConnStatus;
@@ -28,6 +29,7 @@ export default function WsStatusBadge({
   unpairedLabel,
   hideRetryButton = false,
 }: WsStatusBadgeProps) {
+  const { t } = useI18n();
   const waitSec = useRetryCountdown(status.state === 'reconnecting' ? status.nextRetryAt : null);
 
   if (unpairedLabel) {
@@ -40,25 +42,25 @@ export default function WsStatusBadge({
   }
 
   let dotClass = 'bg-slate-400';
-  let label = 'Đang kết nối…';
+  let label = t('ws.connecting');
   if (status.state === 'connected') {
     dotClass = 'dot-live bg-emerald-400';
-    label = 'Đã kết nối';
+    label = t('ws.connected');
   } else if (status.state === 'connecting') {
     dotClass = 'bg-amber-400';
-    label = 'Đang kết nối…';
+    label = t('ws.connecting');
   } else if (status.state === 'reconnecting') {
     dotClass = 'bg-amber-400';
     label =
       waitSec !== null && waitSec > 0
-        ? `Nối lại sau ${waitSec}s`
-        : 'Đang nối lại…';
+        ? t('ws.reconnectIn', { sec: waitSec })
+        : t('ws.reconnecting');
   } else if (status.state === 'offline') {
     dotClass = 'bg-rose-400';
-    label = 'Mất mạng';
+    label = t('ws.offline');
   } else if (status.state === 'unauthorized') {
     dotClass = 'bg-rose-400';
-    label = 'Cần ghép đôi lại';
+    label = t('ws.unauthorized');
   }
 
   const showRetry =
@@ -78,7 +80,7 @@ export default function WsStatusBadge({
           onClick={onReconnect}
           className="min-h-[44px] rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-sky-200 transition hover:bg-white/20 active:scale-95"
         >
-          Nối lại
+          {t('ws.reconnect')}
         </button>
       )}
     </div>

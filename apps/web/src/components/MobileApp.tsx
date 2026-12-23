@@ -29,6 +29,8 @@ import DiagnosticsSection from './DiagnosticsSection';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
 import SmartInboxSection from './SmartInboxSection';
+import { LanguageToggle, useI18n } from './I18nProvider';
+import type { MessageKey } from '../i18n';
 import ThemeToggle from './ThemeToggle';
 import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
@@ -81,15 +83,16 @@ interface DownloadJob {
   statusNote?: string;
 }
 
-const TABS: { id: Tab; icon: string; label: string }[] = [
-  { id: 'send', icon: '📤', label: 'Gửi file' },
-  { id: 'files', icon: '📥', label: 'Hộp thư' },
-  { id: 'clip', icon: '📋', label: 'Chép/Dán' },
-  { id: 'link', icon: '🌐', label: 'Mở link' },
-  { id: 'remote', icon: '🎛️', label: 'Điều khiển' },
+const TABS: { id: Tab; icon: string; labelKey: MessageKey }[] = [
+  { id: 'send', icon: '📤', labelKey: 'tab.send' },
+  { id: 'files', icon: '📥', labelKey: 'tab.inbox' },
+  { id: 'clip', icon: '📋', labelKey: 'tab.clip' },
+  { id: 'link', icon: '🌐', labelKey: 'tab.link' },
+  { id: 'remote', icon: '🎛️', labelKey: 'tab.remote' },
 ];
 
 export default function MobileApp() {
+  const { t } = useI18n();
   const toast = useToast();
   const [status, setStatus] = useState<Status | null>(() =>
     auth.token
@@ -1339,7 +1342,7 @@ export default function MobileApp() {
           <div className="min-w-0">
             <h1 className="truncate text-base font-bold leading-tight text-slate-50">AirBridge</h1>
             <p className="truncate text-xs text-slate-300">
-              {paired && status?.serverName ? `PC: ${status.serverName}` : 'Kết nối iPhone ↔ PC'}
+              {paired && status?.serverName ? `PC: ${status.serverName}` : t('mobile.subtitle')}
             </p>
           </div>
         </div>
@@ -1347,7 +1350,7 @@ export default function MobileApp() {
           <WsStatusBadge
             status={wsStatus}
             onReconnect={() => wsRef.current?.reconnectNow()}
-            unpairedLabel={paired === null ? 'Đang kiểm tra…' : !paired ? 'Chưa ghép đôi' : undefined}
+            unpairedLabel={paired === null ? t('mobile.checking') : !paired ? t('mobile.notPaired') : undefined}
             hideRetryButton={Boolean(paired && (wsStatus.state === 'reconnecting' || wsStatus.state === 'offline'))}
           />
           {paired && (
@@ -1357,25 +1360,26 @@ export default function MobileApp() {
               aria-expanded={confirmUnpair}
               className="btn-ghost !min-h-[44px] !px-2.5 text-xs text-slate-300"
             >
-              Ngắt nối
+              {t('mobile.unpair')}
             </button>
           )}
         </div>
         <ThemeToggle className="basis-full" />
+        <LanguageToggle className="basis-full" />
       </header>
 
       {paired && confirmUnpair && (
         <div role="alert" className="mt-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 p-4 text-sm text-amber-100">
-          <p className="font-semibold">Ngắt ghép đôi với máy tính này?</p>
+          <p className="font-semibold">{t('mobile.unpairTitle')}</p>
           <p className="mt-1 text-xs text-amber-100/90">
-            Mã ghép nối sẽ hết hiệu lực ngay. Muốn dùng lại bạn chỉ cần quét mã QR mới trên PC.
+            {t('mobile.unpairBody')}
           </p>
           <div className="mt-3 flex gap-2">
             <button type="button" onClick={() => void doUnpair()} className="btn-warn flex-1 text-sm">
-              Xác nhận ngắt nối
+              {t('mobile.unpairConfirm')}
             </button>
             <button type="button" onClick={() => setConfirmUnpair(false)} className="btn-soft flex-1 text-sm">
-              Giữ lại
+              {t('mobile.keep')}
             </button>
           </div>
         </div>
@@ -1388,27 +1392,27 @@ export default function MobileApp() {
         >
           <span>
             {wsStatus.state === 'offline'
-              ? '⚠️ Điện thoại đang mất Wi-Fi — sẽ tự nối lại khi có mạng.'
+              ? t('mobile.offlineBanner')
               : retryWaitSec !== null && retryWaitSec > 0
-                ? `⚠️ Mất kết nối tới PC — tự nối lại sau ${retryWaitSec}s.`
-                : '⚠️ Đang thử nối lại tới PC…'}
+                ? t('mobile.reconnectBanner', { sec: retryWaitSec })
+                : t('mobile.reconnectingBanner')}
           </span>
           <button
             type="button"
             onClick={() => wsRef.current?.reconnectNow()}
             className="btn-warn !rounded-xl !px-3.5 text-sm"
           >
-            Nối lại ngay
+            {t('ws.reconnectNow')}
           </button>
         </div>
       )}
 
-      {paired === null && <p className="mt-10 text-center text-sm text-slate-300">Đang kiểm tra kết nối…</p>}
+      {paired === null && <p className="mt-10 text-center text-sm text-slate-300">{t('mobile.checkingConnection')}</p>}
 
       {paired === false && (
         <section className="glass mt-5 rounded-[2rem] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xl font-bold text-slate-50">🔗 Kết nối với máy tính</h2>
+            <h2 className="text-xl font-bold text-slate-50">{t('pair.mobileTitle')}</h2>
             <span
               className={`rounded-full border px-3 py-1 text-xs font-semibold ${
                 pin.length === 6
@@ -1416,7 +1420,7 @@ export default function MobileApp() {
                   : 'border-white/15 bg-white/8 text-slate-200'
               }`}
             >
-              {pin.length === 6 ? '🟢 Sẵn sàng ghép đôi' : '3 bước nhanh'}
+              {pin.length === 6 ? t('pair.ready') : t('pair.threeSteps')}
             </span>
           </div>
 
@@ -1429,28 +1433,28 @@ export default function MobileApp() {
           <ol className="mt-4 space-y-2.5 rounded-2xl border border-white/12 bg-white/[0.04] p-4 text-sm leading-relaxed text-slate-200">
             <li className="flex items-start gap-3">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-xs font-bold text-sky-100">1</span>
-              <span>Trên PC mở AirBridge → bấm <strong>Tạo mã QR ghép đôi</strong> (cùng Wi-Fi nhà).</span>
+              <span>{t('pair.mobileStep1')}</span>
             </li>
             <li className="flex items-start gap-3">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-xs font-bold text-sky-100">2</span>
-              <span>Quét <strong>mã QR</strong> bằng camera điện thoại (iPhone/Android), hoặc nhập 6 số vào ô bên dưới.</span>
+              <span>{t('pair.mobileStep2')}</span>
             </li>
             <li className="flex items-start gap-3">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-xs font-bold text-sky-100">3</span>
-              <span>Bấm <strong>Ghép đôi</strong> → gửi file sang PC và xem Hộp thư ngay.</span>
+              <span>{t('pair.mobileStep3')}</span>
             </li>
           </ol>
 
           <form onSubmit={onPair} className="mt-5 space-y-4">
             <div>
-              <label htmlFor="pin" className="mb-1.5 block text-sm font-medium text-slate-200">Mã PIN 6 số trên máy tính</label>
+              <label htmlFor="pin" className="mb-1.5 block text-sm font-medium text-slate-200">{t('pair.pinLabel')}</label>
               <input ref={pinInputRef} id="pin" className="field text-center text-3xl font-bold tracking-[.4em]"
                 inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
                 placeholder="••••••" value={pin} required
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} />
             </div>
             <div>
-              <label htmlFor="device-name" className="mb-1.5 block text-sm font-medium text-slate-200">Tên điện thoại này</label>
+              <label htmlFor="device-name" className="mb-1.5 block text-sm font-medium text-slate-200">{t('pair.deviceNameLabel')}</label>
               <input id="device-name" className="field text-base" maxLength={40} required
                 value={deviceName} onChange={(e) => setDeviceName(e.target.value)} />
             </div>
@@ -1459,7 +1463,7 @@ export default function MobileApp() {
                 <p>{pairError}</p>
                 {isExpiredPinError(pairError) && (
                   <div className="mt-2.5 space-y-2 border-t border-rose-400/25 pt-2.5 text-sm text-amber-100">
-                    <p>👉 Trên máy tính bấm <strong>Tạo mã mới</strong> rồi quét lại QR hoặc nhập 6 số mới.</p>
+                    <p>{t('pair.expiredHint')}</p>
                     <button
                       type="button"
                       onClick={() => {
@@ -1469,18 +1473,18 @@ export default function MobileApp() {
                       }}
                       className="btn-warn !rounded-xl text-sm"
                     >
-                      Xóa mã cũ để nhập lại
+                      {t('pair.clearPin')}
                     </button>
                   </div>
                 )}
               </div>
             )}
             <button className="btn-primary min-h-[52px] w-full text-base" disabled={pairing || pin.length !== 6}>
-              {pairing ? 'Đang ghép đôi…' : '🔗 Ghép đôi ngay'}
+              {pairing ? t('pair.pairing') : t('pair.pairNow')}
             </button>
           </form>
           <p className="mt-4 text-center text-xs text-slate-300">
-            Mẹo: Sau khi ghép đôi, bấm <strong>Chia sẻ → Thêm vào MH chính</strong> để mở như app.
+            {t('pair.tip')}
           </p>
         </section>
       )}
@@ -1493,7 +1497,7 @@ export default function MobileApp() {
               className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-cyan-400/45 bg-cyan-500/15 px-4 py-3 text-sm text-cyan-50"
             >
               <div className="min-w-0 flex-1">
-                <p className="font-semibold">📤 PC vừa gửi file cho bạn</p>
+                <p className="font-semibold">{t('mobile.incomingTitle')}</p>
                 <p className="truncate text-xs text-cyan-100">
                   {incomingFromPc.name} ({formatBytes(incomingFromPc.size)})
                 </p>
@@ -1530,7 +1534,7 @@ export default function MobileApp() {
               onDrop={onDrop}
               className={`glass mt-4 rounded-[2rem] p-5 transition ${dragOver ? 'border-sky-400 bg-sky-500/10' : ''}`}
             >
-              <h2 className="text-xl font-bold text-slate-50">📤 Gửi file lên PC</h2>
+              <h2 className="text-xl font-bold text-slate-50">{t('mobile.sendTitle')}</h2>
               <p className="mt-1 text-sm text-slate-300">
                 Gửi ảnh gốc, video hoặc tài liệu thẳng sang thư mục máy tính. Đứt mạng tự gửi tiếp.
               </p>
@@ -1907,7 +1911,7 @@ export default function MobileApp() {
 
           {tab === 'clip' && (
             <section className="glass mt-4 rounded-[2rem] p-5">
-              <h2 className="text-xl font-bold text-slate-50">📋 Chép &amp; dán chữ</h2>
+              <h2 className="text-xl font-bold text-slate-50">{t('mobile.clipTitle')}</h2>
               <p className="mt-1 text-sm text-slate-300">
                 Gửi đoạn chữ sang PC để dán ngay bằng Ctrl+V, hoặc lấy chữ vừa sao chép trên PC về iPhone.
               </p>
@@ -2048,7 +2052,7 @@ export default function MobileApp() {
 
           {tab === 'link' && (
             <section className="glass mt-4 rounded-[2rem] p-5">
-              <h2 className="text-xl font-bold text-slate-50">🌐 Mở link trên PC</h2>
+              <h2 className="text-xl font-bold text-slate-50">{t('mobile.linkTitle')}</h2>
               <p className="mt-1 text-sm text-slate-300">
                 Dán đường link web vào đây — trang sẽ mở ngay trên trình duyệt máy tính.
               </p>
@@ -2059,7 +2063,7 @@ export default function MobileApp() {
                     placeholder="https://example.com" value={linkUrl}
                     onChange={(e) => setLinkUrl(e.target.value)} />
                 </div>
-                <button className="btn-primary min-h-[52px] w-full text-base">🌐 Mở trên trình duyệt PC</button>
+                <button className="btn-primary min-h-[52px] w-full text-base">{t('mobile.openOnPc')}</button>
               </form>
             </section>
           )}
@@ -2102,7 +2106,7 @@ export default function MobileApp() {
       />
 
       <footer className="mt-6 space-y-1 text-center text-xs text-slate-400">
-        <p>AirBridge · Dùng trong Wi-Fi nhà tin cậy</p>
+        <p>{t('mobile.footer')}</p>
       </footer>
 
       {/* Thanh điều hướng dưới cùng: vừa tầm ngón cái khi dùng một tay trên iPhone */}
@@ -2110,27 +2114,27 @@ export default function MobileApp() {
         <nav
           className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-black/92 backdrop-blur-xl"
           role="tablist"
-          aria-label="Tính năng chính"
+          aria-label={t('tab.mainFeatures')}
         >
           <div className="mx-auto grid max-w-xl grid-cols-5 gap-1 px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))]">
-            {TABS.map((t) => {
-              const active = tab === t.id;
+            {TABS.map((tabDef) => {
+              const active = tab === tabDef.id;
               return (
                 <button
-                  key={t.id}
+                  key={tabDef.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setTab(t.id)}
+                  onClick={() => setTab(tabDef.id)}
                   className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 text-[11px] font-semibold transition ${
                     active
                       ? 'bg-gradient-to-r from-sky-700 to-fuchsia-700 text-on-accent shadow-lg'
                       : 'text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <span className="text-lg leading-none">{t.icon}</span>
-                  <span className="max-w-full truncate">{t.label}</span>
-                  {t.id === 'files' && inboxItems.length > 0 && !active && (
+                  <span className="text-lg leading-none">{tabDef.icon}</span>
+                  <span className="max-w-full truncate">{t(tabDef.labelKey)}</span>
+                  {tabDef.id === 'files' && inboxItems.length > 0 && !active && (
                     <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-cyan-400" aria-hidden="true" />
                   )}
                 </button>

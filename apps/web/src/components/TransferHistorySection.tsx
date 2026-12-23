@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useI18n } from './I18nProvider';
 import { formatBytes, formatTime } from '../api';
 import { MAX_TRANSFER_HISTORY, type TransferHistoryEntry } from '../history';
 
@@ -25,6 +26,7 @@ export default function TransferHistorySection({
   collapsible = false,
   className = '',
 }: TransferHistorySectionProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(!collapsible);
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -130,7 +132,7 @@ export default function TransferHistorySection({
           >
             <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-100 sm:text-lg">
-                🕒 Lịch sử gần đây{' '}
+                {t('section.history')}{' '}
                 <span className="text-sm font-normal text-slate-300">({entries.length})</span>
               </h2>
               {subtitle && <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>}
@@ -142,7 +144,7 @@ export default function TransferHistorySection({
         ) : (
           <div>
             <h2 className="text-lg font-bold sm:text-xl">
-              🕒 Lịch sử gần đây{' '}
+              {t('section.history')}{' '}
               <span className="text-sm font-normal text-slate-300">
                 ({entries.length}/{MAX_TRANSFER_HISTORY})
               </span>

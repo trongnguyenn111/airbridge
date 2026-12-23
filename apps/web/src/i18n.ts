@@ -1,0 +1,338 @@
+// Đa ngôn ngữ UI chính (vòng 13): Tiếng Việt / English / 中文 (giản thể).
+// Mặc định theo ngôn ngữ trình duyệt (navigator.languages), người dùng chọn
+// tay Hệ thống/Tiếng Việt/English/中文 và lựa chọn lưu localStorage trên
+// chính thiết bị/trình duyệt đó — không gửi lên server, không chứa bí mật.
+// Giá trị lạ/hỏng trong storage về mặc định "system" thay vì vỡ giao diện.
+// Phạm vi vòng này: UI chính (đầu trang, tab, ghép đôi, nút/hành động chính,
+// trạng thái kết nối, trang khách QR, chọn giao diện/ngôn ngữ). Chuỗi sâu
+// trong từng mục nâng cao (thông báo lỗi chi tiết từ server…) vẫn tiếng Việt
+// và sẽ dịch dần — ghi rõ trong CHANGELOG, không tuyên bố dịch 100%.
+
+export type Locale = 'vi' | 'en' | 'zh-CN';
+export type LanguagePreference = 'system' | Locale;
+
+export const LANGUAGE_STORAGE_KEY = 'airbridge.language';
+export const LANGUAGE_PREFERENCES: readonly LanguagePreference[] = ['system', 'vi', 'en', 'zh-CN'];
+export const LOCALES: readonly Locale[] = ['vi', 'en', 'zh-CN'];
+
+/** Nhãn bộ chọn: tên ngôn ngữ viết bằng chính ngôn ngữ đó (dễ nhận diện). */
+export const LANGUAGE_LABELS: Record<LanguagePreference, string> = {
+  system: '🌐',
+  vi: 'Tiếng Việt',
+  en: 'English',
+  'zh-CN': '中文',
+};
+
+// Mỗi khóa: [Tiếng Việt, English, 中文]. {name} là chỗ thay số/tên khi chạy;
+// cả 3 bản phải giữ cùng tập placeholder (test khóa điều này).
+const RAW = {
+  'lang.groupLabel': ['Ngôn ngữ giao diện', 'Interface language', '界面语言'],
+  'lang.system': ['Hệ thống', 'System', '跟随系统'],
+  'theme.groupLabel': ['Chế độ giao diện sáng tối', 'Light or dark appearance', '浅色或深色外观'],
+  'theme.system': ['Hệ thống', 'System', '跟随系统'],
+  'theme.light': ['Sáng', 'Light', '浅色'],
+  'theme.dark': ['Tối', 'Dark', '深色'],
+  'meta.description': [
+    'Kết nối điện thoại (iPhone/Android) với Windows qua mạng LAN — gửi file, clipboard và mở link.',
+    'Connect your phone (iPhone/Android) to Windows over your LAN — send files, clipboard text and open links.',
+    '通过局域网连接手机（iPhone/Android）与 Windows——发送文件、剪贴板文本并打开链接。',
+  ],
+
+  'ws.connecting': ['Đang kết nối…', 'Connecting…', '正在连接…'],
+  'ws.connected': ['Đã kết nối', 'Connected', '已连接'],
+  'ws.reconnectIn': ['Nối lại sau {sec}s', 'Reconnecting in {sec}s', '{sec} 秒后重连'],
+  'ws.reconnecting': ['Đang nối lại…', 'Reconnecting…', '正在重连…'],
+  'ws.offline': ['Mất mạng', 'Offline', '网络已断开'],
+  'ws.unauthorized': ['Cần ghép đôi lại', 'Pair again needed', '需要重新配对'],
+  'ws.reconnect': ['Nối lại', 'Reconnect', '重新连接'],
+  'ws.reconnectNow': ['Nối lại ngay', 'Reconnect now', '立即重连'],
+
+  'common.copy': ['📋 Sao chép', '📋 Copy', '📋 复制'],
+  'common.copied': ['Đã sao chép', 'Copied', '已复制'],
+  'common.close': ['Đóng', 'Close', '关闭'],
+  'common.cancel': ['Hủy', 'Cancel', '取消'],
+  'common.retry': ['↻ Thử lại', '↻ Retry', '↻ 重试'],
+  'common.loading': ['Đang tải…', 'Loading…', '正在加载…'],
+  'common.searchClear': ['Xóa từ khóa tìm kiếm', 'Clear search', '清除搜索'],
+  'common.pendingCount': ['{count} chờ', '{count} waiting', '{count} 个待处理'],
+
+  'tab.send': ['Gửi file', 'Send files', '发送文件'],
+  'tab.inbox': ['Hộp thư', 'Inbox', '收件箱'],
+  'tab.clip': ['Chép/Dán', 'Clipboard', '剪贴板'],
+  'tab.link': ['Mở link', 'Open link', '打开链接'],
+  'tab.remote': ['Điều khiển', 'Remote', '遥控'],
+  'tab.mainFeatures': ['Tính năng chính', 'Main features', '主要功能'],
+  'tab.desktopInboxSend': ['📥 Hộp thư & Gửi file', '📥 Inbox & send files', '📥 收件箱与发送文件'],
+  'tab.desktopGuest': ['🎟️ QR khách', '🎟️ Guest QR', '🎟️ 访客二维码'],
+  'tab.desktopClip': ['📋 Chép & dán', '📋 Clipboard', '📋 剪贴板'],
+  'tab.desktopSettings': ['⚙️ Cài đặt', '⚙️ Settings', '⚙️ 设置'],
+  'tab.desktopWorkspace': ['Khu làm việc trên máy tính', 'Computer workspace', '电脑工作区'],
+  'tab.guestOpen': ['Đang mở', 'Open', '已开启'],
+
+  'desktop.titleSuffix': ['· Máy tính', '· Computer', '· 电脑'],
+  'desktop.subtitleNamed': ['Máy: {name} · Dùng trong Wi-Fi nhà', 'Computer: {name} · Home Wi-Fi only', '电脑：{name} · 仅限家庭 Wi-Fi'],
+  'desktop.subtitle': ['Gửi file & điều khiển PC qua Wi-Fi nhà', 'Send files & control your PC over home Wi-Fi', '通过家庭 Wi-Fi 发送文件并控制电脑'],
+  'desktop.phoneVersion': ['Bản điện thoại →', 'Phone version →', '手机版 →'],
+  'desktop.openFull': ['Mở giao diện AirBridge đầy đủ →', 'Open the full AirBridge interface →', '打开完整 AirBridge 界面 →'],
+  'desktop.dropTitle': ['Thả file để gửi sang iPhone', 'Drop files to send to iPhone', '松开以发送到 iPhone'],
+  'desktop.dropNoDevice': ['Chưa có iPhone nào ghép đôi — ghép đôi trước đã nhé', 'No iPhone paired yet — pair one first', '尚未配对 iPhone——请先配对'],
+  'desktop.dropOne': ['Gửi tới {name}', 'Send to {name}', '发送到 {name}'],
+  'desktop.dropAll': [
+    'Gửi tới tất cả {count} thiết bị đã ghép (hoặc chọn đích trong khung gửi)',
+    'Send to all {count} paired devices (or pick a target in the send panel)',
+    '发送到全部 {count} 台已配对设备（或在发送面板中选择目标）',
+  ],
+  'desktop.offlineBanner': [
+    '⚠️ Mất kết nối mạng — sẽ tự nối lại với AirBridge khi sẵn sàng.',
+    '⚠️ Network connection lost — will reconnect to AirBridge when ready.',
+    '⚠️ 网络连接已断开——准备好后将自动重新连接 AirBridge。',
+  ],
+  'desktop.reconnectBanner': [
+    '⚠️ Mất kết nối tới AirBridge trên máy tính — tự nối lại sau {sec}s.',
+    '⚠️ Lost connection to AirBridge on this computer — reconnecting in {sec}s.',
+    '⚠️ 与本机 AirBridge 的连接已断开——{sec} 秒后重连。',
+  ],
+  'desktop.reconnectingBanner': ['⚠️ Đang thử nối lại tới máy chủ AirBridge…', '⚠️ Trying to reconnect to the AirBridge server…', '⚠️ 正在尝试重新连接 AirBridge 服务器…'],
+  'desktop.guestPending': [
+    '🎟️ Có {count} mục do khách gửi đang chờ bạn duyệt nhận.',
+    '🎟️ {count} guest item(s) are waiting for your approval.',
+    '🎟️ 有 {count} 个访客项目等待您批准。',
+  ],
+  'desktop.guestReview': ['Xem & duyệt ngay →', 'Review & approve →', '查看并批准 →'],
+
+  'pair.desktopTitle': ['🔗 Ghép đôi iPhone', '🔗 Pair iPhone', '🔗 配对 iPhone'],
+  'pair.devicesPaired': ['🟢 {count} thiết bị đã ghép', '🟢 {count} device(s) paired', '🟢 已配对 {count} 台设备'],
+  'pair.noIphone': ['⚪ Chưa ghép iPhone', '⚪ No iPhone paired', '⚪ 未配对 iPhone'],
+  'pair.desktopStep1': ['Bấm Tạo mã QR ghép đôi (cùng Wi-Fi nhà).', 'Click Create pairing QR code (same home Wi-Fi).', '点击“创建配对二维码”（同一家庭 Wi-Fi）。'],
+  'pair.desktopStep2': ['Dùng Camera iPhone quét mã QR hoặc nhập 6 số PIN.', 'Scan the QR code with the iPhone Camera or enter the 6-digit PIN.', '用 iPhone 相机扫描二维码，或输入 6 位 PIN 码。'],
+  'pair.desktopStep3': ['Gửi file từ iPhone và xem ngay trong Hộp thư PC bên dưới.', 'Send files from iPhone and see them in the PC Inbox below.', '从 iPhone 发送文件，即可在下方电脑收件箱中查看。'],
+  'pair.createQr': ['🔗 Tạo mã QR ghép đôi', '🔗 Create pairing QR code', '🔗 创建配对二维码'],
+  'pair.creatingQr': ['Đang tạo mã…', 'Creating code…', '正在创建…'],
+  'pair.newCode': ['Tạo mã mới', 'Create a new code', '创建新代码'],
+  'pair.mobileTitle': ['🔗 Kết nối với máy tính', '🔗 Connect to computer', '🔗 连接电脑'],
+  'pair.ready': ['🟢 Sẵn sàng ghép đôi', '🟢 Ready to pair', '🟢 可以配对'],
+  'pair.threeSteps': ['3 bước nhanh', '3 quick steps', '3 个快速步骤'],
+  'pair.mobileStep1': ['Trên PC mở AirBridge → bấm Tạo mã QR ghép đôi (cùng Wi-Fi nhà).', 'On the PC, open AirBridge → click Create pairing QR code (same home Wi-Fi).', '在电脑上打开 AirBridge → 点击“创建配对二维码”（同一家庭 Wi-Fi）。'],
+  'pair.mobileStep2': ['Quét mã QR bằng camera điện thoại (iPhone/Android), hoặc nhập 6 số vào ô bên dưới.', 'Scan the QR code with your phone camera (iPhone/Android), or enter the 6 digits below.', '用手机相机（iPhone/Android）扫描二维码，或在下方输入 6 位数字。'],
+  'pair.mobileStep3': ['Bấm Ghép đôi → gửi file sang PC và xem Hộp thư ngay.', 'Tap Pair → send files to the PC and view the Inbox right away.', '点击“配对”→ 向电脑发送文件并立即查看收件箱。'],
+  'pair.pinLabel': ['Mã PIN 6 số trên máy tính', '6-digit PIN on the computer', '电脑上的 6 位 PIN 码'],
+  'pair.deviceNameLabel': ['Tên điện thoại này', 'This phone’s name', '此手机的名称'],
+  'pair.expiredHint': ['👉 Trên máy tính bấm Tạo mã mới rồi quét lại QR hoặc nhập 6 số mới.', '👉 On the computer, click Create a new code, then scan again or enter the new 6 digits.', '👉 在电脑上点击“创建新代码”，然后重新扫描或输入新的 6 位数字。'],
+  'pair.clearPin': ['Xóa mã cũ để nhập lại', 'Clear old code to re-enter', '清除旧代码重新输入'],
+  'pair.pairing': ['Đang ghép đôi…', 'Pairing…', '正在配对…'],
+  'pair.pairNow': ['🔗 Ghép đôi ngay', '🔗 Pair now', '🔗 立即配对'],
+  'pair.tip': ['Mẹo: Sau khi ghép đôi, bấm Chia sẻ → Thêm vào MH chính để mở như app.', 'Tip: After pairing, tap Share → Add to Home Screen to open it like an app.', '提示：配对后，点击“分享 → 添加到主屏幕”，即可像 App 一样打开。'],
+
+  'pair.createQrMore': ['🔗 Tạo mã QR ghép thêm máy', '🔗 Create QR to pair another device', '🔗 创建二维码配对另一台设备'],
+  'pair.creatingShort': ['Đang tạo…', 'Creating…', '正在创建…'],
+  'pair.qrExpiredAlt': ['Mã QR đã hết giờ', 'Expired QR code', '已过期的二维码'],
+  'pair.qrExpired': ['⏰ Đã hết giờ', '⏰ Expired', '⏰ 已过期'],
+  'pair.qrZoomTitle': ['Bấm để phóng to mã QR', 'Click to enlarge the QR code', '点击放大二维码'],
+  'pair.qrZoom': ['🔍 Bấm vào mã QR để phóng to', '🔍 Click the QR code to enlarge', '🔍 点击二维码放大'],
+  'pair.pinOnce': ['Mã PIN (dùng 1 lần)', 'PIN code (single use)', 'PIN 码（仅用一次）'],
+  'pair.expiredTitle': ['⏰ Mã ghép đôi đã hết giờ.', '⏰ Pairing code has expired.', '⏰ 配对码已过期。'],
+  'pair.expiredBody': ['Bấm nút bên dưới để tạo mã mới rồi quét lại trên iPhone.', 'Click the button below to create a new code, then scan again on iPhone.', '点击下方按钮创建新代码，然后在 iPhone 上重新扫描。'],
+  'pair.newCodeBtn': ['↻ Tạo mã mới', '↻ Create a new code', '↻ 创建新代码'],
+  'pair.timeLeft': ['⏱️ Còn {time}', '⏱️ {time} left', '⏱️ 剩余 {time}'],
+  'pair.seconds': ['{sec} giây', '{sec} seconds', '{sec} 秒'],
+  'pair.devicesTitle': ['📱 Thiết bị đã ghép', '📱 Paired devices', '📱 已配对设备'],
+  'pair.refreshDevices': ['Làm mới danh sách thiết bị', 'Refresh device list', '刷新设备列表'],
+  'pair.noDeviceYet': ['Chưa có iPhone nào kết nối. Bấm Tạo mã QR ghép đôi ở khung bên cạnh rồi dùng Camera iPhone quét.', 'No iPhone connected yet. Click Create pairing QR code in the panel beside this, then scan with the iPhone Camera.', '尚无 iPhone 连接。点击旁边面板中的“创建配对二维码”，然后用 iPhone 相机扫描。'],
+  'pair.success': ['✅ Đã ghép đôi thành công với {name}! Bạn có thể bắt đầu gửi file ngay.', '✅ Paired successfully with {name}! You can start sending files now.', '✅ 已成功与 {name} 配对！现在可以开始发送文件。'],
+  'mobile.subtitle': ['Kết nối iPhone ↔ PC', 'Connect iPhone ↔ PC', '连接 iPhone ↔ 电脑'],
+  'mobile.checking': ['Đang kiểm tra…', 'Checking…', '正在检查…'],
+  'mobile.notPaired': ['Chưa ghép đôi', 'Not paired', '未配对'],
+  'mobile.unpair': ['Ngắt nối', 'Unpair', '解除配对'],
+  'mobile.unpairTitle': ['Ngắt ghép đôi với máy tính này?', 'Unpair from this computer?', '解除与此电脑的配对？'],
+  'mobile.unpairBody': [
+    'Mã ghép nối sẽ hết hiệu lực ngay. Muốn dùng lại bạn chỉ cần quét mã QR mới trên PC.',
+    'The pairing code stops working immediately. To use it again, just scan a new QR code on the PC.',
+    '配对码将立即失效。如需再次使用，只需扫描电脑上的新二维码。',
+  ],
+  'mobile.unpairConfirm': ['Xác nhận ngắt nối', 'Confirm unpair', '确认解除配对'],
+  'mobile.keep': ['Giữ lại', 'Keep paired', '保留配对'],
+  'mobile.offlineBanner': ['⚠️ Điện thoại đang mất Wi-Fi — sẽ tự nối lại khi có mạng.', '⚠️ Phone has no Wi-Fi — will reconnect when back online.', '⚠️ 手机 Wi-Fi 已断开——恢复网络后将自动重连。'],
+  'mobile.reconnectBanner': ['⚠️ Mất kết nối tới PC — tự nối lại sau {sec}s.', '⚠️ Lost connection to the PC — reconnecting in {sec}s.', '⚠️ 与电脑的连接已断开——{sec} 秒后重连。'],
+  'mobile.reconnectingBanner': ['⚠️ Đang thử nối lại tới PC…', '⚠️ Trying to reconnect to the PC…', '⚠️ 正在尝试重新连接电脑…'],
+  'mobile.checkingConnection': ['Đang kiểm tra kết nối…', 'Checking connection…', '正在检查连接…'],
+  'mobile.incomingTitle': ['📤 PC vừa gửi file cho bạn', '📤 PC just sent you a file', '📤 电脑刚给您发送了文件'],
+  'mobile.footer': ['AirBridge · Dùng trong Wi-Fi nhà tin cậy', 'AirBridge · Trusted home Wi-Fi only', 'AirBridge · 仅限可信家庭 Wi-Fi'],
+  'mobile.sendTitle': ['📤 Gửi file lên PC', '📤 Send files to PC', '📤 发送文件到电脑'],
+  'mobile.clipTitle': ['📋 Chép & dán chữ', '📋 Clipboard text', '📋 剪贴板文本'],
+  'mobile.linkTitle': ['🌐 Mở link trên PC', '🌐 Open link on PC', '🌐 在电脑上打开链接'],
+  'mobile.openOnPc': ['🌐 Mở trên trình duyệt PC', '🌐 Open in PC browser', '🌐 在电脑浏览器中打开'],
+
+  'guest.titleSuffix': ['· Gửi nhanh', '· Quick send', '· 快速发送'],
+  'guest.sendTo': ['Gửi sang máy {name}', 'Send to {name}', '发送到 {name}'],
+  'guest.noApp': ['Không cần cài app', 'No app install needed', '无需安装 App'],
+  'guest.remaining': ['Còn lại', 'Time left', '剩余时间'],
+  'guest.remainingLabel': ['Thời gian còn lại {time}', 'Time remaining {time}', '剩余时间 {time}'],
+  'guest.opening': ['Đang mở phiên gửi nhanh…', 'Opening quick-send session…', '正在打开快速发送会话…'],
+  'guest.expiredTitle': ['Mã QR này đã hết giờ', 'This QR code has expired', '此二维码已过期'],
+  'guest.invalidTitle': ['Mã QR không còn hiệu lực', 'QR code no longer valid', '二维码已失效'],
+  'guest.expiredBody': [
+    'Phiên gửi tạm đã tự đóng để bảo vệ máy tính. Bạn hãy nhờ chủ máy tạo mã QR mới rồi quét lại.',
+    'The temporary send session closed itself to protect the computer. Ask the owner to create a new QR code and scan again.',
+    '临时发送会话已自动关闭以保护电脑。请让机主创建新的二维码后重新扫描。',
+  ],
+  'guest.sendFileTitle': ['📤 Gửi file sang máy tính', '📤 Send files to the computer', '📤 发送文件到电脑'],
+  'guest.sendFileApproval': ['Chọn ảnh hoặc file cần gửi. Chủ máy tính sẽ bấm duyệt để nhận.', 'Choose photos or files to send. The computer owner will approve to receive them.', '选择要发送的照片或文件。电脑机主将批准接收。'],
+  'guest.sendFileDirect': ['Chọn ảnh hoặc file cần gửi — file sẽ vào thẳng Hộp thư PC.', 'Choose photos or files to send — they go straight to the PC Inbox.', '选择要发送的照片或文件——将直接进入电脑收件箱。'],
+  'guest.chooseFile': ['📁 Chọn file hoặc ảnh để gửi', '📁 Choose files or photos to send', '📁 选择要发送的文件或照片'],
+  'guest.chooseLibrary': ['🖼️ Chọn nhanh từ thư viện Ảnh / Video', '🖼️ Pick from Photos / Videos library', '🖼️ 从照片/视频库中选择'],
+  'guest.usage': ['Đã gửi {sent}/{max} file · tối đa {size} mỗi file.', 'Sent {sent}/{max} files · up to {size} per file.', '已发送 {sent}/{max} 个文件 · 每个文件最大 {size}。'],
+  'guest.pasteHint': [
+    '🖼️ Hoặc sao chép ảnh rồi dán (Ctrl+V / chạm giữ → Dán) — ảnh gửi như file thường, vẫn theo giới hạn phiên khách ở trên.',
+    '🖼️ Or copy an image and paste it (Ctrl+V / long-press → Paste) — it sends like a regular file, within the guest limits above.',
+    '🖼️ 或复制图片后粘贴（Ctrl+V / 长按 → 粘贴）——将作为普通文件发送，仍受上述访客限制。',
+  ],
+  'guest.statePreparing': ['🔍 Đang chuẩn bị…', '🔍 Preparing…', '🔍 正在准备…'],
+  'guest.statePending': ['⏳ Chờ chủ PC duyệt', '⏳ Waiting for PC owner approval', '⏳ 等待电脑机主批准'],
+  'guest.stateAccepted': ['✅ Đã lưu trên PC', '✅ Saved on PC', '✅ 已保存到电脑'],
+  'guest.stateMismatch': ['⚠️ File bị lỗi', '⚠️ File corrupted', '⚠️ 文件损坏'],
+  'guest.stateError': ['⚠️ Gửi lỗi', '⚠️ Send failed', '⚠️ 发送失败'],
+  'guest.verified': ['✅ Đã kiểm tra file nguyên vẹn', '✅ File integrity verified', '✅ 文件完整性已验证'],
+  'guest.sendTextTitle': ['📝 Gửi chữ hoặc đường link', '📝 Send text or a link', '📝 发送文本或链接'],
+  'guest.textPlaceholder': ['Nhập đoạn chữ hoặc dán link muốn gửi lên PC…', 'Type text or paste a link to send to the PC…', '输入文本或粘贴要发送到电脑的链接…'],
+  'guest.sending': ['Đang gửi…', 'Sending…', '正在发送…'],
+  'guest.sendText': ['📨 Gửi chữ lên PC', '📨 Send text to PC', '📨 发送文本到电脑'],
+  'guest.footerLock': [
+    '🔒 Chế độ gửi tạm của AirBridge: chỉ gửi file và chữ sang PC, không xem được dữ liệu trên máy tính.',
+    '🔒 AirBridge temporary send mode: only sends files and text to the PC; computer data cannot be viewed.',
+    '🔒 AirBridge 临时发送模式：仅向电脑发送文件和文本，无法查看电脑上的数据。',
+  ],
+  'guest.footerWifi': ['📶 Chỉ hoạt động khi điện thoại và máy tính dùng chung Wi-Fi nhà.', '📶 Works only when phone and computer share the same home Wi-Fi.', '📶 仅当手机与电脑使用同一家庭 Wi-Fi 时可用。'],
+
+  'section.inboxPc': ['📥 Hộp thư PC', '📥 PC Inbox', '📥 电脑收件箱'],
+  'section.desktopSend': ['📤 Gửi file từ PC sang iPhone', '📤 Send files from PC to iPhone', '📤 从电脑发送文件到 iPhone'],
+  'section.history': ['🕒 Lịch sử gần đây', '🕒 Recent history', '🕒 最近记录'],
+  'section.diagnostics': ['🩺 Chẩn đoán kết nối', '🩺 Connection diagnostics', '🩺 连接诊断'],
+  'section.settings': ['⚙️ Cài đặt', '⚙️ Settings', '⚙️ 设置'],
+  'section.clipDesktopHint': [
+    'Chữ iPhone gửi lên sẽ tự nằm sẵn trong bộ nhớ tạm Windows (bấm Ctrl+V để dán). Muốn gửi ngược sang iPhone, nhập bên dưới rồi bấm gửi.',
+    'Text sent from iPhone lands in the Windows clipboard automatically (press Ctrl+V to paste). To send back to iPhone, type below and send.',
+    'iPhone 发送的文本会自动进入 Windows 剪贴板（按 Ctrl+V 粘贴）。如需发回 iPhone，在下方输入后发送。',
+  ],
+} as const;
+
+export type MessageKey = keyof typeof RAW;
+export const MESSAGE_KEYS = Object.keys(RAW) as MessageKey[];
+
+const LOCALE_INDEX: Record<Locale, 0 | 1 | 2> = { vi: 0, en: 1, 'zh-CN': 2 };
+
+export function translate(
+  locale: Locale,
+  key: MessageKey,
+  params?: Record<string, string | number>,
+): string {
+  let text: string = RAW[key][LOCALE_INDEX[locale]];
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      text = text.split(`{${name}}`).join(String(value));
+    }
+  }
+  return text;
+}
+
+/** Toàn bộ chuỗi của một ngôn ngữ (test kiểm đủ khóa/placeholder). */
+export function messagesFor(locale: Locale): Record<MessageKey, string> {
+  const out = {} as Record<MessageKey, string>;
+  for (const key of MESSAGE_KEYS) out[key] = RAW[key][LOCALE_INDEX[locale]];
+  return out;
+}
+
+export function parseLanguagePreference(raw: unknown): LanguagePreference {
+  return raw === 'vi' || raw === 'en' || raw === 'zh-CN' || raw === 'system' ? raw : 'system';
+}
+
+/**
+ * Ngôn ngữ hệ thống từ danh sách ưu tiên của trình duyệt: vi* → Tiếng Việt,
+ * zh* → 中文 (bản dịch giản thể; zh-TW/HK cũng dùng tạm bản này), còn lại
+ * English. Danh sách rỗng/lạ → Tiếng Việt (mặc định gốc của AirBridge).
+ */
+export function localeFromSystemLanguages(languages: readonly string[] | undefined | null): Locale {
+  if (!languages) return 'vi';
+  for (const raw of languages) {
+    const tag = String(raw).toLowerCase();
+    if (tag.startsWith('vi')) return 'vi';
+    if (tag.startsWith('zh')) return 'zh-CN';
+    if (tag.startsWith('en')) return 'en';
+    if (tag) return 'en';
+  }
+  return 'vi';
+}
+
+export function systemLanguages(): string[] {
+  const nav = (globalThis as { navigator?: { languages?: readonly string[]; language?: string } })
+    .navigator;
+  if (nav?.languages && nav.languages.length > 0) return [...nav.languages];
+  return nav?.language ? [nav.language] : [];
+}
+
+export function resolveLocale(
+  preference: LanguagePreference,
+  languages: readonly string[] = systemLanguages(),
+): Locale {
+  return preference === 'system' ? localeFromSystemLanguages(languages) : preference;
+}
+
+interface LanguageStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+function defaultStorage(): LanguageStorage | null {
+  try {
+    return (globalThis as { localStorage?: LanguageStorage }).localStorage ?? null;
+  } catch {
+    return null; // Safari private mode / storage bị chặn: theo hệ thống.
+  }
+}
+
+export function loadLanguagePreference(
+  storage: LanguageStorage | null = defaultStorage(),
+): LanguagePreference {
+  try {
+    return parseLanguagePreference(storage?.getItem(LANGUAGE_STORAGE_KEY));
+  } catch {
+    return 'system';
+  }
+}
+
+/** Lưu lựa chọn; trả false khi storage bị chặn (giao diện vẫn đổi ngay). */
+export function saveLanguagePreference(
+  preference: LanguagePreference,
+  storage: LanguageStorage | null = defaultStorage(),
+): boolean {
+  try {
+    if (!storage) return false;
+    storage.setItem(LANGUAGE_STORAGE_KEY, preference);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Phần Document tối thiểu applyLanguage cần (kiểu cấu trúc, test Node dùng được). */
+export interface LanguageDocumentLike {
+  documentElement: { lang: string; dataset: Record<string, string | undefined> };
+  querySelector(selector: string): { setAttribute(name: string, value: string): void } | null;
+}
+
+/** Áp ngôn ngữ lên <html lang>, data-language(-preference) và meta description. */
+export function applyLanguage(
+  preference: LanguagePreference,
+  languages: readonly string[] = systemLanguages(),
+  doc: LanguageDocumentLike | undefined = (globalThis as { document?: LanguageDocumentLike }).document,
+): Locale {
+  const locale = resolveLocale(preference, languages);
+  if (doc) {
+    doc.documentElement.lang = locale;
+    doc.documentElement.dataset.language = locale;
+    doc.documentElement.dataset.languagePreference = preference;
+    doc
+      .querySelector('meta[name="description"]')
+      ?.setAttribute('content', translate(locale, 'meta.description'));
+  }
+  return locale;
+}

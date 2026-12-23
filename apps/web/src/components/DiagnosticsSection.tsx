@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useI18n } from './I18nProvider';
 import { api, toVietnameseError, type ConnectionDiagnostics, type DiagnosticStatus } from '../api';
 import {
   buildDiagnosticReport,
@@ -25,6 +26,7 @@ export default function DiagnosticsSection({
 }: {
   onCopyText: (text: string) => void;
 }) {
+  const { t } = useI18n();
   const [diag, setDiag] = useState<ConnectionDiagnostics | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +46,7 @@ export default function DiagnosticsSection({
   const s = diag?.summary;
   return (
     <div className="rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
-      <span className="block text-sm font-semibold text-slate-100">🩺 Chẩn đoán kết nối</span>
+      <span className="block text-sm font-semibold text-slate-100">{t('section.diagnostics')}</span>
       <span className="mt-0.5 block text-xs text-slate-300">
         Kiểm tra IP mạng nhà, địa chỉ .local (mDNS), HTTPS và gửi từ xa qua relay ngay trên máy
         tính này. Mục nào chưa thử thật sẽ ghi rõ “chưa kiểm chứng” chứ không báo đạt giả. Báo cáo

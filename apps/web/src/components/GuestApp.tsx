@@ -3,6 +3,7 @@ import { formatBytes, toVietnameseError, type ChecksumStatus, type GuestPublicIn
 import { ApiError, httpStatusMessage } from '../errors';
 import { extractPastedFiles, planPasteImages, PASTE_IMAGE_MAX_BYTES, PASTE_IMAGE_MAX_COUNT } from '../paste-image';
 import { getClientSha256MaxBytes, hashBlobIncremental } from '../sha256';
+import { LanguageToggle, useI18n } from './I18nProvider';
 import ThemeToggle from './ThemeToggle';
 import { useToast } from './Toasts';
 
@@ -54,6 +55,7 @@ function formatCountdown(ms: number): string {
 }
 
 export default function GuestApp() {
+  const { t } = useI18n();
   const toast = useToast();
   const [token] = useState<string>(() => readInitialGuestToken());
   const [info, setInfo] = useState<GuestPublicInfo | null>(null);
@@ -345,10 +347,10 @@ export default function GuestApp() {
             <img src="/icons/icon.png" alt="" className="h-10 w-10 shrink-0 rounded-2xl" />
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold leading-tight text-slate-50">
-                AirBridge <span className="text-cyan-300">· Gửi nhanh</span>
+                AirBridge <span className="text-cyan-300">{t('guest.titleSuffix')}</span>
               </h1>
               <p className="truncate text-xs text-slate-300">
-                {info ? `Gửi sang máy ${info.serverName}` : 'Không cần cài app'}
+                {info ? t('guest.sendTo', { name: info.serverName }) : t('guest.noApp')}
               </p>
             </div>
           </div>
@@ -359,9 +361,9 @@ export default function GuestApp() {
                   ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
                   : 'border-cyan-400/45 bg-cyan-500/15 text-cyan-100'
               }`}
-              aria-label={`Thời gian còn lại ${formatCountdown(remainingMs)}`}
+              aria-label={t('guest.remainingLabel', { time: formatCountdown(remainingMs) })}
             >
-              <span className="block text-[10px] font-sans uppercase tracking-wide opacity-85">Còn lại</span>
+              <span className="block text-[10px] font-sans uppercase tracking-wide opacity-85">{t('guest.remaining')}</span>
               <span className="text-base font-extrabold leading-none">{formatCountdown(remainingMs)}</span>
             </div>
           )}
@@ -378,21 +380,22 @@ export default function GuestApp() {
           </div>
         )}
         <ThemeToggle className="mt-3" />
+        <LanguageToggle className="mt-3" />
       </header>
 
       {loading && (
-        <p className="mt-10 text-center text-sm text-slate-300">Đang mở phiên gửi nhanh…</p>
+        <p className="mt-10 text-center text-sm text-slate-300">{t('guest.opening')}</p>
       )}
 
       {!loading && (fatalError || expired) && (
         <section role="alert" className="glass mt-5 rounded-[2rem] border-amber-400/40 p-6 text-center">
           <div className="text-4xl">⏰</div>
           <h2 className="mt-3 text-lg font-bold text-slate-50">
-            {expired ? 'Mã QR này đã hết giờ' : 'Mã QR không còn hiệu lực'}
+            {expired ? t('guest.expiredTitle') : t('guest.invalidTitle')}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-200">
             {expired
-              ? 'Phiên gửi tạm đã tự đóng để bảo vệ máy tính. Bạn hãy nhờ chủ máy tạo mã QR mới rồi quét lại.'
+              ? t('guest.expiredBody')
               : fatalError}
           </p>
         </section>
@@ -401,11 +404,11 @@ export default function GuestApp() {
       {!loading && info && !fatalError && !expired && (
         <>
           <section className="glass mt-4 rounded-[2rem] p-5">
-            <h2 className="text-lg font-bold text-slate-50">📤 Gửi file sang máy tính</h2>
+            <h2 className="text-lg font-bold text-slate-50">{t('guest.sendFileTitle')}</h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-300">
               {info.limits.requireApproval
-                ? 'Chọn ảnh hoặc file cần gửi. Chủ máy tính sẽ bấm duyệt để nhận.'
-                : 'Chọn ảnh hoặc file cần gửi — file sẽ vào thẳng Hộp thư PC.'}
+                ? t('guest.sendFileApproval')
+                : t('guest.sendFileDirect')}
             </p>
 
             <input
@@ -435,22 +438,21 @@ export default function GuestApp() {
               onClick={() => fileInputRef.current?.click()}
               className="btn-primary mt-4 min-h-[52px] w-full text-base"
             >
-              📁 Chọn file hoặc ảnh để gửi
+              {t('guest.chooseFile')}
             </button>
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
               className="btn-soft mt-2.5 w-full text-sm"
             >
-              🖼️ Chọn nhanh từ thư viện Ảnh / Video
+              {t('guest.chooseLibrary')}
             </button>
 
             <p className="mt-3 text-xs text-slate-300">
-              Đã gửi <strong>{info.usage.filesCount}/{info.limits.maxFiles}</strong> file · tối đa{' '}
-              <strong>{formatBytes(info.limits.maxFileBytes)}</strong> mỗi file.
+              {t('guest.usage', { sent: info.usage.filesCount, max: info.limits.maxFiles, size: formatBytes(info.limits.maxFileBytes) })}
             </p>
             <p className="mt-1 text-xs text-cyan-200">
-              🖼️ Hoặc sao chép ảnh rồi dán (Ctrl+V / chạm giữ → Dán) — ảnh gửi như file thường, vẫn theo giới hạn phiên khách ở trên.
+              {t('guest.pasteHint')}
             </p>
 
             {uploads.length > 0 && (
@@ -471,16 +473,16 @@ export default function GuestApp() {
                         }`}
                       >
                         {u.state === 'preparing'
-                          ? '🔍 Đang chuẩn bị…'
+                          ? t('guest.statePreparing')
                           : u.state === 'uploading'
                             ? `⬆️ ${u.pct}%`
                             : u.state === 'pending'
-                              ? '⏳ Chờ chủ PC duyệt'
+                              ? t('guest.statePending')
                               : u.state === 'accepted'
-                                ? '✅ Đã lưu trên PC'
+                                ? t('guest.stateAccepted')
                                 : u.state === 'mismatch'
-                                  ? '⚠️ File bị lỗi'
-                                  : '⚠️ Gửi lỗi'}
+                                  ? t('guest.stateMismatch')
+                                  : t('guest.stateError')}
                       </span>
                     </div>
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
@@ -499,7 +501,7 @@ export default function GuestApp() {
                     </div>
                     <p className="mt-1.5 text-xs text-slate-300">
                       {formatBytes(u.size)}
-                      {u.checksumStatus === 'verified' && ' · ✅ Đã kiểm tra file nguyên vẹn'}
+                      {u.checksumStatus === 'verified' && ` · ${t('guest.verified')}`}
                       {u.note ? ` · ${u.note}` : ''}
                     </p>
                   </li>
@@ -509,13 +511,13 @@ export default function GuestApp() {
           </section>
 
           <section className="glass mt-4 rounded-[2rem] p-5">
-            <h2 className="text-lg font-bold text-slate-50">📝 Gửi chữ hoặc đường link</h2>
+            <h2 className="text-lg font-bold text-slate-50">{t('guest.sendTextTitle')}</h2>
             <form onSubmit={(e) => void handleSendText(e)} className="mt-3 space-y-3">
               <textarea
                 rows={3}
                 maxLength={20000}
                 className="field resize-y text-sm"
-                placeholder="Nhập đoạn chữ hoặc dán link muốn gửi lên PC…"
+                placeholder={t('guest.textPlaceholder')}
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
               />
@@ -524,7 +526,7 @@ export default function GuestApp() {
                 disabled={!textInput.trim() || sendingText}
                 className="btn-soft w-full font-semibold"
               >
-                {sendingText ? 'Đang gửi…' : '📨 Gửi chữ lên PC'}
+                {sendingText ? t('guest.sending') : t('guest.sendText')}
               </button>
             </form>
           </section>
@@ -532,8 +534,8 @@ export default function GuestApp() {
       )}
 
       <footer className="mt-6 space-y-1.5 text-center text-xs leading-relaxed text-slate-400">
-        <p>🔒 Chế độ gửi tạm của AirBridge: chỉ gửi file và chữ sang PC, không xem được dữ liệu trên máy tính.</p>
-        <p>📶 Chỉ hoạt động khi điện thoại và máy tính dùng chung Wi-Fi nhà.</p>
+        <p>{t('guest.footerLock')}</p>
+        <p>{t('guest.footerWifi')}</p>
       </footer>
     </div>
   );
