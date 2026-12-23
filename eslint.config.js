@@ -18,4 +18,8 @@ export default tseslint.config(
     files: ["apps/web/public/sw.js"],
     languageOptions: { globals: globals.serviceworker },
   },
+  {
+    files: ["docs/**/*.js"],
+    languageOptions: { globals: globals.browser },
+  },
 );

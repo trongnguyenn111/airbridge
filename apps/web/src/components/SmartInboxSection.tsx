@@ -1,0 +1,849 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  downloadUrl,
+  formatBytes,
+  formatTime,
+  type AirBridgeSettings,
+  type FileItem,
+  type InboxCategory,
+  type InboxItem,
+  type PlatformCapabilities,
+} from '../api';
+import { getPreviewKind } from '../preview';
+import { formatEta, formatSpeed } from '../transfer';
+
+export interface InboxDownloadState {
+  loaded: number;
+  total: number;
+  pct: number;
+  speedBps: number;
+  etaSec: number | null;
+  state: 'downloading' | 'done' | 'cancelled' | 'error';
+  error?: string;
+  statusNote?: string;
+}
+
+interface SmartInboxSectionProps {
+  mode: 'mobile' | 'desktop';
+  items: InboxItem[];
+  loading: boolean;
+  error: string;
+  capabilities: PlatformCapabilities | null;
+  settings?: AirBridgeSettings | null;
+  canEditSettings?: boolean;
+  onRefresh: () => void;
+  onSendText: (text: string) => Promise<void>;
+  onCopyText: (text: string) => void;
+  onOpenItem: (item: InboxItem) => Promise<void>;
+  onOpenFolder: (item: InboxItem) => Promise<void>;
+  onSaveText: (item: InboxItem) => Promise<void>;
+  onPreviewFile?: (file: FileItem) => void;
+  onDownloadFile?: (file: FileItem) => void;
+  onCancelDownload?: (key: string) => void;
+  onGoToSend?: () => void;
+  downloads?: Record<string, InboxDownloadState>;
+  onPatchSettings?: (patch: Partial<AirBridgeSettings>, okMsg: string) => Promise<void>;
+  fallbackFiles?: FileItem[] | null;
+  className?: string;
+}
+
+type FilterId =
+  | 'all'
+  | InboxCategory
+  | 'notes'
+  | 'link'
+  | 'text'
+  | 'duplicates'
+  | 'warnings';
+
+const PRIMARY_FILTERS: { id: FilterId; label: string }[] = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'images', label: '🖼️ Ảnh' },
+  { id: 'videos', label: '🎬 Video' },
+  { id: 'documents', label: '📄 Tài liệu' },
+  { id: 'notes', label: '📝 Chữ & Link' },
+];
+
+const EXTRA_FILTERS: { id: FilterId; label: string }[] = [
+  { id: 'audio', label: '🎵 Âm thanh' },
+  { id: 'archives', label: '📦 File nén' },
+  { id: 'other', label: '📁 Khác' },
+  { id: 'duplicates', label: '♻️ Trùng nội dung' },
+  { id: 'warnings', label: '⚠️ Cần chú ý' },
+];
+
+const LARGE_BLOB_WARN_BYTES = 250 * 1024 * 1024;
+
+function foldVietnamese(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase();
+}
+
+function itemIcon(item: InboxItem): string {
+  if (item.dangerous) return '⚠️';
+  if (item.kind === 'link') return '🔗';
+  if (item.kind === 'text') return item.linkSafety === 'blocked' ? '🚫' : '📝';
+  switch (item.category) {
+    case 'images': return '🖼️';
+    case 'videos': return '🎬';
+    case 'documents': return '📄';
+    case 'audio': return '🎵';
+    case 'archives': return '📦';
+    default: return '📁';
+  }
+}
+
+function toFileItem(item: InboxItem): FileItem {
+  return {
+    name: item.title,
+    size: item.size ?? 0,
+    mtime: item.at,
+    relativePath: item.relativePath,
+    inboxId: item.id,
+    category: item.category,
+    categoryLabel: item.categoryLabel,
+    sha256: item.sha256,
+    expectedSha256: item.expectedSha256,
+    checksumStatus: item.checksumStatus,
+    quarantined: item.quarantined,
+    targetDeviceId: item.targetDeviceId,
+    targetDeviceName: item.targetDeviceName,
+    isDuplicate: item.isDuplicate,
+    duplicateOf: item.duplicateOf,
+    dangerous: item.dangerous,
+    warning: item.warning,
+    convertedFrom: item.convertedFrom,
+    heicStatus: item.heicStatus,
+    conversionError: item.conversionError,
+  };
+}
+
+function isWarningItem(item: InboxItem): boolean {
+  return Boolean(
+    item.dangerous ||
+    item.linkSafety === 'blocked' ||
+    item.conversionError ||
+    item.checksumStatus === 'mismatch',
+  );
+}
+
+function matchesItemSearch(item: InboxItem, query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return true;
+  const raw = trimmed.toLowerCase();
+  const folded = foldVietnamese(trimmed);
+  const fields = [
+    item.title,
+    item.text ?? '',
+    item.url ?? '',
+    item.from,
+    item.relativePath ?? '',
+    item.categoryLabel ?? '',
+    item.duplicateOf ?? '',
+    item.warning ?? '',
+  ];
+  return fields.some((f) => {
+    if (!f) return false;
+    return f.toLowerCase().includes(raw) || foldVietnamese(f).includes(folded);
+  });
+}
+
+function matchesFilter(item: InboxItem, filter: FilterId): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'notes') return item.kind === 'link' || item.kind === 'text';
+  if (filter === 'link') return item.kind === 'link';
+  if (filter === 'text') return item.kind === 'text';
+  if (filter === 'duplicates') return Boolean(item.isDuplicate);
+  if (filter === 'warnings') return isWarningItem(item);
+  return item.kind === 'file' && item.category === filter;
+}
+
+export default function SmartInboxSection({
+  mode,
+  items,
+  loading,
+  error,
+  capabilities,
+  onRefresh,
+  onSendText,
+  onCopyText,
+  onOpenItem,
+  onOpenFolder,
+  onSaveText,
+  onPreviewFile,
+  onDownloadFile,
+  onCancelDownload,
+  onGoToSend,
+  downloads = {},
+  fallbackFiles,
+  className = '',
+}: SmartInboxSectionProps) {
+  const [filter, setFilter] = useState<FilterId>('all');
+  const [showExtraFilters, setShowExtraFilters] = useState(false);
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [query, setQuery] = useState('');
+  const [quickText, setQuickText] = useState('');
+  const [sendingText, setSendingText] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDangerousFolderId, setConfirmDangerousFolderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmDangerousFolderId) return;
+    const t = setTimeout(() => setConfirmDangerousFolderId(null), 6000);
+    return () => clearTimeout(t);
+  }, [confirmDangerousFolderId]);
+
+  const warningCount = useMemo(() => items.filter(isWarningItem).length, [items]);
+
+  const filteredItems = useMemo(
+    () => items.filter((item) => matchesFilter(item, filter) && matchesItemSearch(item, query)),
+    [items, filter, query],
+  );
+
+  // Các file có sẵn trên đĩa từ trước khi có Hộp thư.
+  const unindexedFiles = useMemo(() => {
+    if (!fallbackFiles || fallbackFiles.length === 0) return [];
+    const trackedPaths = new Set(
+      items
+        .filter((i) => i.kind === 'file')
+        .map((i) => i.relativePath ?? i.title),
+    );
+    return fallbackFiles.filter((f) => !trackedPaths.has(f.relativePath ?? f.name));
+  }, [fallbackFiles, items]);
+
+  async function handleQuickSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = quickText.trim();
+    if (!trimmed || sendingText) return;
+    setSendingText(true);
+    try {
+      await onSendText(quickText);
+      setQuickText('');
+      setShowQuickAdd(false);
+    } finally {
+      setSendingText(false);
+    }
+  }
+
+  async function runBusy(id: string, fn: () => Promise<void>) {
+    setBusyId(id);
+    try {
+      await fn();
+    } finally {
+      setBusyId((cur) => (cur === id ? null : cur));
+    }
+  }
+
+  return (
+    <section className={`glass rounded-[2rem] p-4 sm:p-6 ${className}`.trim()}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold text-slate-50 sm:text-xl">
+            📥 Hộp thư PC{' '}
+            <span className="text-sm font-normal text-slate-300">({items.length})</span>
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-300">
+            Ảnh, video, tài liệu và chữ/link gửi sang PC đều gom gọn ở đây.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowQuickAdd((v) => !v)}
+            aria-expanded={showQuickAdd}
+            className="btn-soft !px-3.5 text-sm"
+          >
+            {showQuickAdd ? '✕ Đóng' : '➕ Thêm chữ/link'}
+          </button>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="btn-ghost !px-3 text-sm"
+            aria-label="Làm mới Hộp thư"
+          >
+            ↻
+          </button>
+        </div>
+      </div>
+
+      {showQuickAdd && (
+        <form onSubmit={(e) => void handleQuickSubmit(e)} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+          <input
+            type="text"
+            aria-label="Gửi đoạn chữ hoặc liên kết vào Hộp thư"
+            className="field min-w-0 flex-1 text-sm"
+            placeholder="Nhập ghi chú hoặc dán đường link web…"
+            value={quickText}
+            onChange={(e) => setQuickText(e.target.value)}
+          />
+          <button
+            type="submit"
+            disabled={!quickText.trim() || sendingText}
+            className="btn-primary shrink-0 !px-5 text-sm"
+          >
+            {sendingText ? 'Đang lưu…' : 'Lưu vào Hộp thư'}
+          </button>
+        </form>
+      )}
+
+      {items.length > 0 && (
+        <>
+          <div className="relative mt-4">
+            <input
+              type="search"
+              aria-label="Tìm trong Hộp thư PC"
+              className="field !py-2.5 !pr-12 text-sm"
+              placeholder="🔍 Tìm file, chữ, link (không dấu)…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Xóa từ khóa tìm kiếm"
+                onClick={() => setQuery('')}
+                className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Lọc hộp thư theo loại">
+            {PRIMARY_FILTERS.map((f) => {
+              const active = filter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFilter(f.id)}
+                  aria-pressed={active}
+                  className={`min-h-[44px] rounded-2xl border px-3.5 py-2 text-sm font-medium transition active:scale-95 ${
+                    active
+                      ? 'border-cyan-400/65 bg-gradient-to-r from-cyan-500/30 via-indigo-500/30 to-fuchsia-500/30 text-white shadow'
+                      : 'border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/12'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+
+            {warningCount > 0 && !showExtraFilters && (
+              <button
+                type="button"
+                onClick={() => setFilter(filter === 'warnings' ? 'all' : 'warnings')}
+                aria-pressed={filter === 'warnings'}
+                className={`min-h-[44px] rounded-2xl border px-3.5 py-2 text-sm font-medium transition active:scale-95 ${
+                  filter === 'warnings'
+                    ? 'border-amber-400/70 bg-amber-500/30 text-amber-50'
+                    : 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
+                }`}
+              >
+                ⚠️ Cần chú ý ({warningCount})
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowExtraFilters((v) => !v)}
+              aria-expanded={showExtraFilters}
+              className="min-h-[44px] rounded-2xl border border-white/15 bg-white/[0.04] px-3 py-2 text-sm text-slate-300 transition hover:bg-white/10"
+            >
+              {showExtraFilters ? 'Thu gọn ▲' : 'Thêm ▾'}
+            </button>
+          </div>
+
+          {showExtraFilters && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {EXTRA_FILTERS.map((f) => {
+                const active = filter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFilter(f.id)}
+                    aria-pressed={active}
+                    className={`min-h-[44px] rounded-2xl border px-3.5 py-2 text-sm font-medium transition active:scale-95 ${
+                      active
+                        ? 'border-cyan-400/65 bg-cyan-500/25 text-white'
+                        : 'border-white/12 bg-white/[0.05] text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {error && (
+        <div role="alert" className="mt-4 rounded-2xl border border-rose-400/40 bg-rose-500/10 px-4 py-3.5 text-sm text-rose-100">
+          <p>{error}</p>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="btn-soft mt-3 !px-4 text-sm"
+          >
+            ↻ Thử tải lại
+          </button>
+        </div>
+      )}
+
+      {loading && items.length === 0 && (
+        <p className="mt-5 text-center text-sm text-slate-300">Đang tải Hộp thư PC…</p>
+      )}
+
+      {!loading && !error && items.length === 0 && (
+        <div className="mt-5 rounded-3xl border border-white/12 bg-white/[0.04] px-5 py-7 text-center">
+          <div className="text-4xl" aria-hidden="true">📭</div>
+          <p className="mt-3 text-base font-semibold text-slate-100">
+            Chưa có file nào.
+          </p>
+          <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
+            Gửi file từ iPhone sang, file sẽ hiện ở đây.
+          </p>
+          {mode === 'mobile' && onGoToSend && (
+            <button
+              type="button"
+              onClick={onGoToSend}
+              className="btn-primary mt-4 px-6"
+            >
+              📤 Gửi file ngay
+            </button>
+          )}
+        </div>
+      )}
+
+      {items.length > 0 && filteredItems.length === 0 && (
+        <div className="mt-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-5 text-center text-sm text-slate-300">
+          <p>Không thấy mục nào phù hợp{query ? ` với “${query}”` : ''}.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setFilter('all');
+              setQuery('');
+            }}
+            className="btn-soft mt-3 text-sm"
+          >
+            Hiện lại tất cả
+          </button>
+        </div>
+      )}
+
+      <ul className="mt-4 space-y-3">
+        {filteredItems.map((item) => {
+          const fileRef = item.kind === 'file' && !item.quarantined ? toFileItem(item) : null;
+          const previewKind = fileRef ? getPreviewKind(fileRef.name) : 'none';
+          const canPreview = Boolean(fileRef && onPreviewFile && previewKind !== 'none');
+          const dlKey = fileRef ? (fileRef.relativePath ?? fileRef.name) : '';
+          const dl = dlKey ? downloads[dlKey] ?? downloads[fileRef?.name ?? ''] : undefined;
+          const isDownloading = dl?.state === 'downloading';
+          const isBusy = busyId === item.id;
+          const canOpenFileOnPc =
+            Boolean(capabilities?.openFile) &&
+            !item.dangerous &&
+            !item.quarantined &&
+            item.checksumStatus !== 'mismatch' &&
+            (item.kind === 'file' || Boolean(item.savedFilePath));
+          const canOpenFolderOnPc =
+            Boolean(capabilities?.openFolder) &&
+            !item.quarantined &&
+            (item.kind === 'file' || Boolean(item.savedFilePath));
+          const isSafeLink = item.kind === 'link' && item.linkSafety !== 'blocked' && Boolean(item.url);
+          const askingDangerousFolder = confirmDangerousFolderId === item.id;
+
+          return (
+            <li
+              key={item.id}
+              className={`rounded-2xl border px-4 py-3.5 ${
+                item.dangerous || item.linkSafety === 'blocked' || item.checksumStatus === 'mismatch'
+                  ? 'border-amber-400/45 bg-amber-500/[0.07]'
+                  : item.isDuplicate
+                    ? 'border-amber-400/35 bg-amber-500/[0.05]'
+                    : 'border-white/14 bg-white/[0.05]'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 text-2xl leading-none" aria-hidden="true">
+                  {itemIcon(item)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-semibold leading-snug text-slate-50">
+                    {item.title}
+                  </p>
+                  {item.kind === 'text' && item.text && item.text !== item.title && (
+                    <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
+                      {item.text}
+                    </p>
+                  )}
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-300">
+                    <span>{item.from}</span>
+                    {item.size !== undefined && <span>· {formatBytes(item.size)}</span>}
+                    <span>· {formatTime(item.at)}</span>
+                  </p>
+                  {item.relativePath && item.relativePath.includes('/') && (
+                    <p className="mt-1 break-all text-xs text-cyan-200/90">
+                      📂 {item.relativePath}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Nhãn trạng thái tiếng Việt đời thường */}
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {item.categoryLabel && (
+                  <span className="rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-xs font-medium text-cyan-100">
+                    {item.categoryLabel}
+                  </span>
+                )}
+                {item.kind === 'link' && isSafeLink && (
+                  <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 text-xs font-medium text-indigo-100">
+                    Liên kết web
+                  </span>
+                )}
+                {item.kind === 'text' && item.linkSafety !== 'blocked' && (
+                  <span className="rounded-full border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-100">
+                    Ghi chú
+                  </span>
+                )}
+                {item.heicStatus === 'converted' && (
+                  <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-100">
+                    ✨ Đã đổi sang ảnh JPG
+                  </span>
+                )}
+                {item.heicStatus === 'converted-removed-original' && (
+                  <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-100">
+                    ✨ Đã đổi sang ảnh JPG
+                  </span>
+                )}
+                {item.heicStatus === 'original-kept' && item.convertedTo && (
+                  <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-100">
+                    🖼️ Có thêm bản JPG
+                  </span>
+                )}
+                {item.heicStatus === 'failed' && (
+                  <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-100">
+                    ⚠️ Không đổi sang JPG được (vẫn giữ ảnh gốc)
+                  </span>
+                )}
+                {item.isDuplicate && item.duplicateOf && (
+                  <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-100">
+                    ♻️ Trùng nội dung với {item.duplicateOf} (giữ cả 2)
+                  </span>
+                )}
+                {item.dangerous && (
+                  <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-100">
+                    ⚠️ File chương trình — cần cẩn thận trước khi mở
+                  </span>
+                )}
+                {item.linkSafety === 'blocked' && (
+                  <span className="rounded-full border border-amber-400/50 bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-100">
+                    🚫 Liên kết không an toàn — đã chặn mở
+                  </span>
+                )}
+                {item.savedFilePath && (
+                  <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-100">
+                    💾 Đã lưu: {item.savedFilePath}
+                  </span>
+                )}
+                {item.autoOpened && (
+                  <span className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs text-cyan-200">
+                    ⚡ Đã mở trên PC
+                  </span>
+                )}
+                {item.source === 'guest' && (
+                  <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-2.5 py-0.5 text-xs font-medium text-purple-100">
+                    🎟️ Khách gửi
+                  </span>
+                )}
+                {item.source === 'desktop' && (
+                  <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-100">
+                    💻 PC gửi sang{item.targetDeviceName ? ` ${item.targetDeviceName}` : ' iPhone'}
+                  </span>
+                )}
+                {item.checksumStatus === 'verified' && (
+                  <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-100">
+                    ✅ Đã kiểm tra file nguyên vẹn
+                  </span>
+                )}
+                {item.checksumStatus === 'verifying' && (
+                  <span className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2.5 py-0.5 text-xs font-medium text-sky-100">
+                    🔍 Đang kiểm tra file…
+                  </span>
+                )}
+                {item.checksumStatus === 'mismatch' && (
+                  <span className="rounded-full border border-amber-400/55 bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-100">
+                    ⚠️ File bị lỗi khi gửi (đã giữ riêng, không xóa)
+                  </span>
+                )}
+              </div>
+
+              {item.dangerous && (
+                <p className="mt-2 text-xs leading-relaxed text-amber-100">
+                  AirBridge chặn mở trực tiếp file chương trình để bảo vệ máy tính. Chỉ tự mở trong thư mục nếu bạn biết chắc nguồn gốc.
+                </p>
+              )}
+
+              {item.checksumStatus === 'mismatch' && (item.expectedSha256 || item.sha256) && (
+                <details className="mt-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-slate-300">
+                  <summary className="cursor-pointer font-medium text-amber-200">
+                    Chi tiết kỹ thuật (mã kiểm tra)
+                  </summary>
+                  <p className="mt-1.5 break-all font-mono text-xs text-slate-300">
+                    Gốc: {item.expectedSha256 ?? '—'}
+                    <br />
+                    Nhận: {item.sha256 ?? '—'}
+                  </p>
+                </details>
+              )}
+
+              {/* Hành động chính/phụ: mọi nút >= 44px */}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {(item.kind === 'text' || item.kind === 'link') && item.text && (
+                  <button
+                    type="button"
+                    onClick={() => onCopyText(item.text!)}
+                    className={isSafeLink ? 'btn-soft !rounded-xl !px-3.5 text-sm' : 'btn-primary !rounded-xl !px-4 text-sm'}
+                  >
+                    📋 Sao chép
+                  </button>
+                )}
+
+                {isSafeLink && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runBusy(item.id, () => onOpenItem(item))}
+                    className="btn-primary !rounded-xl !px-4 text-sm"
+                  >
+                    🌐 Mở trên PC
+                  </button>
+                )}
+
+                {(item.kind === 'text' || item.kind === 'link') && !item.savedFilePath && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runBusy(item.id, () => onSaveText(item))}
+                    className="btn-soft !rounded-xl !px-3.5 text-sm"
+                  >
+                    💾 Lưu thành file chữ
+                  </button>
+                )}
+
+                {canPreview && fileRef && (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewFile?.(fileRef)}
+                    className="btn-soft !rounded-xl !px-3.5 text-sm"
+                  >
+                    👁️ {previewKind === 'image' ? 'Xem ảnh' : 'Xem trước'}
+                  </button>
+                )}
+
+                {mode === 'mobile' && fileRef && onDownloadFile && (
+                  isDownloading ? (
+                    <button
+                      type="button"
+                      onClick={() => onCancelDownload?.(dlKey)}
+                      className="btn-danger !rounded-xl !px-3.5 text-sm"
+                    >
+                      ✕ Hủy tải
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onDownloadFile(fileRef)}
+                        className="btn-primary !rounded-xl !px-4 text-sm"
+                      >
+                        ⬇ Tải về máy
+                      </button>
+                      {fileRef.size > LARGE_BLOB_WARN_BYTES && (
+                        <a
+                          href={downloadUrl(fileRef)}
+                          download={fileRef.name}
+                          className="btn-soft !rounded-xl !px-3.5 text-sm"
+                        >
+                          Tải trực tiếp
+                        </a>
+                      )}
+                    </>
+                  )
+                )}
+
+                {canOpenFileOnPc && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runBusy(item.id, () => onOpenItem(item))}
+                    className="btn-primary !rounded-xl !px-4 text-sm"
+                  >
+                    🖥️ Mở trên PC
+                  </button>
+                )}
+
+                {canOpenFolderOnPc && !item.dangerous && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void runBusy(item.id, () => onOpenFolder(item))}
+                    className="btn-soft !rounded-xl !px-3.5 text-sm"
+                  >
+                    📂 Mở thư mục
+                  </button>
+                )}
+
+                {canOpenFolderOnPc && item.dangerous && (
+                  askingDangerousFolder ? (
+                    <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/12 p-2.5">
+                      <span className="text-xs font-medium text-amber-100">
+                        File chương trình có thể gây hại nếu không rõ nguồn. Vẫn mở thư mục?
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setConfirmDangerousFolderId(null);
+                            void runBusy(item.id, () => onOpenFolder(item));
+                          }}
+                          className="btn-warn !rounded-xl !px-3.5 text-sm"
+                        >
+                          Mở thư mục
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDangerousFolderId(null)}
+                          className="btn-ghost !rounded-xl !px-3 text-sm"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setConfirmDangerousFolderId(item.id)}
+                      className="btn-warn !rounded-xl !px-3.5 text-sm"
+                    >
+                      ⚠️ Xem trong thư mục
+                    </button>
+                  )
+                )}
+              </div>
+
+              {fileRef && fileRef.size > LARGE_BLOB_WARN_BYTES && !isDownloading && mode === 'mobile' && (
+                <p className="mt-2 text-xs text-amber-200">
+                  File lớn (&gt;250 MB): nên bấm “Tải trực tiếp” trên iPhone để tải ổn định hơn.
+                </p>
+              )}
+
+              {dl && (
+                <div className="mt-3">
+                  <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className={`h-full rounded-full transition-all duration-150 ${
+                        dl.state === 'error'
+                          ? 'bg-rose-400'
+                          : dl.state === 'cancelled'
+                            ? 'bg-amber-400/80'
+                            : dl.state === 'done'
+                              ? 'bg-emerald-400'
+                              : 'bg-gradient-to-r from-sky-400 to-fuchsia-400'
+                      }`}
+                      style={{ width: `${dl.state === 'error' ? 100 : dl.pct}%` }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                    <span>
+                      {dl.state === 'downloading'
+                        ? `${dl.pct}% · ${formatBytes(dl.loaded)} / ${formatBytes(dl.total)}`
+                        : dl.state === 'done'
+                          ? '✅ Đã tải xong về máy'
+                          : dl.state === 'cancelled'
+                            ? 'Đã hủy tải xuống'
+                            : `⚠️ ${dl.error ?? 'Tải xuống thất bại — hãy thử lại'}`}
+                    </span>
+                    {dl.state === 'downloading' && (
+                      <span className={dl.statusNote ? 'text-amber-200' : 'text-sky-200'}>
+                        {dl.statusNote ?? `${formatSpeed(dl.speedBps)} · ${formatEta(dl.etaSec)}`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {/* Các file có sẵn trong thư mục nhận (tạo ngoài luồng Hộp thư) để tải/xem trước trên mobile */}
+      {mode === 'mobile' && unindexedFiles.length > 0 && (
+        <div className="mt-5 border-t border-white/10 pt-4">
+          <h3 className="text-sm font-semibold text-slate-200">
+            🗂️ File khác trên PC ({unindexedFiles.length})
+          </h3>
+          <ul className="mt-2.5 space-y-2.5">
+            {unindexedFiles.map((f) => {
+              const dlKey = f.relativePath ?? f.name;
+              const dl = downloads[dlKey] ?? downloads[f.name];
+              const isDownloading = dl?.state === 'downloading';
+              const previewKind = getPreviewKind(f.name);
+              return (
+                <li key={dlKey} className="rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-100">{f.name}</p>
+                      <p className="text-xs text-slate-300">
+                        {formatBytes(f.size)} · {formatTime(f.mtime)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {previewKind !== 'none' && onPreviewFile && (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewFile(f)}
+                          className="btn-soft !rounded-xl !px-3 text-sm"
+                        >
+                          👁️ Xem
+                        </button>
+                      )}
+                      {isDownloading ? (
+                        <button
+                          type="button"
+                          onClick={() => onCancelDownload?.(dlKey)}
+                          className="btn-danger !rounded-xl !px-3 text-sm"
+                        >
+                          Hủy
+                        </button>
+                      ) : (
+                        onDownloadFile && (
+                          <button
+                            type="button"
+                            onClick={() => onDownloadFile(f)}
+                            className="btn-primary !rounded-xl !px-3.5 text-sm"
+                          >
+                            ⬇ Tải
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}

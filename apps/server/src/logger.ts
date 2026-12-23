@@ -19,9 +19,9 @@ export interface StructuredErrorLog {
   reason?: string | undefined;
 }
 
-const QUERY_SECRET_RE = /([?&](?:token|pair|pin)=)[^&\s#]+/gi;
-const BEARER_RE = /\b(Bearer)\s+\S+/gi;
-const JSON_SECRET_RE = /("(?:token|pin|pairUrl|authorization)"\s*:\s*")[^"]+(")/gi;
+const QUERY_SECRET_RE = /([?&](?:token|pair|pin|guest)=)[^&\s#]+/gi;
+const BEARER_RE = /\b(Bearer|Guest)\s+\S+/gi;
+const JSON_SECRET_RE = /("(?:token|guestToken|pin|pairUrl|guestUrl|authorization)"\s*:\s*")[^"]+(")/gi;
 const HEX_TOKEN_RE = /\b[0-9a-f]{64}\b/gi;
 const MAX_REASON_LEN = 300;
 
@@ -55,13 +55,18 @@ export function buildLoggerOptions(
     redact: [
       "req.headers.authorization",
       "req.headers.cookie",
+      'req.headers["x-guest-token"]',
       "*.token",
+      "*.guestToken",
       "*.pin",
       "*.pairUrl",
+      "*.guestUrl",
       "*.authorization",
       "token",
+      "guestToken",
       "pin",
       "pairUrl",
+      "guestUrl",
     ],
     serializers: {
       req(req: { method: string; url: string }) {

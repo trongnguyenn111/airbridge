@@ -4,19 +4,28 @@ import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import request from "supertest";
-import type { RemoteAction } from "@airbridge/shared";
+import type { RemoteAction, RemoteCommand } from "@airbridge/shared";
 import { createApp } from "../src/app.js";
+import type { GuestRateLimitConfig } from "../src/guest.js";
 import type { LogStream } from "../src/logger.js";
 import type { ClipboardReadResult, PlatformAdapter, PlatformResult } from "../src/platform.js";
+import type { RemoteRateLimitConfig } from "../src/remote.js";
 
 export class FakeAdapter implements PlatformAdapter {
   readonly platform = "fake-test";
   readonly supportsClipboard = true;
+  supportsOpenFile = true;
+  supportsOpenFolder = true;
+  supportsRemote = true;
+  remoteMode: "windows" | "mock" | "unsupported" = "windows";
   systemClipboard = "";
   openedUrls: string[] = [];
+  openedFiles: string[] = [];
   openedFolders: string[] = [];
   remoteActions: RemoteAction[] = [];
+  remoteCommands: RemoteCommand[] = [];
   failOpenUrl = false;
+  failOpenFileUnsupported = false;
   failReadClipboardError: string | null = null;
 
   async readClipboard(): Promise<ClipboardReadResult> {
@@ -34,12 +43,20 @@ export class FakeAdapter implements PlatformAdapter {
     this.openedUrls.push(url);
     return { ok: true };
   }
+  async openFile(filePath: string): Promise<PlatformResult> {
+    if (this.failOpenFileUnsupported) {
+      return { ok: false, unsupported: true, error: "fake: mở file không hỗ trợ" };
+    }
+    this.openedFiles.push(filePath);
+    return { ok: true };
+  }
   async openFolder(dir: string): Promise<PlatformResult> {
     this.openedFolders.push(dir);
     return { ok: true };
   }
-  async remote(action: RemoteAction): Promise<PlatformResult> {
-    this.remoteActions.push(action);
+  async remote(command: RemoteCommand): Promise<PlatformResult> {
+    this.remoteActions.push(command.action);
+    this.remoteCommands.push(command);
     return { ok: true };
   }
   async startMdns(): Promise<PlatformResult> {
@@ -64,6 +81,11 @@ export interface MakeAppOptions {
   logStream?: LogStream;
   uploadIdleTimeoutMs?: number;
   wsHeartbeatMs?: number;
+  remoteRateLimit?: Partial<RemoteRateLimitConfig>;
+  guestRateLimit?: Partial<GuestRateLimitConfig>;
+  resumableTtlMs?: number;
+  https?: { key: string; cert: string };
+  adapter?: PlatformAdapter;
 }
 
 export async function makeApp(
@@ -72,7 +94,8 @@ export async function makeApp(
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "airbridge-test-"));
   const dataDir = path.join(root, "data");
   const downloadDir = path.join(root, "downloads");
-  const adapter = new FakeAdapter();
+  const fakeAdapter = new FakeAdapter();
+  const adapter = options.adapter ?? fakeAdapter;
   const app = await createApp({
     dataDir,
     downloadDir,
@@ -85,11 +108,15 @@ export async function makeApp(
       ? { uploadIdleTimeoutMs: options.uploadIdleTimeoutMs }
       : {}),
     ...(options.wsHeartbeatMs !== undefined ? { wsHeartbeatMs: options.wsHeartbeatMs } : {}),
+    ...(options.remoteRateLimit ? { remoteRateLimit: options.remoteRateLimit } : {}),
+    ...(options.guestRateLimit ? { guestRateLimit: options.guestRateLimit } : {}),
+    ...(options.resumableTtlMs !== undefined ? { resumableTtlMs: options.resumableTtlMs } : {}),
+    ...(options.https ? { https: options.https } : {}),
   });
   await app.ready();
   return {
     app,
-    adapter,
+    adapter: fakeAdapter,
     dataDir,
     downloadDir,
     cleanup: async () => {

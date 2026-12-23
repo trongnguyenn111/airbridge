@@ -8,6 +8,7 @@ const MAX_FILENAME_LEN = 260;
 
 export type TransferDirection = 'upload' | 'download';
 export type TransferStatus = 'done' | 'cancelled' | 'error';
+export type TransferChecksumStatus = 'verifying' | 'verified' | 'mismatch' | 'unverified';
 
 export interface TransferHistoryEntry {
   id: string;
@@ -16,6 +17,7 @@ export interface TransferHistoryEntry {
   size: number;
   at: string;
   status: TransferStatus;
+  checksumStatus?: TransferChecksumStatus;
 }
 
 export interface NewTransferHistoryInput {
@@ -23,6 +25,7 @@ export interface NewTransferHistoryInput {
   direction: TransferDirection;
   size: number;
   status: TransferStatus;
+  checksumStatus?: TransferChecksumStatus;
   at?: string;
   id?: string;
 }
@@ -39,6 +42,10 @@ function isValidDirection(v: unknown): v is TransferDirection {
 
 function isValidStatus(v: unknown): v is TransferStatus {
   return v === 'done' || v === 'cancelled' || v === 'error';
+}
+
+function isValidChecksumStatus(v: unknown): v is TransferChecksumStatus {
+  return v === 'verifying' || v === 'verified' || v === 'mismatch' || v === 'unverified';
 }
 
 function normalizeFileName(raw: string): string {
@@ -80,7 +87,7 @@ export function sanitizeHistoryEntries(
     const size = typeof rec.size === 'number' ? normalizeSize(rec.size) : 0;
     const at = typeof rec.at === 'string' && rec.at.trim() ? rec.at : new Date(0).toISOString();
     const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id : makeId(at);
-    // Chỉ sao chép đúng 6 trường allow-list — không bao giờ mang theo nội dung file/clipboard.
+    // Chỉ sao chép trường metadata allow-list — không bao giờ mang theo nội dung file/clipboard.
     out.push({
       id,
       fileName: normalizeFileName(rec.fileName),
@@ -88,6 +95,7 @@ export function sanitizeHistoryEntries(
       size,
       at,
       status: rec.status,
+      ...(isValidChecksumStatus(rec.checksumStatus) ? { checksumStatus: rec.checksumStatus } : {}),
     });
   }
   return out;
@@ -108,6 +116,7 @@ export function prependHistoryEntry(
     size: normalizeSize(input.size),
     at,
     status: input.status,
+    ...(isValidChecksumStatus(input.checksumStatus) ? { checksumStatus: input.checksumStatus } : {}),
   };
   return [entry, ...existing].slice(0, cap);
 }

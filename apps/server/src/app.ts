@@ -14,23 +14,76 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Transform } from "node:stream";
+import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type {
   AirBridgeSettings,
+  ChecksumStatus,
   ClipboardSource,
   DeviceInfo,
-  RemoteAction,
+  GuestPendingItem,
+  GuestPublicInfo,
+  InboxItem,
+  InboxItemSource,
   TransferItem,
   WsEvent,
 } from "@airbridge/shared";
-import { AIRBRIDGE_PORT, AIRBRIDGE_VERSION, REMOTE_ACTIONS } from "@airbridge/shared";
+import {
+  AIRBRIDGE_HTTPS_PORT,
+  AIRBRIDGE_PORT,
+  AIRBRIDGE_VERSION,
+  isValidSha256Hex,
+} from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
+import {
+  GUEST_MAX_TEXT_CHARS,
+  GUEST_MAX_TEXT_COUNT,
+  GuestPendingStore,
+  GuestRateLimiter,
+  GuestSessionStore,
+  toPublicGuestPending,
+  toPublicGuestSession,
+  type GuestRateLimitConfig,
+  type StoredGuestPendingItem,
+  type StoredGuestSession,
+} from "./guest.js";
 import { convertHeicFileToJpeg, isHeicFilename } from "./heic.js";
+import {
+  BLOCKED_LINK_WARNING,
+  DANGEROUS_FILE_WARNING,
+  InboxStore,
+  MAX_INBOX_TEXT_CHARS,
+  TEXT_SAVE_FOLDER,
+  classifyFile,
+  computeInboxSubdirSegments,
+  ensureSafeSubdir,
+  hasBlockedUrlScheme,
+  isDangerousFilename,
+  resolveSafeRelativeFile,
+  toPosixRelativePath,
+} from "./inbox.js";
 import { buildLoggerOptions, logStructuredError, type LogStream } from "./logger.js";
+import {
+  createPlatformAdapter,
+  getPlatformCapabilities,
+  type PlatformAdapter,
+} from "./platform.js";
+import {
+  RemoteAuditLog,
+  RemoteRateLimiter,
+  parseRemoteCommand,
+  type RemoteRateLimitConfig,
+} from "./remote.js";
+import {
+  CHECKSUM_MISMATCH_WARNING,
+  RESUMABLE_MAX_FILE_BYTES,
+  ResumableUploadManager,
+  hashFileStreaming,
+  moveFileToReserved,
+} from "./resumable.js";
 import { applySettingsPatch, normalizeSettings } from "./settings.js";
-import { createPlatformAdapter, type PlatformAdapter } from "./platform.js";
 import { readJson, writeJsonAtomic } from "./store.js";
+import { LocalTlsManager } from "./tls.js";
 
 export interface AppOptions {
   dataDir: string;
@@ -47,6 +100,18 @@ export interface AppOptions {
   uploadIdleTimeoutMs?: number;
   /** Chu kỳ ping/pong kiểm tra WebSocket còn sống (ms); 0 = tắt. Mặc định 25000. */
   wsHeartbeatMs?: number;
+  /** Tuỳ chỉnh giới hạn tần suất điều khiển từ xa (chủ yếu dùng trong test). */
+  remoteRateLimit?: Partial<RemoteRateLimitConfig>;
+  /** Tuỳ chỉnh giới hạn tần suất phiên khách (chủ yếu dùng trong test). */
+  guestRateLimit?: Partial<GuestRateLimitConfig>;
+  /** Thời hạn lưu phiên upload nối tiếp (ms, mặc định 24 giờ). */
+  resumableTtlMs?: number;
+  /** Bật HTTPS trực tiếp trên instance Fastify này (tùy chọn, mặc định tắt). */
+  https?: { key: string; cert: string };
+  /** Cổng HTTPS đồng hành (mặc định 8766). */
+  httpsPort?: number;
+  /** Cờ báo trạng thái HTTPS đang hoạt động thực tế. */
+  httpsActive?: boolean;
   port?: number;
 }
 
@@ -194,9 +259,15 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const uploadIdleTimeoutMs = options.uploadIdleTimeoutMs ?? 60_000;
   const wsHeartbeatMs = options.wsHeartbeatMs ?? 25_000;
   const port = options.port ?? AIRBRIDGE_PORT;
+  const httpsPort = options.httpsPort ?? AIRBRIDGE_HTTPS_PORT;
+  let httpsActive = Boolean(options.https || options.httpsActive);
   const devicesFile = path.join(options.dataDir, "devices.json");
   const clipboardFile = path.join(options.dataDir, "clipboard.json");
   const settingsFile = path.join(options.dataDir, "settings.json");
+  const inboxFile = path.join(options.dataDir, "inbox.json");
+  const guestSessionsFile = path.join(options.dataDir, "guest-sessions.json");
+  const guestPendingFile = path.join(options.dataDir, "guest-pending.json");
+  const guestQuarantineDir = path.join(options.dataDir, "guest-quarantine");
   let downloadDir = options.downloadDir;
 
   const app = Fastify({
@@ -206,15 +277,35 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     // nhiều GB qua Wi-Fi không bị cắt ngang; vẫn giữ headersTimeout chống slowloris và có
     // watchdog uploadIdleTimeoutMs riêng khi kết nối đứng im.
     requestTimeout: 0,
+    // Đóng ngay socket HTTP keep-alive rỗi khi server tắt (tránh treo app.close() hoặc tắt app Electron).
+    forceCloseConnections: "idle",
+    ...(options.https ? { https: options.https } : {}),
   });
   app.server.headersTimeout = 60_000;
   await app.register(websocket);
   await app.register(multipart, { limits: { fileSize: 4 * 1024 * 1024 * 1024, files: 20 } });
+  // Truyền thẳng luồng nhị phân cho upload nối tiếp theo chunk (không nạp RAM).
+  app.addContentTypeParser("application/octet-stream", (_req, payload, done) => {
+    done(null, payload);
+  });
+
+  // Khởi tạo guestSessions trước hook bảo mật onRequest để chặn mọi token khách gọi API chủ PC.
+  await fsp.mkdir(options.dataDir, { recursive: true });
+  const guestSessions = new GuestSessionStore(await readJson(guestSessionsFile, []));
+  const guestPending = new GuestPendingStore(await readJson(guestPendingFile, []));
+  const guestRateLimiter = new GuestRateLimiter(options.guestRateLimit);
+  const resumableUploads = new ResumableUploadManager(options.dataDir, {
+    ...(options.resumableTtlMs !== undefined ? { ttlMs: options.resumableTtlMs } : {}),
+  });
+  const tlsManager = new LocalTlsManager(options.dataDir);
+  void resumableUploads.sweepExpired().catch(() => undefined);
 
   // Chống trang web lạ gọi vào AirBridge trên máy này (CSRF / DNS rebinding):
   // - Origin (trình duyệt luôn gửi khi POST/WebSocket) phải cùng Host.
   // - Request từ localhost (được hưởng quyền chủ máy) phải mang Host là địa chỉ
   //   của chính máy này, không phải tên miền lạ trỏ về 127.0.0.1.
+  // - Cách ly tuyệt đối token khách: MỌI API ngoài /api/guest/public/* và /api/health
+  //   đều từ chối 403 nếu mang token khách (kể cả qua localhost).
   // Shortcuts/app native không gửi Origin nên không bị ảnh hưởng.
   const ownHosts = localAddresses();
   app.addHook("onRequest", async (req, reply) => {
@@ -263,6 +354,45 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         return reply.code(403).send({ ok: false, error: "Tên máy chủ không hợp lệ" });
       }
     }
+
+    const isGuestPublicRoute =
+      pathname === "/api/guest/public/info" ||
+      pathname === "/api/guest/public/upload" ||
+      pathname === "/api/guest/public/text";
+    if (!isGuestPublicRoute && pathname !== "/api/health") {
+      const rawGuestHeader = req.headers["x-guest-token"];
+      const authHeader = req.headers.authorization;
+      const query = req.query as { token?: string } | undefined;
+      const explicitGuest =
+        Boolean(rawGuestHeader) || Boolean(authHeader?.startsWith("Guest "));
+      const candidateToken =
+        typeof rawGuestHeader === "string"
+          ? rawGuestHeader
+          : authHeader?.startsWith("Guest ")
+            ? authHeader.slice(6)
+            : authHeader?.startsWith("Bearer ")
+              ? authHeader.slice(7)
+              : typeof query?.token === "string"
+                ? query.token
+                : "";
+      if (explicitGuest || (candidateToken && guestSessions.findAnyByToken(candidateToken))) {
+        logStructuredError(
+          req.log,
+          {
+            event: "security.guest_scope_blocked",
+            code: "GUEST_FORBIDDEN",
+            statusCode: 403,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+          },
+          "warn",
+        );
+        return reply
+          .code(403)
+          .send({ ok: false, error: "Token khách chỉ được phép gửi file hoặc chữ vào Hộp thư" });
+      }
+    }
   });
 
   // Lỗi không lộ đường dẫn/thông tin nội bộ ra client; chi tiết có cấu trúc vào log máy chủ.
@@ -296,7 +426,6 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       .send({ ok: false, error: messages[status] ?? "Lỗi máy chủ nội bộ" });
   });
 
-  await fsp.mkdir(options.dataDir, { recursive: true });
   let settings: AirBridgeSettings = normalizeSettings(await readJson(settingsFile, {}));
   downloadDir = path.resolve(settings.downloadDir || options.downloadDir);
   await fsp.mkdir(downloadDir, { recursive: true }).catch(async (err: unknown) => {
@@ -331,6 +460,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (typeof d.lastSeenAt !== "string") d.lastSeenAt = d.createdAt;
   }
   const clipboard = new ClipboardHistory(await readJson(clipboardFile, []));
+  const inbox = new InboxStore(await readJson(inboxFile, []));
+  const remoteRateLimiter = new RemoteRateLimiter(options.remoteRateLimit);
+  const remoteAudit = new RemoteAuditLog();
   let pairing: { pin: string; expiresAt: number; attempts: number } | null = null;
   const sockets = new Map<string, Set<SocketLike>>();
   // Danh sách đường dẫn file đang ghi dở để ẩn khỏi /api/files và dọn sạch khi hủy.
@@ -342,6 +474,102 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const saveDevices = (): Promise<void> => writeJsonAtomic(devicesFile, devices);
   const saveSettings = (): Promise<void> => writeJsonAtomic(settingsFile, settings);
   const saveClipboard = (): Promise<void> => writeJsonAtomic(clipboardFile, clipboard.list());
+  const saveInbox = (): Promise<void> => writeJsonAtomic(inboxFile, inbox.list());
+  const saveGuestSessions = (): Promise<void> =>
+    writeJsonAtomic(guestSessionsFile, guestSessions.listStored());
+  const saveGuestPending = (): Promise<void> =>
+    writeJsonAtomic(guestPendingFile, guestPending.listStored());
+
+  function extractGuestToken(req: FastifyRequest): string | undefined {
+    const rawHeader = req.headers["x-guest-token"];
+    if (typeof rawHeader === "string" && rawHeader.trim()) return rawHeader.trim();
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith("Guest ")) return authHeader.slice(6).trim();
+    if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7).trim();
+    return undefined;
+  }
+
+  function requireActiveGuest(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    rateKind: "upload" | "info",
+  ): StoredGuestSession | null {
+    const token = extractGuestToken(req);
+    const check = guestSessions.validateActive(token);
+    if (!check.ok) {
+      logStructuredError(
+        req.log,
+        {
+          event: "guest.auth_rejected",
+          code: check.status === 410 ? "GUEST_EXPIRED" : "GUEST_UNAUTHORIZED",
+          statusCode: check.status,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
+      if (req.headers["content-type"]?.toLowerCase().includes("multipart/form-data")) {
+        void reply.header("Connection", "close");
+      }
+      void reply.code(check.status).send({ ok: false, error: check.error });
+      return null;
+    }
+    const sessionLimit = guestRateLimiter.check(`s:${check.session.id}`, rateKind);
+    const ipLimit = guestRateLimiter.check(`ip:${req.ip}`, rateKind);
+    if (!sessionLimit.allowed || !ipLimit.allowed) {
+      const waitMs = !sessionLimit.allowed
+        ? sessionLimit.retryAfterMs
+        : !ipLimit.allowed
+          ? ipLimit.retryAfterMs
+          : 1000;
+      void reply.header("Retry-After", String(Math.max(1, Math.ceil(waitMs / 1000))));
+      logStructuredError(
+        req.log,
+        {
+          event: "guest.rate_limited",
+          code: "GUEST_RATE_LIMITED",
+          statusCode: 429,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+        },
+        "warn",
+      );
+      if (req.headers["content-type"]?.toLowerCase().includes("multipart/form-data")) {
+        void reply.header("Connection", "close");
+      }
+      void reply.code(429).send({
+        ok: false,
+        error: "Khách gửi quá nhanh, vui lòng đợi một lát rồi thử lại",
+      });
+      return null;
+    }
+    return check.session;
+  }
+
+  function hasPathTraversalChars(rawName: string): boolean {
+    return (
+      !rawName ||
+      rawName === "." ||
+      rawName === ".." ||
+      rawName.includes("..") ||
+      rawName.includes("/") ||
+      rawName.includes("\\") ||
+      rawName.includes("\0")
+    );
+  }
+
+  function broadcastToDevice(deviceId: string, event: WsEvent): void {
+    const payload = JSON.stringify(event);
+    for (const socket of sockets.get(deviceId) ?? []) {
+      try {
+        socket.send(payload);
+      } catch {
+        /* socket đã đóng */
+      }
+    }
+  }
 
   function isLocalhost(req: FastifyRequest): boolean {
     return isLocalhostIp(req.ip);
@@ -352,7 +580,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const query = req.query as { token?: string } | undefined;
     // Token qua query chỉ cho WebSocket và tải file (thẻ <a> không gửi được header).
     const pathname = req.url.split("?")[0] ?? "";
-    const allowQuery = pathname === "/ws" || pathname.startsWith("/api/files/");
+    const allowQuery =
+      pathname === "/ws" ||
+      pathname.startsWith("/api/files/") ||
+      ((req.method === "GET" || req.method === "HEAD") &&
+        /^\/api\/inbox\/[^/]+\/download$/.test(pathname));
     const token =
       header?.startsWith("Bearer ") ? header.slice(7) : allowQuery ? query?.token : undefined;
     if (!token || token.length > 128) return null;
@@ -387,6 +619,360 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       return null;
     }
     return device;
+  }
+
+  /**
+   * Cho phép thiết bị đã ghép đôi (Bearer token hợp lệ) hoặc chính máy tính chủ (localhost
+   * không mang header Authorization sai/đã thu hồi). Thiết bị lạ trên LAN luôn nhận 401.
+   */
+  function requireAuthOrLocalhost(
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ): { device: StoredDevice | null; isDesktop: boolean } | null {
+    const device = authDevice(req);
+    if (device) return { device, isDesktop: false };
+    if (!req.headers.authorization && isLocalhost(req)) {
+      return { device: null, isDesktop: true };
+    }
+    logStructuredError(
+      req.log,
+      {
+        event: "auth.rejected",
+        code: "UNAUTHORIZED",
+        statusCode: 401,
+        method: req.method,
+        path: req.url,
+        reqId: req.id,
+      },
+      "warn",
+    );
+    void reply
+      .code(401)
+      .send({ ok: false, error: "Thiết bị chưa ghép đôi hoặc token đã bị thu hồi" });
+    return null;
+  }
+
+  async function findExistingDuplicateName(
+    rootDir: string,
+    sha256: string,
+    excludeRelPath: string,
+  ): Promise<string | undefined> {
+    const matches = inbox.findFilesByHash(sha256, excludeRelPath);
+    for (const match of matches) {
+      if (!match.relativePath) continue;
+      const existing = await resolveSafeRelativeFile(rootDir, match.relativePath);
+      if (existing) return match.title;
+    }
+    return undefined;
+  }
+
+  async function quarantineChecksumMismatch(params: {
+    srcPath: string;
+    originalName: string;
+    mime: string;
+    size: number;
+    actualSha256: string;
+    expectedSha256: string;
+    from: string;
+    source: InboxItemSource;
+    exceptDeviceId?: string;
+    guestSessionId?: string;
+  }): Promise<{ inboxItem: InboxItem; quarantinePath: string }> {
+    await fsp.mkdir(resumableUploads.quarantineDir, { recursive: true });
+    const { filePath: quarantinePath, handle } = await reserveUniquePath(
+      resumableUploads.quarantineDir,
+      params.originalName,
+    );
+    await moveFileToReserved(params.srcPath, quarantinePath, handle);
+    const cls = classifyFile(params.originalName, params.mime, settings.inboxAutoClassify);
+    const inboxItem: InboxItem = {
+      id: crypto.randomUUID(),
+      kind: "file",
+      title: params.originalName,
+      at: new Date().toISOString(),
+      from: params.from,
+      source: params.source,
+      category: cls.category,
+      categoryLabel: cls.categoryLabel,
+      size: params.size,
+      ...(params.mime ? { mime: params.mime } : {}),
+      sha256: params.actualSha256,
+      expectedSha256: params.expectedSha256,
+      checksumStatus: "mismatch",
+      quarantined: true,
+      ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
+      ...(cls.dangerous ? { dangerous: true } : {}),
+      warning: cls.dangerous
+        ? `${CHECKSUM_MISMATCH_WARNING} ${DANGEROUS_FILE_WARNING}`
+        : CHECKSUM_MISMATCH_WARNING,
+    };
+    inbox.add(inboxItem);
+    await saveInbox();
+    broadcast({ type: "inbox", item: inboxItem }, params.exceptDeviceId);
+    return { inboxItem, quarantinePath };
+  }
+
+  async function ingestCommittedFile(params: {
+    dest: string;
+    destDir: string;
+    uploadRootDir: string;
+    uploadSettings: AirBridgeSettings;
+    mime: string;
+    sha256: string;
+    expectedSha256?: string;
+    checksumStatus: ChecksumStatus;
+    from: string;
+    source: InboxItemSource;
+    exceptDeviceId?: string;
+    allowAutoOpen: boolean;
+    guestSessionId?: string;
+    targetDeviceId?: string;
+    targetDeviceName?: string;
+    req?: FastifyRequest;
+  }): Promise<{ files: TransferItem[]; inboxItems: InboxItem[] }> {
+    const stat = await fsp.stat(params.dest);
+    const baseName = path.basename(params.dest);
+    const relPath = toPosixRelativePath(params.uploadRootDir, params.dest);
+    const classification = classifyFile(
+      baseName,
+      params.mime,
+      params.uploadSettings.inboxAutoClassify,
+    );
+    const duplicateOf = await findExistingDuplicateName(params.uploadRootDir, params.sha256, relPath);
+    const isHeic = isHeicFilename(baseName);
+    const saved: TransferItem[] = [];
+    const createdInbox: InboxItem[] = [];
+
+    const baseTransfer: TransferItem = {
+      name: baseName,
+      size: stat.size,
+      mtime: stat.mtime.toISOString(),
+      relativePath: relPath,
+      category: classification.category,
+      categoryLabel: classification.categoryLabel,
+      sha256: params.sha256,
+      ...(params.expectedSha256 ? { expectedSha256: params.expectedSha256 } : {}),
+      checksumStatus: params.checksumStatus,
+      ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
+      ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
+      ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
+      ...(classification.dangerous ? { dangerous: true, warning: classification.warning } : {}),
+    };
+
+    const emitFileEvent = (fileItem: TransferItem, inboxItem: InboxItem, isCam: boolean): void => {
+      if (params.source === "desktop") {
+        const evt: WsEvent = {
+          type: "send-to-device",
+          file: fileItem,
+          inboxItem,
+          ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
+          ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
+          from: params.from,
+        };
+        if (params.targetDeviceId) {
+          broadcastToDevice(params.targetDeviceId, evt);
+          broadcastToDevice(params.targetDeviceId, { type: "inbox", item: inboxItem });
+          broadcastToDesktop({ type: "inbox", item: inboxItem });
+        } else {
+          broadcast(evt, "__desktop__");
+          broadcast({ type: "inbox", item: inboxItem });
+        }
+        return;
+      }
+      broadcast(
+        isCam
+          ? { type: "camera", file: fileItem, from: params.from }
+          : { type: "upload", file: fileItem, from: params.from },
+        params.exceptDeviceId,
+      );
+      broadcast({ type: "inbox", item: inboxItem }, params.exceptDeviceId);
+    };
+
+    if (params.uploadSettings.heicConvert && isHeic && !classification.dangerous && params.source !== "desktop") {
+      const jpgName = baseName.replace(/\.(heic|heif)$/i, ".jpg");
+      const reserved = await reserveUniquePath(params.destDir, jpgName);
+      await reserved.handle.close();
+      try {
+        const jpgSize = await convertHeicFileToJpeg(params.dest, reserved.filePath);
+        const jpgStat = await fsp.stat(reserved.filePath);
+        const jpgBaseName = path.basename(reserved.filePath);
+        const jpgRelPath = toPosixRelativePath(params.uploadRootDir, reserved.filePath);
+        const jpgSha256 = await hashFileStreaming(reserved.filePath);
+        const jpgDupOf = await findExistingDuplicateName(params.uploadRootDir, jpgSha256, jpgRelPath);
+
+        if (params.uploadSettings.heicKeepOriginal) {
+          const origInboxId = crypto.randomUUID();
+          baseTransfer.inboxId = origInboxId;
+          baseTransfer.heicStatus = "original-kept";
+          saved.push(baseTransfer);
+
+          const origInboxItem: InboxItem = {
+            id: origInboxId,
+            kind: "file",
+            title: baseName,
+            at: baseTransfer.mtime,
+            from: params.from,
+            source: params.source,
+            category: classification.category,
+            categoryLabel: classification.categoryLabel,
+            relativePath: relPath,
+            size: stat.size,
+            ...(params.mime ? { mime: params.mime } : {}),
+            sha256: params.sha256,
+            ...(params.expectedSha256 ? { expectedSha256: params.expectedSha256 } : {}),
+            checksumStatus: params.checksumStatus,
+            ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
+            ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
+            convertedTo: jpgBaseName,
+            heicStatus: "original-kept",
+          };
+          inbox.add(origInboxItem);
+          createdInbox.push(origInboxItem);
+          emitFileEvent(baseTransfer, origInboxItem, params.source === "camera");
+        } else {
+          await fsp.rm(params.dest, { force: true }).catch(() => undefined);
+        }
+
+        const jpgInboxId = crypto.randomUUID();
+        const jpgHeicStatus = params.uploadSettings.heicKeepOriginal
+          ? "converted"
+          : "converted-removed-original";
+        const jpgItem: TransferItem = {
+          name: jpgBaseName,
+          size: jpgSize,
+          mtime: jpgStat.mtime.toISOString(),
+          relativePath: jpgRelPath,
+          inboxId: jpgInboxId,
+          category: classification.category,
+          categoryLabel: classification.categoryLabel,
+          sha256: jpgSha256,
+          checksumStatus: params.checksumStatus,
+          ...(jpgDupOf ? { isDuplicate: true, duplicateOf: jpgDupOf } : {}),
+          convertedFrom: baseName,
+          heicStatus: jpgHeicStatus,
+        };
+        let jpgAutoOpened = false;
+        if (params.allowAutoOpen && params.uploadSettings.inboxAutoOpenFiles && adapter.supportsOpenFile) {
+          const opened = await adapter.openFile(reserved.filePath);
+          jpgAutoOpened = opened.ok;
+        }
+        const jpgInboxItem: InboxItem = {
+          id: jpgInboxId,
+          kind: "file",
+          title: jpgBaseName,
+          at: jpgItem.mtime,
+          from: params.from,
+          source: params.source,
+          category: classification.category,
+          categoryLabel: classification.categoryLabel,
+          relativePath: jpgRelPath,
+          size: jpgSize,
+          mime: "image/jpeg",
+          sha256: jpgSha256,
+          checksumStatus: params.checksumStatus,
+          ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
+          ...(jpgDupOf ? { isDuplicate: true, duplicateOf: jpgDupOf } : {}),
+          convertedFrom: baseName,
+          heicStatus: jpgHeicStatus,
+          ...(jpgAutoOpened ? { autoOpened: true } : {}),
+        };
+        saved.push(jpgItem);
+        inbox.add(jpgInboxItem);
+        createdInbox.push(jpgInboxItem);
+        emitFileEvent(
+          jpgItem,
+          jpgInboxItem,
+          !params.uploadSettings.heicKeepOriginal && params.source === "camera",
+        );
+      } catch (err) {
+        await fsp.rm(reserved.filePath, { force: true });
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const origInboxId = crypto.randomUUID();
+        baseTransfer.inboxId = origInboxId;
+        baseTransfer.conversionError = errMsg;
+        baseTransfer.heicStatus = "failed";
+        saved.push(baseTransfer);
+        const failedInboxItem: InboxItem = {
+          id: origInboxId,
+          kind: "file",
+          title: baseName,
+          at: baseTransfer.mtime,
+          from: params.from,
+          source: params.source,
+          category: classification.category,
+          categoryLabel: classification.categoryLabel,
+          relativePath: relPath,
+          size: stat.size,
+          ...(params.mime ? { mime: params.mime } : {}),
+          sha256: params.sha256,
+          ...(params.expectedSha256 ? { expectedSha256: params.expectedSha256 } : {}),
+          checksumStatus: params.checksumStatus,
+          ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
+          ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
+          heicStatus: "failed",
+          conversionError: errMsg,
+        };
+        inbox.add(failedInboxItem);
+        createdInbox.push(failedInboxItem);
+        emitFileEvent(baseTransfer, failedInboxItem, params.source === "camera");
+        if (params.req) {
+          logStructuredError(
+            params.req.log,
+            {
+              event: "upload.heic_failed",
+              code: "HEIC_CONVERT_ERROR",
+              method: params.req.method,
+              path: params.req.url,
+              reqId: params.req.id,
+              reason: errMsg,
+            },
+            "warn",
+          );
+        }
+      }
+    } else {
+      const fileInboxId = crypto.randomUUID();
+      baseTransfer.inboxId = fileInboxId;
+      let autoOpened = false;
+      if (
+        params.allowAutoOpen &&
+        params.uploadSettings.inboxAutoOpenFiles &&
+        !classification.dangerous &&
+        adapter.supportsOpenFile
+      ) {
+        const opened = await adapter.openFile(params.dest);
+        autoOpened = opened.ok;
+      }
+      const inboxItem: InboxItem = {
+        id: fileInboxId,
+        kind: "file",
+        title: baseName,
+        at: baseTransfer.mtime,
+        from: params.from,
+        source: params.source,
+        category: classification.category,
+        categoryLabel: classification.categoryLabel,
+        relativePath: relPath,
+        size: stat.size,
+        ...(params.mime ? { mime: params.mime } : {}),
+        sha256: params.sha256,
+        ...(params.expectedSha256 ? { expectedSha256: params.expectedSha256 } : {}),
+        checksumStatus: params.checksumStatus,
+        ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
+        ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
+        ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
+        ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
+        ...(classification.dangerous ? { dangerous: true, warning: classification.warning } : {}),
+        ...(autoOpened ? { autoOpened: true } : {}),
+      };
+      saved.push(baseTransfer);
+      inbox.add(inboxItem);
+      createdInbox.push(inboxItem);
+      emitFileEvent(baseTransfer, inboxItem, params.source === "camera");
+    }
+
+    await saveInbox();
+    return { files: saved, inboxItems: createdInbox };
   }
 
   function broadcast(event: WsEvent, exceptDeviceId?: string): void {
@@ -486,6 +1072,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (tasks.length > 0) {
       await Promise.allSettled(tasks.map((t) => t.done));
     }
+    // Đóng ngay các socket HTTP keep-alive đã rỗi và quét lại sau 25ms phòng trường hợp
+    // stream vừa kết thúc chuyển sang idle ngay sau khi server.close() bắt đầu.
+    app.server.closeIdleConnections?.();
+    setTimeout(() => {
+      app.server.closeIdleConnections?.();
+    }, 25).unref();
   });
   app.addHook("onClose", async () => {
     if (pollTimer) clearInterval(pollTimer);
@@ -669,15 +1261,24 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     files: TransferItem[];
   }
 
+  interface WrittenUpload {
+    dest: string;
+    destDir: string;
+    mime: string;
+    sha256: string;
+    classification: ReturnType<typeof classifyFile>;
+  }
+
   async function handleUpload(
     req: FastifyRequest,
     reply: FastifyReply,
     device: StoredDevice,
     kind: "upload" | "camera",
   ): Promise<UploadOutcome | null> {
-    const targetDir = downloadDir;
+    const uploadRootDir = downloadDir;
+    const uploadSettings = { ...settings };
     const saved: TransferItem[] = [];
-    const writtenDests: string[] = [];
+    const writtenEntries: WrittenUpload[] = [];
     const abortController = new AbortController();
     const taskId = Symbol("upload");
     let resolveDone!: () => void;
@@ -733,9 +1334,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     };
 
     const cleanupAllWritten = async (): Promise<void> => {
-      const copy = writtenDests.splice(0, writtenDests.length);
-      for (const dest of copy) {
-        await closeAndRemove(dest);
+      const copy = writtenEntries.splice(0, writtenEntries.length);
+      for (const entry of copy) {
+        await closeAndRemove(entry.dest);
       }
     };
 
@@ -784,14 +1385,35 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           part.file.resume();
           continue;
         }
-        const { filePath: dest, handle } = await reserveUniquePath(targetDir, part.filename);
+        const safeName = sanitizeFilename(part.filename);
+        const classification = classifyFile(
+          safeName,
+          part.mimetype,
+          uploadSettings.inboxAutoClassify,
+        );
+        const subdirSegments = computeInboxSubdirSegments(classification.category, {
+          autoClassify: uploadSettings.inboxAutoClassify,
+          byCategory: uploadSettings.inboxSubfolderByCategory,
+          byDate: uploadSettings.inboxSubfolderByDate,
+        });
+        const destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+        const { filePath: dest, handle } = await reserveUniquePath(destDir, safeName);
         activeUploads.add(dest);
-        writtenDests.push(dest);
+        const entry: WrittenUpload = {
+          dest,
+          destDir,
+          mime: part.mimetype ?? "",
+          sha256: "",
+          classification,
+        };
+        writtenEntries.push(entry);
         const writeStream = handle.createWriteStream({ highWaterMark: 256 * 1024 });
+        const hasher = crypto.createHash("sha256");
         const idleTap = new Transform({
           highWaterMark: 256 * 1024,
           transform(chunk, _encoding, callback) {
             armIdleTimer();
+            hasher.update(chunk as Buffer);
             callback(null, chunk);
           },
         });
@@ -805,11 +1427,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             }
           });
           await handle.close().catch(() => undefined);
+          entry.sha256 = hasher.digest("hex");
         } catch (err) {
           // Hủy upload / mất kết nối giữa chừng / lỗi đĩa: đóng handle và xóa file dở.
           await closeAndRemove(dest, handle, writeStream);
-          const idx = writtenDests.indexOf(dest);
-          if (idx >= 0) writtenDests.splice(idx, 1);
+          const idx = writtenEntries.indexOf(entry);
+          if (idx >= 0) writtenEntries.splice(idx, 1);
           throw err;
         }
         if (abortController.signal.aborted || req.raw.aborted) {
@@ -843,59 +1466,77 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         throw new Error("UPLOAD_ABORTED");
       }
 
-      // Đã nhận trọn dữ liệu upload; tắt watchdog trước bước chuyển HEIC (CPU).
+      // Đã nhận trọn dữ liệu upload; tắt watchdog trước bước xác minh/chuyển HEIC (CPU).
       clearIdleTimer();
 
-      for (const dest of writtenDests) {
-        activeUploads.delete(dest);
-        const stat = await fsp.stat(dest);
-        const item: TransferItem = {
-          name: path.basename(dest),
-          size: stat.size,
-          mtime: stat.mtime.toISOString(),
-        };
-        saved.push(item);
-        broadcast(
-          kind === "camera"
-            ? { type: "camera", file: item, from: device.name }
-            : { type: "upload", file: item, from: device.name },
-          device.id,
-        );
-        // HEIC/HEIF -> JPG tự động (giữ cả gốc; lỗi thì giữ gốc + ghi conversionError).
-        if (settings.heicConvert && isHeicFilename(item.name)) {
-          const jpgName = item.name.replace(/\.(heic|heif)$/i, ".jpg");
-          const reserved = await reserveUniquePath(targetDir, jpgName);
-          await reserved.handle.close();
-          try {
-            const size = await convertHeicFileToJpeg(dest, reserved.filePath);
-            const jpgStat = await fsp.stat(reserved.filePath);
-            const jpgItem: TransferItem = {
-              name: path.basename(reserved.filePath),
-              size,
-              mtime: jpgStat.mtime.toISOString(),
-              convertedFrom: item.name,
-            };
-            saved.push(jpgItem);
-            broadcast({ type: "upload", file: jpgItem, from: device.name }, device.id);
-          } catch (err) {
-            await fsp.rm(reserved.filePath, { force: true });
-            item.conversionError = err instanceof Error ? err.message : String(err);
-            logStructuredError(
-              req.log,
-              {
-                event: "upload.heic_failed",
-                code: "HEIC_CONVERT_ERROR",
-                method: req.method,
-                path: req.url,
-                reqId: req.id,
-                reason: item.conversionError,
-              },
-              "warn",
-            );
-          }
+      const rawExpectedHeader = req.headers["x-expected-sha256"];
+      let expectedSha256Header: string | undefined;
+      if (typeof rawExpectedHeader === "string" && rawExpectedHeader.trim() !== "") {
+        if (!isValidSha256Hex(rawExpectedHeader.trim())) {
+          await cleanupAllWritten();
+          void reply.code(400).send({ ok: false, error: "Header X-Expected-Sha256 không hợp lệ" });
+          return null;
         }
+        expectedSha256Header = rawExpectedHeader.trim().toLowerCase();
       }
-      writtenDests.length = 0;
+
+      for (const entry of writtenEntries) {
+        activeUploads.delete(entry.dest);
+        const stat = await fsp.stat(entry.dest);
+        const baseName = path.basename(entry.dest);
+        const expectedForEntry = writtenEntries.length === 1 ? expectedSha256Header : undefined;
+        let checksumStatus: ChecksumStatus = "unverified";
+        if (expectedForEntry) {
+          const matched =
+            entry.sha256.length === expectedForEntry.length &&
+            crypto.timingSafeEqual(Buffer.from(entry.sha256), Buffer.from(expectedForEntry));
+          checksumStatus = matched ? "verified" : "mismatch";
+        }
+
+        if (checksumStatus === "mismatch" && expectedForEntry) {
+          const { inboxItem } = await quarantineChecksumMismatch({
+            srcPath: entry.dest,
+            originalName: baseName,
+            mime: entry.mime,
+            size: stat.size,
+            actualSha256: entry.sha256,
+            expectedSha256: expectedForEntry,
+            from: device.name,
+            source: kind,
+            exceptDeviceId: device.id,
+          });
+          writtenEntries.length = 0;
+          void reply.code(422).send({
+            ok: false,
+            error: CHECKSUM_MISMATCH_WARNING,
+            data: {
+              checksumStatus: "mismatch",
+              expectedSha256: expectedForEntry,
+              actualSha256: entry.sha256,
+              inboxItem,
+            },
+          });
+          return null;
+        }
+
+        const ingested = await ingestCommittedFile({
+          dest: entry.dest,
+          destDir: entry.destDir,
+          uploadRootDir,
+          uploadSettings,
+          mime: entry.mime,
+          sha256: entry.sha256,
+          ...(expectedForEntry ? { expectedSha256: expectedForEntry } : {}),
+          checksumStatus,
+          from: device.name,
+          source: kind,
+          exceptDeviceId: device.id,
+          allowAutoOpen: true,
+          req,
+        });
+        saved.push(...ingested.files);
+      }
+      writtenEntries.length = 0;
     } catch (err) {
       await cleanupAllWritten();
       if (timedOut) {
@@ -1006,17 +1647,55 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, data: { files: outcome.files } };
   });
 
-  app.get("/api/files", async (req, reply) => {
-    if (!requireAuth(req, reply)) return reply;
-    const names = await fsp.readdir(downloadDir).catch(() => [] as string[]);
-    const items: TransferItem[] = [];
+  async function collectFilesRecursive(
+    rootDir: string,
+    currentDir: string,
+    depth: number,
+    out: TransferItem[],
+  ): Promise<void> {
+    if (depth > 4) return;
+    const names = await fsp.readdir(currentDir).catch(() => [] as string[]);
     for (const name of names) {
-      const fullPath = path.join(downloadDir, name);
+      const fullPath = path.join(currentDir, name);
       if (activeUploads.has(fullPath)) continue;
       // lstat: không liệt kê symlink (có thể trỏ ra ngoài thư mục nhận).
       const stat = await fsp.lstat(fullPath).catch(() => null);
-      if (stat?.isFile()) items.push({ name, size: stat.size, mtime: stat.mtime.toISOString() });
+      if (!stat || stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        await collectFilesRecursive(rootDir, fullPath, depth + 1, out);
+      } else if (stat.isFile()) {
+        const relPath = toPosixRelativePath(rootDir, fullPath);
+        const meta = inbox.findByRelativePath(relPath);
+        const cls = classifyFile(name, meta?.mime, settings.inboxAutoClassify);
+        out.push({
+          name,
+          size: stat.size,
+          mtime: stat.mtime.toISOString(),
+          relativePath: relPath,
+          ...(meta ? { inboxId: meta.id } : {}),
+          category: meta?.category ?? cls.category,
+          categoryLabel: meta?.categoryLabel ?? cls.categoryLabel,
+          ...(meta?.sha256 ? { sha256: meta.sha256 } : {}),
+          ...(meta?.expectedSha256 ? { expectedSha256: meta.expectedSha256 } : {}),
+          ...(meta?.checksumStatus ? { checksumStatus: meta.checksumStatus } : {}),
+          ...(meta?.targetDeviceId ? { targetDeviceId: meta.targetDeviceId } : {}),
+          ...(meta?.targetDeviceName ? { targetDeviceName: meta.targetDeviceName } : {}),
+          ...(meta?.isDuplicate ? { isDuplicate: true, duplicateOf: meta.duplicateOf } : {}),
+          ...(meta?.dangerous || cls.dangerous
+            ? { dangerous: true, warning: meta?.warning ?? cls.warning }
+            : {}),
+          ...(meta?.convertedFrom ? { convertedFrom: meta.convertedFrom } : {}),
+          ...(meta?.heicStatus ? { heicStatus: meta.heicStatus } : {}),
+          ...(meta?.conversionError ? { conversionError: meta.conversionError } : {}),
+        });
+      }
     }
+  }
+
+  app.get("/api/files", async (req, reply) => {
+    if (!requireAuth(req, reply)) return reply;
+    const items: TransferItem[] = [];
+    await collectFilesRecursive(downloadDir, downloadDir, 0, items);
     items.sort((a, b) => b.mtime.localeCompare(a.mtime));
     return { ok: true, data: items };
   });
@@ -1038,6 +1717,88 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     reply.raw.once("close", onClose);
     stream.once("close", () => reply.raw.off("close", onClose));
     return reply.send(stream);
+  }
+
+  async function serveValidatedFile(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    filePath: string,
+    downloadName: string,
+  ): Promise<FastifyReply> {
+    if (activeUploads.has(filePath)) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file" });
+    }
+    const stat = await fsp.lstat(filePath).catch(() => null);
+    if (!stat?.isFile()) return reply.code(404).send({ ok: false, error: "Không thấy file" });
+    const [realDir, realFile] = await Promise.all([
+      fsp.realpath(downloadDir).catch(() => downloadDir),
+      fsp.realpath(filePath).catch(() => filePath),
+    ]);
+    if (!isPathInside(realDir, realFile)) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file" });
+    }
+    const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+    const lastModified = stat.mtime.toUTCString();
+    const range = req.headers.range;
+    const ifRangeRaw = req.headers["if-range"];
+    const ifRange = typeof ifRangeRaw === "string" ? ifRangeRaw.trim() : "";
+    // RFC 9110 §13.1.5: chỉ nối tiếp 206 khi If-Range khớp mạnh với ETag hoặc Last-Modified hiện tại.
+    const rangeAllowed = !ifRange || ifRange === etag || ifRange === lastModified;
+
+    void reply.header(
+      "Content-Disposition",
+      `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+    );
+    void reply.header("X-Content-Type-Options", "nosniff");
+    void reply.header("Accept-Ranges", "bytes");
+    void reply.header("ETag", etag);
+    void reply.header("Last-Modified", lastModified);
+    void reply.header("Cache-Control", "private, no-cache");
+    const relForMeta = (() => {
+      try {
+        return toPosixRelativePath(downloadDir, filePath);
+      } catch {
+        return null;
+      }
+    })();
+    const fileMeta = relForMeta ? inbox.findByRelativePath(relForMeta) : null;
+    if (fileMeta?.sha256) {
+      void reply.header("X-AirBridge-SHA256", fileMeta.sha256);
+    }
+    if (fileMeta?.checksumStatus) {
+      void reply.header("X-AirBridge-Checksum-Status", fileMeta.checksumStatus);
+    }
+
+    if (range && rangeAllowed) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      // Range sai định dạng/nhiều đoạn: bỏ qua, trả toàn bộ file (RFC 9110).
+      if (match && (match[1] || match[2])) {
+        const rawStart = match[1] ? Number(match[1]) : null;
+        const rawEnd = match[2] ? Number(match[2]) : null;
+        if (
+          (rawStart !== null && !Number.isSafeInteger(rawStart)) ||
+          (rawEnd !== null && !Number.isSafeInteger(rawEnd))
+        ) {
+          void reply.header("Content-Range", `bytes */${stat.size}`);
+          return reply.code(416).send({ ok: false, error: "Range ngoài file" });
+        }
+        const start = rawStart !== null ? rawStart : Math.max(0, stat.size - (rawEnd ?? 0));
+        const end =
+          rawStart !== null && rawEnd !== null ? Math.min(rawEnd, stat.size - 1) : stat.size - 1;
+        if (start > end || start >= stat.size || (rawStart === null && rawEnd === 0)) {
+          void reply.header("Content-Range", `bytes */${stat.size}`);
+          return reply.code(416).send({ ok: false, error: "Range ngoài file" });
+        }
+        void reply.code(206);
+        void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
+        void reply.header("Content-Length", String(end - start + 1));
+        if (req.method === "HEAD") return reply.send(null);
+        return sendDownloadStream(reply, filePath, { start, end });
+      }
+    }
+    void reply.header("Content-Length", String(stat.size));
+    if (req.method === "HEAD") return reply.send(null);
+    return sendDownloadStream(reply, filePath);
   }
 
   app.route<{ Params: { filename: string } }>({
@@ -1062,69 +1823,55 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       if (!isPathInside(downloadDir, filePath)) {
         return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
       }
-      if (activeUploads.has(filePath)) {
-        return reply.code(404).send({ ok: false, error: "Không thấy file" });
-      }
-      // lstat + realpath: symlink trong thư mục nhận không được trỏ ra ngoài.
-      const stat = await fsp.lstat(filePath).catch(() => null);
-      if (!stat?.isFile()) return reply.code(404).send({ ok: false, error: "Không thấy file" });
-      const [realDir, realFile] = await Promise.all([
-        fsp.realpath(downloadDir).catch(() => downloadDir),
-        fsp.realpath(filePath).catch(() => filePath),
-      ]);
-      if (!isPathInside(realDir, realFile)) {
-        return reply.code(404).send({ ok: false, error: "Không thấy file" });
-      }
-      const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
-      const lastModified = stat.mtime.toUTCString();
-      const range = req.headers.range;
-      const ifRangeRaw = req.headers["if-range"];
-      const ifRange = typeof ifRangeRaw === "string" ? ifRangeRaw.trim() : "";
-      // RFC 9110 §13.1.5: chỉ nối tiếp 206 khi If-Range khớp mạnh với ETag hoặc Last-Modified hiện tại.
-      const rangeAllowed = !ifRange || ifRange === etag || ifRange === lastModified;
-
-      void reply.header(
-        "Content-Disposition",
-        `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
-      );
-      void reply.header("X-Content-Type-Options", "nosniff");
-      void reply.header("Accept-Ranges", "bytes");
-      void reply.header("ETag", etag);
-      void reply.header("Last-Modified", lastModified);
-      void reply.header("Cache-Control", "private, no-cache");
-
-      if (range && rangeAllowed) {
-        const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-        // Range sai định dạng/nhiều đoạn: bỏ qua, trả toàn bộ file (RFC 9110).
-        if (match && (match[1] || match[2])) {
-          const rawStart = match[1] ? Number(match[1]) : null;
-          const rawEnd = match[2] ? Number(match[2]) : null;
-          if (
-            (rawStart !== null && !Number.isSafeInteger(rawStart)) ||
-            (rawEnd !== null && !Number.isSafeInteger(rawEnd))
-          ) {
-            void reply.header("Content-Range", `bytes */${stat.size}`);
-            return reply.code(416).send({ ok: false, error: "Range ngoài file" });
-          }
-          const start = rawStart !== null ? rawStart : Math.max(0, stat.size - (rawEnd ?? 0));
-          const end =
-            rawStart !== null && rawEnd !== null ? Math.min(rawEnd, stat.size - 1) : stat.size - 1;
-          if (start > end || start >= stat.size || (rawStart === null && rawEnd === 0)) {
-            void reply.header("Content-Range", `bytes */${stat.size}`);
-            return reply.code(416).send({ ok: false, error: "Range ngoài file" });
-          }
-          void reply.code(206);
-          void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
-          void reply.header("Content-Length", String(end - start + 1));
-          if (req.method === "HEAD") return reply.send(null);
-          return sendDownloadStream(reply, filePath, { start, end });
-        }
-      }
-      void reply.header("Content-Length", String(stat.size));
-      if (req.method === "HEAD") return reply.send(null);
-      return sendDownloadStream(reply, filePath);
+      return serveValidatedFile(req, reply, filePath, safe);
     },
   });
+
+  async function recordTextOrLinkToInbox(
+    rawText: string,
+    from: string,
+    source: InboxItemSource,
+    options: { allowAutoOpen: boolean; exceptDeviceId?: string },
+  ): Promise<InboxItem> {
+    const clipped = rawText.slice(0, MAX_INBOX_TEXT_CHARS);
+    const trimmed = clipped.trim();
+    const parsedUrl = parseHttpUrl(trimmed);
+    const blockedScheme = !parsedUrl && hasBlockedUrlScheme(trimmed);
+
+    const firstLine = trimmed.split(/\r?\n/)[0] ?? trimmed;
+    const title = firstLine.length > 120 ? `${firstLine.slice(0, 120)}…` : firstLine || "Văn bản";
+
+    let autoOpened = false;
+    if (parsedUrl && options.allowAutoOpen && settings.inboxAutoOpenLinks) {
+      const urlStr = parsedUrl.toString();
+      const opened = await adapter.openUrl(urlStr);
+      if (opened.ok) {
+        autoOpened = true;
+      } else {
+        broadcastToDesktop({ type: "open-link", url: urlStr, from });
+        autoOpened = true;
+      }
+    }
+
+    const item: InboxItem = {
+      id: crypto.randomUUID(),
+      kind: parsedUrl ? "link" : "text",
+      title: parsedUrl ? parsedUrl.toString() : title,
+      at: new Date().toISOString(),
+      from,
+      source,
+      text: clipped,
+      ...(parsedUrl ? { url: parsedUrl.toString(), linkSafety: "safe" as const } : {}),
+      ...(blockedScheme
+        ? { linkSafety: "blocked" as const, warning: BLOCKED_LINK_WARNING }
+        : {}),
+      ...(autoOpened ? { autoOpened: true } : {}),
+    };
+    inbox.add(item);
+    await saveInbox();
+    broadcast({ type: "inbox", item }, options.exceptDeviceId);
+    return item;
+  }
 
   async function pushClipboard(
     text: string,
@@ -1141,6 +1888,12 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       const written = await adapter.writeClipboard(item.text);
       system = written.ok;
       if (written.ok) clipboard.markWrittenToSystem(item.text);
+      if (source !== "system") {
+        await recordTextOrLinkToInbox(item.text, from, source === "shortcut" ? "shortcut" : "clipboard", {
+          allowAutoOpen: source !== "desktop",
+          ...(exceptDeviceId ? { exceptDeviceId } : {}),
+        });
+      }
     }
     return { item, deduped, system };
   }
@@ -1278,17 +2031,249 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (!device) return reply;
     const result = await openLink(req.body?.url, device.name, reply);
     if (!result) return reply;
+    const inboxItem: InboxItem = {
+      id: crypto.randomUUID(),
+      kind: "link",
+      title: result.url,
+      at: new Date().toISOString(),
+      from: device.name,
+      source: "open-link",
+      text: result.url,
+      url: result.url,
+      linkSafety: "safe",
+      autoOpened: true,
+    };
+    inbox.add(inboxItem);
+    await saveInbox();
+    // Chỉ gửi sang desktop (không dội ngược về thiết bị gọi hay thiết bị khác).
+    broadcastToDesktop({ type: "inbox", item: inboxItem });
     return {
       ok: true,
       data: {
         url: result.url,
         openedVia: result.openedVia,
+        inboxId: inboxItem.id,
         note:
           result.openedVia === "system"
             ? "Đã mở trên máy tính"
             : "Đã gửi tới trang desktop để mở",
       },
     };
+  });
+
+  // ---- Hộp thư PC thông minh (Smart PC Inbox) ----
+  app.get<{ Querystring: { filter?: string; q?: string } }>("/api/inbox", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const items = inbox.query({
+      ...(typeof req.query?.filter === "string" ? { filter: req.query.filter } : {}),
+      ...(typeof req.query?.q === "string" ? { q: req.query.q } : {}),
+    });
+    return {
+      ok: true,
+      data: {
+        items,
+        total: inbox.list().length,
+        capabilities: getPlatformCapabilities(adapter),
+        settings,
+      },
+    };
+  });
+
+  app.post<{ Body: { text?: string; url?: string } }>("/api/inbox/text", async (req, reply) => {
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
+    const from = caller.device?.name ?? "Máy tính";
+    const exceptDeviceId = caller.device ? caller.device.id : "__desktop__";
+    const body = req.body ?? {};
+
+    if ("url" in body && body.url !== undefined) {
+      const parsed = parseHttpUrl(body.url);
+      if (!parsed) {
+        return reply.code(400).send({ ok: false, error: "Chỉ chấp nhận link http/https hợp lệ" });
+      }
+      const item = await recordTextOrLinkToInbox(parsed.toString(), from, "inbox", {
+        allowAutoOpen: Boolean(caller.device),
+        exceptDeviceId,
+      });
+      return { ok: true, data: item };
+    }
+
+    if (typeof body.text !== "string" || body.text.trim().length === 0) {
+      return reply.code(400).send({ ok: false, error: "Thiếu nội dung văn bản hoặc liên kết" });
+    }
+    if (body.text.length > MAX_INBOX_TEXT_CHARS) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: `Văn bản vượt quá giới hạn ${MAX_INBOX_TEXT_CHARS} ký tự` });
+    }
+    const item = await recordTextOrLinkToInbox(body.text, from, "inbox", {
+      allowAutoOpen: Boolean(caller.device),
+      exceptDeviceId,
+    });
+    return { ok: true, data: item };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/inbox/:id/save-text", async (req, reply) => {
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
+    const item = inbox.get(req.params.id);
+    if (!item) return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
+    if ((item.kind !== "text" && item.kind !== "link") || typeof item.text !== "string") {
+      return reply.code(400).send({ ok: false, error: "Chỉ lưu được mục văn bản hoặc liên kết thành file .txt" });
+    }
+
+    const textDir = await ensureSafeSubdir(downloadDir, [TEXT_SAVE_FOLDER]);
+    const now = new Date();
+    const stamp = [
+      String(now.getFullYear()),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+      "-",
+      String(now.getHours()).padStart(2, "0"),
+      String(now.getMinutes()).padStart(2, "0"),
+      String(now.getSeconds()).padStart(2, "0"),
+    ].join("");
+    const { filePath, handle } = await reserveUniquePath(textDir, `van-ban-${stamp}.txt`);
+    try {
+      await handle.writeFile(item.text, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+
+    const stat = await fsp.stat(filePath);
+    const relPath = toPosixRelativePath(downloadDir, filePath);
+    const sha256 = crypto.createHash("sha256").update(item.text, "utf8").digest("hex");
+    const updated = inbox.update(item.id, { savedFilePath: relPath }) ?? item;
+    await saveInbox();
+    const exceptDeviceId = caller.device ? caller.device.id : "__desktop__";
+    broadcast({ type: "inbox", item: updated }, exceptDeviceId);
+
+    return {
+      ok: true,
+      data: {
+        item: updated,
+        file: {
+          name: path.basename(filePath),
+          relativePath: relPath,
+          size: stat.size,
+          mtime: stat.mtime.toISOString(),
+          sha256,
+        },
+      },
+    };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/inbox/:id/open", async (req, reply) => {
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
+    const item = inbox.get(req.params.id);
+    if (!item) return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
+
+    if (item.kind === "link" || item.linkSafety === "blocked") {
+      if (item.linkSafety === "blocked" || !item.url || !parseHttpUrl(item.url)) {
+        return reply.code(400).send({ ok: false, error: "Chỉ mở được liên kết http/https hợp lệ" });
+      }
+      const result = await openLink(item.url, caller.device?.name ?? "Máy tính", reply);
+      if (!result) return reply;
+      return { ok: true, data: { opened: "link", url: result.url, openedVia: result.openedVia } };
+    }
+
+    const relPath = item.kind === "file" ? item.relativePath : item.savedFilePath;
+    if (!relPath) {
+      return reply.code(400).send({ ok: false, error: "Mục này chưa có file trên PC để mở" });
+    }
+    if (item.dangerous || isDangerousFilename(item.title) || isDangerousFilename(relPath)) {
+      return reply.code(403).send({
+        ok: false,
+        error: "Không mở trực tiếp file thực thi/script vì an toàn. Hãy mở thư mục để tự kiểm tra.",
+      });
+    }
+    const resolved = await resolveSafeRelativeFile(downloadDir, relPath);
+    if (!resolved) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file hợp lệ trong thư mục AirBridge" });
+    }
+    const opened = await adapter.openFile(resolved.filePath);
+    if (!opened.ok) {
+      if (!opened.unsupported) {
+        logStructuredError(
+          req.log,
+          {
+            event: "adapter.failed",
+            code: "OPEN_FILE_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: opened.error,
+          },
+          "error",
+        );
+      }
+      return reply.code(opened.unsupported ? 501 : 500).send({
+        ok: false,
+        error: opened.error ?? "Không mở được file trên PC",
+        unsupported: Boolean(opened.unsupported),
+      });
+    }
+    return { ok: true, data: { opened: "file", relativePath: relPath } };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/inbox/:id/open-folder", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const item = inbox.get(req.params.id);
+    if (!item) return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
+    const relPath = item.kind === "file" ? item.relativePath : item.savedFilePath;
+    if (!relPath) {
+      return reply.code(400).send({ ok: false, error: "Mục này chưa có file trên PC để mở thư mục" });
+    }
+    const resolved = await resolveSafeRelativeFile(downloadDir, relPath);
+    if (!resolved) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file hợp lệ trong thư mục AirBridge" });
+    }
+    const opened = await adapter.openFolder(resolved.dirPath);
+    if (!opened.ok) {
+      if (!opened.unsupported) {
+        logStructuredError(
+          req.log,
+          {
+            event: "adapter.failed",
+            code: "OPEN_FOLDER_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: opened.error,
+          },
+          "error",
+        );
+      }
+      return reply.code(opened.unsupported ? 501 : 500).send({
+        ok: false,
+        error: opened.error ?? "Không mở được thư mục trên PC",
+        unsupported: Boolean(opened.unsupported),
+      });
+    }
+    return { ok: true, data: { dir: resolved.dirPath, relativePath: relPath } };
+  });
+
+  app.route<{ Params: { id: string } }>({
+    method: ["GET", "HEAD"],
+    url: "/api/inbox/:id/download",
+    handler: async (req, reply) => {
+      if (!requireAuthOrLocalhost(req, reply)) return reply;
+      const item = inbox.get(req.params.id);
+      if (!item) return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
+      const relPath = item.kind === "file" ? item.relativePath : item.savedFilePath;
+      if (!relPath) {
+        return reply.code(404).send({ ok: false, error: "Mục này không có file để tải" });
+      }
+      const resolved = await resolveSafeRelativeFile(downloadDir, relPath);
+      if (!resolved) {
+        return reply.code(404).send({ ok: false, error: "Không thấy file" });
+      }
+      return serveValidatedFile(req, reply, resolved.filePath, resolved.baseName);
+    },
   });
 
   // Instant Camera-to-PC: chụp trên iPhone gửi thẳng lên PC.
@@ -1312,6 +2297,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       data: {
         settings,
         effectiveDownloadDir: downloadDir,
+        capabilities: getPlatformCapabilities(adapter),
         version: AIRBRIDGE_VERSION,
         platform: adapter.platform,
         serverName: os.hostname(),
@@ -1337,7 +2323,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     downloadDir = nextDir;
     await saveSettings();
     broadcast({ type: "settings", settings });
-    return { ok: true, data: { settings, effectiveDownloadDir: downloadDir } };
+    return {
+      ok: true,
+      data: {
+        settings,
+        effectiveDownloadDir: downloadDir,
+        capabilities: getPlatformCapabilities(adapter),
+      },
+    };
   });
 
   app.post("/api/open-folder", async (req, reply) => {
@@ -1368,20 +2361,65 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, data: { dir: downloadDir } };
   });
 
-  // ---- Remote mini: âm lượng/media/khóa máy, công tắc quyền mặc định TẮT ----
-  app.post<{ Body: { action?: string } }>("/api/remote", async (req, reply) => {
+  // ---- Điều khiển PC từ xa: allowlist cứng + rate limit riêng + audit log tối thiểu ----
+  app.post<{ Body: unknown }>("/api/remote", async (req, reply) => {
     const device = requireAuth(req, reply);
     if (!device) return reply;
-    const action = req.body?.action;
-    if (!action || !REMOTE_ACTIONS.includes(action as RemoteAction)) {
-      return reply.code(400).send({ ok: false, error: "Hành động điều khiển không hợp lệ" });
+    const parsed = parseRemoteCommand(req.body);
+    if (!parsed.ok) {
+      return reply.code(400).send({ ok: false, error: parsed.error });
     }
     if (!settings.remoteEnabled) {
       return reply
         .code(403)
         .send({ ok: false, error: "Điều khiển từ xa đang tắt. Bật trong Cài đặt trên PC." });
     }
-    const result = await adapter.remote(action as RemoteAction);
+    const decision = remoteRateLimiter.check(device.id, parsed.command.action);
+    if (!decision.allowed) {
+      const retrySec = Math.max(1, Math.ceil(decision.retryAfterMs / 1000));
+      void reply.header("Retry-After", String(retrySec));
+      logStructuredError(
+        req.log,
+        {
+          event: "remote.rate_limited",
+          code: "REMOTE_RATE_LIMITED",
+          statusCode: 429,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+          reason: `device=${device.id} action=${parsed.command.action}`,
+        },
+        "warn",
+      );
+      return reply
+        .code(429)
+        .send({ ok: false, error: "Thao tác điều khiển quá nhanh, vui lòng thử lại sau giây lát" });
+    }
+
+    const result = await adapter.remote(parsed.command);
+    const at = new Date().toISOString();
+    // Audit log tối thiểu: CHỈ ghi thời gian, thiết bị, loại action; tuyệt đối KHÔNG log nội dung chữ gõ.
+    remoteAudit.record({
+      at,
+      deviceId: device.id,
+      deviceName: device.name,
+      action: parsed.command.action,
+      ok: result.ok,
+      ...(result.simulated ? { simulated: true } : {}),
+    });
+    req.log.info(
+      {
+        auditEvent: "remote.action",
+        at,
+        deviceId: device.id,
+        deviceName: device.name,
+        action: parsed.command.action,
+        ok: result.ok,
+        ...(result.simulated ? { simulated: true } : {}),
+      },
+      "remote.action",
+    );
+
     if (!result.ok) {
       if (!result.unsupported) {
         logStructuredError(
@@ -1402,7 +2440,20 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         .code(result.unsupported ? 501 : 500)
         .send({ ok: false, error: result.error ?? "Điều khiển thất bại", unsupported: Boolean(result.unsupported) });
     }
-    return { ok: true, data: { action } };
+    return {
+      ok: true,
+      data: {
+        action: parsed.command.action,
+        ...(result.simulated ? { simulated: true, note: result.note } : {}),
+      },
+    };
+  });
+
+  app.get("/api/remote/audit", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ xem nhật ký điều khiển từ máy chủ" });
+    }
+    return { ok: true, data: { entries: remoteAudit.list() } };
   });
 
   // ---- API cho iOS Shortcuts: Bearer token, JSON gọn (không bọc data) ----
@@ -1448,6 +2499,21 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (!device) return reply;
     const result = await openLink(req.body?.url, device.name, reply);
     if (!result) return reply;
+    const inboxItem: InboxItem = {
+      id: crypto.randomUUID(),
+      kind: "link",
+      title: result.url,
+      at: new Date().toISOString(),
+      from: device.name,
+      source: "shortcut",
+      text: result.url,
+      url: result.url,
+      linkSafety: "safe",
+      autoOpened: true,
+    };
+    inbox.add(inboxItem);
+    await saveInbox();
+    broadcastToDesktop({ type: "inbox", item: inboxItem });
     return { ok: true, url: result.url, openedVia: result.openedVia };
   });
 
@@ -1458,6 +2524,1178 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (!outcome) return reply;
     const first = outcome.files[0];
     return { ok: true, file: first?.name ?? "", size: first?.size ?? 0, files: outcome.files };
+  });
+
+  // ---- Upload theo đoạn nối tiếp + xác minh SHA-256 cuối file ----
+  app.post<{
+    Body: {
+      filename?: string;
+      size?: number;
+      mime?: string;
+      chunkSize?: number;
+      expectedSha256?: string;
+      kind?: "upload" | "camera";
+    };
+  }>("/api/uploads/init", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const body = req.body ?? {};
+    if (typeof body.filename !== "string" || hasPathTraversalChars(body.filename)) {
+      return reply.code(400).send({ ok: false, error: "Tên file không hợp lệ" });
+    }
+    if (
+      typeof body.size !== "number" ||
+      !Number.isSafeInteger(body.size) ||
+      body.size < 0 ||
+      body.size > RESUMABLE_MAX_FILE_BYTES
+    ) {
+      return reply.code(400).send({ ok: false, error: "Kích thước file không hợp lệ (tối đa 4 GB)" });
+    }
+    if (body.expectedSha256 !== undefined && body.expectedSha256 !== "" && !isValidSha256Hex(body.expectedSha256)) {
+      return reply.code(400).send({ ok: false, error: "Mã SHA-256 kỳ vọng không hợp lệ" });
+    }
+    const safeName = sanitizeFilename(body.filename);
+    const created = await resumableUploads.init({
+      deviceId: device.id,
+      deviceName: device.name,
+      filename: safeName,
+      size: body.size,
+      ...(typeof body.mime === "string" ? { mime: body.mime.slice(0, 128) } : {}),
+      ...(typeof body.chunkSize === "number" ? { chunkSize: body.chunkSize } : {}),
+      ...(typeof body.expectedSha256 === "string" && body.expectedSha256
+        ? { expectedSha256: body.expectedSha256 }
+        : {}),
+      kind: body.kind === "camera" ? "camera" : "upload",
+    });
+    return { ok: true, data: created };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/uploads/:id", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const res = await resumableUploads.getStatus(req.params.id, device.id);
+    if (!res.ok) return reply.code(res.status).send({ ok: false, error: res.error });
+    return { ok: true, data: res.data };
+  });
+
+  app.put<{ Params: { id: string }; Querystring: { offset?: string } }>(
+    "/api/uploads/:id/chunk",
+    async (req, reply) => {
+      const device = requireAuth(req, reply);
+      if (!device) return reply;
+      const rawOffset = req.headers["x-chunk-offset"] ?? req.query?.offset;
+      const offsetStr = Array.isArray(rawOffset) ? rawOffset[0] : rawOffset;
+      const offset = typeof offsetStr === "string" && /^\d+$/.test(offsetStr) ? Number(offsetStr) : NaN;
+      if (!Number.isSafeInteger(offset)) {
+        return reply.code(400).send({ ok: false, error: "Thiếu hoặc sai vị trí X-Chunk-Offset" });
+      }
+      const stream = req.body as Readable | undefined;
+      if (!stream || typeof stream.pipe !== "function") {
+        return reply
+          .code(415)
+          .send({ ok: false, error: "Đoạn chunk phải gửi với Content-Type: application/octet-stream" });
+      }
+      const abortController = new AbortController();
+      const onAbort = (): void => {
+        if (!abortController.signal.aborted) abortController.abort(new Error("CHUNK_ABORTED"));
+      };
+      req.raw.on("aborted", onAbort);
+      try {
+        const result = await resumableUploads.appendChunk(
+          req.params.id,
+          device.id,
+          offset,
+          stream,
+          abortController.signal,
+        );
+        if (!result.ok) {
+          return reply
+            .code(result.status)
+            .send({
+              ok: false,
+              error: result.error,
+              ...(result.offset !== undefined ? { data: { offset: result.offset } } : {}),
+            });
+        }
+        return {
+          ok: true,
+          data: {
+            uploadId: req.params.id,
+            offset: result.offset,
+            received: result.received,
+            remaining: result.remaining,
+          },
+        };
+      } catch (err) {
+        if (abortController.signal.aborted || req.raw.aborted) {
+          if (!reply.sent && !req.raw.destroyed) {
+            return reply.code(499).send({ ok: false, error: "Đoạn gửi bị ngắt giữa chừng — có thể nối tiếp" });
+          }
+          return reply;
+        }
+        logStructuredError(
+          req.log,
+          {
+            event: "resumable.chunk_failed",
+            code: "CHUNK_WRITE_ERROR",
+            statusCode: 500,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: err instanceof Error ? err.message : String(err),
+          },
+          "error",
+        );
+        return reply.code(500).send({ ok: false, error: "Không ghi được đoạn dữ liệu lên PC" });
+      } finally {
+        req.raw.off("aborted", onAbort);
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body?: { expectedSha256?: string } }>(
+    "/api/uploads/:id/complete",
+    async (req, reply) => {
+      const device = requireAuth(req, reply);
+      if (!device) return reply;
+      const expected = typeof req.body?.expectedSha256 === "string" ? req.body.expectedSha256.trim() : undefined;
+      const verified = await resumableUploads.verifyAndExtract(req.params.id, device.id, expected);
+      if (!verified.ok) {
+        return reply.code(verified.status).send({
+          ok: false,
+          error: verified.error,
+          ...(verified.offset !== undefined ? { data: { offset: verified.offset } } : {}),
+        });
+      }
+
+      const { record, partPath, actualSha256, expectedSha256, checksumStatus } = verified;
+      if (checksumStatus === "mismatch" && expectedSha256) {
+        const { inboxItem } = await quarantineChecksumMismatch({
+          srcPath: partPath,
+          originalName: record.filename,
+          mime: record.mime,
+          size: record.size,
+          actualSha256,
+          expectedSha256,
+          from: device.name,
+          source: record.kind,
+          exceptDeviceId: device.id,
+        });
+        await resumableUploads.cleanupMetadataOnly(record.id);
+        return reply.code(422).send({
+          ok: false,
+          error: CHECKSUM_MISMATCH_WARNING,
+          data: {
+            checksumStatus: "mismatch",
+            expectedSha256,
+            actualSha256,
+            inboxItem,
+          },
+        });
+      }
+
+      const uploadRootDir = downloadDir;
+      const uploadSettings = { ...settings };
+      const cls = classifyFile(record.filename, record.mime, uploadSettings.inboxAutoClassify);
+      const subdirSegments = computeInboxSubdirSegments(cls.category, {
+        autoClassify: uploadSettings.inboxAutoClassify,
+        byCategory: uploadSettings.inboxSubfolderByCategory,
+        byDate: uploadSettings.inboxSubfolderByDate,
+      });
+      const destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+      const { filePath: dest, handle } = await reserveUniquePath(destDir, record.filename);
+      await moveFileToReserved(partPath, dest, handle);
+      await resumableUploads.cleanupMetadataOnly(record.id);
+
+      const ingested = await ingestCommittedFile({
+        dest,
+        destDir,
+        uploadRootDir,
+        uploadSettings,
+        mime: record.mime,
+        sha256: actualSha256,
+        ...(expectedSha256 ? { expectedSha256 } : {}),
+        checksumStatus,
+        from: device.name,
+        source: record.kind,
+        exceptDeviceId: device.id,
+        allowAutoOpen: true,
+        req,
+      });
+      return {
+        ok: true,
+        data: {
+          files: ingested.files,
+          sha256: actualSha256,
+          checksumStatus,
+        },
+      };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/uploads/:id", async (req, reply) => {
+    const device = requireAuth(req, reply);
+    if (!device) return reply;
+    const res = await resumableUploads.cancel(req.params.id, device.id);
+    if (!res.ok) return reply.code(res.status).send({ ok: false, error: res.error });
+    return { ok: true, data: { cancelled: req.params.id } };
+  });
+
+  // ---- QR Khách gửi file (Owner quản lý + Khách chỉ gửi vào Hộp thư / khu cách ly) ----
+  app.post<{
+    Body?: {
+      label?: string;
+      ttlMinutes?: number;
+      maxFileMb?: number;
+      maxTotalMb?: number;
+      maxFiles?: number;
+      requireApproval?: boolean;
+    };
+  }>("/api/guest/sessions", async (req, reply) => {
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
+    const body = req.body ?? {};
+    const createdBy = caller.device?.name ?? "Máy tính";
+    const { session, token } = guestSessions.create({
+      label: body.label,
+      ttlMinutes: body.ttlMinutes,
+      maxFileMb: body.maxFileMb,
+      maxTotalMb: body.maxTotalMb,
+      maxFiles: body.maxFiles,
+      requireApproval: body.requireApproval,
+      createdBy,
+      settings,
+    });
+    await saveGuestSessions();
+    const scheme = options.https ? "https" : "http";
+    const guestUrl = `${scheme}://${lanIp()}:${port}/guest?token=${token}`;
+    const qrDataUrl = await QRCode.toDataURL(guestUrl, { width: 320, margin: 1 });
+    broadcast({ type: "guest-session", sessionId: session.id, action: "created" });
+    return {
+      ok: true,
+      data: {
+        session: toPublicGuestSession(session),
+        token,
+        guestUrl,
+        qrDataUrl,
+      },
+    };
+  });
+
+  app.get("/api/guest/sessions", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    return {
+      ok: true,
+      data: {
+        sessions: guestSessions.listPublic(),
+        pending: guestPending.listPublic(),
+        settings,
+      },
+    };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/guest/sessions/:id", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const revoked = guestSessions.revoke(req.params.id);
+    if (!revoked) {
+      return reply.code(404).send({ ok: false, error: "Không thấy phiên khách" });
+    }
+    await saveGuestSessions();
+    broadcast({ type: "guest-session", sessionId: revoked.id, action: "revoked" });
+    return { ok: true, data: { session: toPublicGuestSession(revoked) } };
+  });
+
+  app.get("/api/guest/pending", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    return { ok: true, data: { items: guestPending.listPublic() } };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/guest/pending/:id/approve", async (req, reply) => {
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
+    const pendingItem = guestPending.get(req.params.id);
+    if (!pendingItem) {
+      return reply.code(404).send({ ok: false, error: "Không thấy mục chờ duyệt" });
+    }
+    const exceptDeviceId = caller.device ? caller.device.id : "__desktop__";
+    const fromLabel = `Khách · ${pendingItem.sessionLabel}`;
+
+    if (pendingItem.kind === "text" || pendingItem.kind === "link") {
+      guestPending.remove(pendingItem.id);
+      await saveGuestPending();
+      const textContent = pendingItem.text ?? pendingItem.url ?? pendingItem.title;
+      // File/link từ khách TUYỆT ĐỐI không tự mở ngay cả khi chủ PC bật inboxAutoOpenLinks.
+      const inboxItem = await recordTextOrLinkToInbox(textContent, fromLabel, "guest", {
+        allowAutoOpen: false,
+        exceptDeviceId,
+      });
+      inbox.update(inboxItem.id, { guestSessionId: pendingItem.sessionId });
+      await saveInbox();
+      broadcast({ type: "guest-pending", action: "approved", id: pendingItem.id });
+      return { ok: true, data: { item: inbox.get(inboxItem.id) ?? inboxItem } };
+    }
+
+    if (!pendingItem.quarantineRelPath) {
+      return reply.code(404).send({ ok: false, error: "Không thấy file trong khu cách ly" });
+    }
+    const resolved = await resolveSafeRelativeFile(guestQuarantineDir, pendingItem.quarantineRelPath);
+    if (!resolved) {
+      return reply.code(404).send({ ok: false, error: "File cách ly không còn tồn tại hoặc không hợp lệ" });
+    }
+
+    const uploadRootDir = downloadDir;
+    const uploadSettings = { ...settings };
+    const cls = classifyFile(pendingItem.title, pendingItem.mime, uploadSettings.inboxAutoClassify);
+    const subdirSegments = computeInboxSubdirSegments(cls.category, {
+      autoClassify: uploadSettings.inboxAutoClassify,
+      byCategory: uploadSettings.inboxSubfolderByCategory,
+      byDate: uploadSettings.inboxSubfolderByDate,
+    });
+    const destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+    const { filePath: dest, handle } = await reserveUniquePath(destDir, pendingItem.title);
+    await moveFileToReserved(resolved.filePath, dest, handle);
+
+    const sha256 = pendingItem.sha256 ?? (await hashFileStreaming(dest));
+    const ingested = await ingestCommittedFile({
+      dest,
+      destDir,
+      uploadRootDir,
+      uploadSettings,
+      mime: pendingItem.mime ?? "",
+      sha256,
+      ...(pendingItem.expectedSha256 ? { expectedSha256: pendingItem.expectedSha256 } : {}),
+      checksumStatus: pendingItem.checksumStatus ?? "unverified",
+      from: fromLabel,
+      source: "guest",
+      exceptDeviceId,
+      allowAutoOpen: false, // File từ khách KHÔNG BAO GIỜ tự mở/chạy
+      guestSessionId: pendingItem.sessionId,
+      req,
+    });
+
+    guestPending.remove(pendingItem.id);
+    await saveGuestPending();
+    broadcast({ type: "guest-pending", action: "approved", id: pendingItem.id });
+    return {
+      ok: true,
+      data: {
+        files: ingested.files,
+        item: ingested.inboxItems[0],
+      },
+    };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/guest/pending/:id/reject", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const pendingItem = guestPending.remove(req.params.id);
+    if (!pendingItem) {
+      return reply.code(404).send({ ok: false, error: "Không thấy mục chờ duyệt" });
+    }
+    if (pendingItem.quarantineRelPath) {
+      const resolved = await resolveSafeRelativeFile(guestQuarantineDir, pendingItem.quarantineRelPath);
+      if (resolved) {
+        await fsp.rm(resolved.filePath, { force: true }).catch(() => undefined);
+      }
+    }
+    await saveGuestPending();
+    broadcast({ type: "guest-pending", action: "rejected", id: pendingItem.id });
+    return { ok: true, data: { rejected: pendingItem.id } };
+  });
+
+  // ---- API công khai CHỈ dành cho khách (phạm vi tối thiểu: info + gửi file/chữ) ----
+  app.get("/api/guest/public/info", async (req, reply) => {
+    const session = requireActiveGuest(req, reply, "info");
+    if (!session) return reply;
+    const usage = guestSessions.getEffectiveUsage(session.id) ?? {
+      filesCount: session.filesCount,
+      totalBytes: session.totalBytes,
+      textCount: session.textCount,
+    };
+    const info: GuestPublicInfo = {
+      serverName: os.hostname(),
+      sessionLabel: session.label,
+      expiresAt: session.expiresAt,
+      remainingMs: Math.max(0, session.expiresAt - Date.now()),
+      limits: { ...session.limits },
+      usage,
+    };
+    return { ok: true, data: info };
+  });
+
+  app.post<{ Body: { text?: string } }>("/api/guest/public/text", async (req, reply) => {
+    const session = requireActiveGuest(req, reply, "upload");
+    if (!session) return reply;
+    const rawText = req.body?.text;
+    if (typeof rawText !== "string" || rawText.trim().length === 0) {
+      return reply.code(400).send({ ok: false, error: "Thiếu nội dung văn bản" });
+    }
+    if (rawText.length > GUEST_MAX_TEXT_CHARS) {
+      return reply.code(413).send({
+        ok: false,
+        error: `Văn bản khách gửi vượt giới hạn ${GUEST_MAX_TEXT_CHARS} ký tự`,
+      });
+    }
+    // Giữ chỗ nguyên tử trước await đầu tiên để request song song không vượt trần GUEST_MAX_TEXT_COUNT.
+    const reservation = guestSessions.createReservation(session.id);
+    const reserved = reservation.reserveText();
+    if (!reserved.ok) {
+      return reply.code(429).send({
+        ok: false,
+        error: `Đã đạt giới hạn ${GUEST_MAX_TEXT_COUNT} tin nhắn chữ trong phiên khách này`,
+      });
+    }
+
+    try {
+      const clipped = rawText.slice(0, GUEST_MAX_TEXT_CHARS);
+      const trimmed = clipped.trim();
+      const parsedUrl = parseHttpUrl(trimmed);
+      const blockedScheme = !parsedUrl && hasBlockedUrlScheme(trimmed);
+      const firstLine = trimmed.split(/\r?\n/)[0] ?? trimmed;
+      const title = parsedUrl
+        ? parsedUrl.toString()
+        : firstLine.length > 120
+          ? `${firstLine.slice(0, 120)}…`
+          : firstLine || "Văn bản từ khách";
+
+      if (session.limits.requireApproval) {
+        const pendingRec: StoredGuestPendingItem = {
+          id: crypto.randomUUID(),
+          sessionId: session.id,
+          sessionLabel: session.label,
+          kind: parsedUrl ? "link" : "text",
+          title,
+          at: new Date().toISOString(),
+          text: clipped,
+          ...(parsedUrl ? { url: parsedUrl.toString(), linkSafety: "safe" as const } : {}),
+          ...(blockedScheme
+            ? { linkSafety: "blocked" as const, warning: BLOCKED_LINK_WARNING }
+            : {}),
+        };
+        guestPending.add(pendingRec);
+        reservation.commitText();
+        await Promise.all([saveGuestSessions(), saveGuestPending()]);
+        const pubItem: GuestPendingItem = toPublicGuestPending(pendingRec);
+        broadcast({ type: "guest-pending", action: "added", item: pubItem });
+        return {
+          ok: true,
+          data: {
+            status: "pending",
+            note: "Đã gửi tới PC — đang chờ chủ máy duyệt vào Hộp thư",
+            item: pubItem,
+          },
+        };
+      }
+
+      const fromLabel = `Khách · ${session.label}`;
+      const item = await recordTextOrLinkToInbox(clipped, fromLabel, "guest", {
+        allowAutoOpen: false,
+      });
+      inbox.update(item.id, { guestSessionId: session.id });
+      reservation.commitText();
+      await Promise.all([saveInbox(), saveGuestSessions()]);
+      return {
+        ok: true,
+        data: {
+          status: "accepted",
+          note: "Đã gửi vào Hộp thư PC",
+          item: { id: item.id, title: item.title, kind: item.kind },
+        },
+      };
+    } finally {
+      reservation.release();
+    }
+  });
+
+  app.post("/api/guest/public/upload", async (req, reply) => {
+    const session = requireActiveGuest(req, reply, "upload");
+    if (!session) return reply;
+
+    const rawExpectedHeader = req.headers["x-expected-sha256"];
+    let expectedSha256Header: string | undefined;
+    if (typeof rawExpectedHeader === "string" && rawExpectedHeader.trim() !== "") {
+      if (!isValidSha256Hex(rawExpectedHeader.trim())) {
+        return reply.code(400).send({ ok: false, error: "Header X-Expected-Sha256 không hợp lệ" });
+      }
+      expectedSha256Header = rawExpectedHeader.trim().toLowerCase();
+    }
+
+    const replyEarlyReject = (status: number, error: string): FastifyReply => {
+      // RFC 9112 §9.6: khi từ chối upload trước khi đọc hết body, đóng kết nối để tránh kẹt
+      // socket HTTP/1.1 keep-alive (busboy/backpressure) và tránh treo app.close().
+      req.raw.unpipe();
+      void reply.header("Connection", "close");
+      return reply.code(status).send({ ok: false, error });
+    };
+
+    const replyCapacityRejected = (
+      reason: "NOT_FOUND" | "FILE_COUNT_LIMIT" | "TOTAL_BYTES_LIMIT" | "TEXT_COUNT_LIMIT",
+    ): FastifyReply => {
+      if (reason === "FILE_COUNT_LIMIT") {
+        return replyEarlyReject(
+          413,
+          `Vượt giới hạn tối đa ${session.limits.maxFiles} file cho phiên khách này`,
+        );
+      }
+      if (reason === "TOTAL_BYTES_LIMIT") {
+        return replyEarlyReject(
+          413,
+          `Vượt tổng dung lượng ${Math.round(session.limits.maxTotalBytes / (1024 * 1024))} MB của phiên khách`,
+        );
+      }
+      return replyEarlyReject(401, "Phiên khách không tồn tại hoặc mã không hợp lệ");
+    };
+
+    // Từ chối sớm trước khi xếp hàng khóa nếu hạn mức phiên đã đầy.
+    const preCheck = guestSessions.checkUploadCapacity(session.id);
+    if (!preCheck.ok) {
+      return replyCapacityRejected(preCheck.reason);
+    }
+
+    const abortController = new AbortController();
+    const taskId = Symbol("guest-upload");
+    let resolveDone!: () => void;
+    const donePromise = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    let reqEnded = false;
+    let timedOut = false;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearIdleTimer = (): void => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
+    const armIdleTimer = (): void => {
+      if (uploadIdleTimeoutMs <= 0) return;
+      clearIdleTimer();
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        if (!abortController.signal.aborted) {
+          abortController.abort(new Error("UPLOAD_IDLE_TIMEOUT"));
+        }
+        if (!req.raw.destroyed) {
+          req.raw.destroy();
+        }
+      }, uploadIdleTimeoutMs);
+      idleTimer.unref();
+    };
+
+    const markAborted = (): void => {
+      if (!abortController.signal.aborted) {
+        abortController.abort(new Error("UPLOAD_ABORTED"));
+      }
+    };
+    const abortForShutdown = (): void => {
+      markAborted();
+      if (!req.raw.destroyed) {
+        req.raw.destroy();
+      }
+    };
+    const onRawEnd = (): void => {
+      reqEnded = true;
+    };
+    const onRawClose = (): void => {
+      if (!req.raw.complete && !reqEnded) markAborted();
+    };
+    req.raw.on("end", onRawEnd);
+    req.raw.on("aborted", markAborted);
+    req.raw.on("close", onRawClose);
+    activeUploadTasks.set(taskId, { abort: abortForShutdown, done: donePromise });
+
+    const isAbortedError = (err: unknown): boolean => {
+      if (abortController.signal.aborted || req.raw.aborted) return true;
+      const e = err as { name?: string; code?: string; message?: string } | null;
+      if (!e) return false;
+      if (
+        e.name === "AbortError" ||
+        e.code === "ABORT_ERR" ||
+        e.code === "ERR_STREAM_PREMATURE_CLOSE" ||
+        e.code === "ECONNRESET"
+      ) {
+        return true;
+      }
+      return (
+        typeof e.message === "string" &&
+        /unexpected end of form|premature close|aborted/i.test(e.message)
+      );
+    };
+
+    const uploadRootDir = downloadDir;
+    const uploadSettings = { ...settings };
+    const requireApproval = session.limits.requireApproval;
+    const written: {
+      dest: string;
+      destDir: string;
+      baseName: string;
+      mime: string;
+      size: number;
+      sha256: string;
+      classification: ReturnType<typeof classifyFile>;
+    }[] = [];
+
+    const closeAndRemove = async (
+      dest: string,
+      handle?: fsp.FileHandle | null,
+      stream?: fs.WriteStream | null,
+    ): Promise<void> => {
+      if (stream) {
+        if (!stream.destroyed) stream.destroy();
+        await new Promise<void>((resolve) => {
+          if (stream.closed) resolve();
+          else {
+            stream.once("close", () => resolve());
+            setTimeout(resolve, 250).unref();
+          }
+        });
+      }
+      if (handle) {
+        await handle.close().catch(() => undefined);
+      }
+      activeUploads.delete(dest);
+      await fsp.rm(dest, { force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
+    };
+
+    const cleanupBatch = async (): Promise<void> => {
+      for (const w of written.splice(0, written.length)) {
+        await closeAndRemove(w.dest);
+      }
+    };
+
+    let releaseLock: (() => void) | null = null;
+    const reservation = guestSessions.createReservation(session.id);
+    let committedCount = 0;
+
+    try {
+      // Khóa tuần tự theo phiên khách + giữ chỗ nguyên tử đồng bộ trước khi ghi:
+      // chống mở nhiều request song song vượt trần tổng dung lượng / số file trên đĩa và khu cách ly.
+      releaseLock = await guestSessions.acquireUploadLock(session.id, abortController.signal);
+      if (abortController.signal.aborted || req.raw.aborted) {
+        throw new Error("UPLOAD_ABORTED");
+      }
+
+      if (session.revoked) {
+        return replyEarlyReject(401, "Phiên khách đã bị chủ PC thu hồi");
+      }
+      if (Date.now() > session.expiresAt) {
+        return replyEarlyReject(410, "Phiên khách đã hết hạn — nhờ chủ PC tạo QR mới");
+      }
+
+      const lockedCap = guestSessions.checkUploadCapacity(session.id);
+      if (!lockedCap.ok) {
+        return replyCapacityRejected(lockedCap.reason);
+      }
+
+      armIdleTimer();
+
+      // preservePath: true để phát hiện & chặn thẳng 400 mọi tên file chứa ../ hoặc / hoặc \ từ khách.
+      for await (const part of req.files({ preservePath: true })) {
+        armIdleTimer();
+        if (abortController.signal.aborted || req.raw.aborted) {
+          part.file.resume();
+          throw new Error("UPLOAD_ABORTED");
+        }
+        if (!part.filename) {
+          part.file.resume();
+          continue;
+        }
+        // Chặn tuyệt đối path traversal ngay trên tên file khách gửi.
+        if (hasPathTraversalChars(part.filename)) {
+          part.file.resume();
+          await cleanupBatch();
+          return replyEarlyReject(
+            400,
+            "Tên file chứa ký tự đường dẫn không hợp lệ (chặn path traversal)",
+          );
+        }
+
+        // Giữ chỗ nguyên tử 1 slot file đồng bộ trước bất kỳ await/ghi đĩa nào.
+        const fileReserved = reservation.reserveFile();
+        if (!fileReserved.ok) {
+          part.file.resume();
+          await cleanupBatch();
+          return replyCapacityRejected(fileReserved.reason);
+        }
+
+        const safeName = sanitizeFilename(part.filename);
+        const classification = classifyFile(safeName, part.mimetype, uploadSettings.inboxAutoClassify);
+
+        const destDir = requireApproval
+          ? await ensureSafeSubdir(guestQuarantineDir, [session.id])
+          : await ensureSafeSubdir(
+              uploadRootDir,
+              computeInboxSubdirSegments(classification.category, {
+                autoClassify: uploadSettings.inboxAutoClassify,
+                byCategory: uploadSettings.inboxSubfolderByCategory,
+                byDate: uploadSettings.inboxSubfolderByDate,
+              }),
+            );
+        const { filePath: dest, handle } = await reserveUniquePath(destDir, safeName);
+        activeUploads.add(dest);
+
+        const writeStream = handle.createWriteStream({ highWaterMark: 256 * 1024 });
+        const hasher = crypto.createHash("sha256");
+        let partBytes = 0;
+        let limitError: "FILE_LIMIT" | "TOTAL_LIMIT" | null = null;
+        const maxFileBytes = session.limits.maxFileBytes;
+
+        const guardTransform = new Transform({
+          highWaterMark: 256 * 1024,
+          transform(chunk: Buffer, _enc, cb) {
+            armIdleTimer();
+            const len = chunk.length;
+            if (partBytes + len > maxFileBytes) {
+              limitError = "FILE_LIMIT";
+              cb(new Error("GUEST_FILE_LIMIT"));
+              return;
+            }
+            const bytesReserved = reservation.reserveBytes(len);
+            if (!bytesReserved.ok) {
+              limitError = "TOTAL_LIMIT";
+              cb(new Error("GUEST_TOTAL_LIMIT"));
+              return;
+            }
+            partBytes += len;
+            hasher.update(chunk);
+            cb(null, chunk);
+          },
+        });
+
+        try {
+          await pipeline(part.file, guardTransform, writeStream, { signal: abortController.signal });
+          await new Promise<void>((resolve) => {
+            if (writeStream.closed) resolve();
+            else {
+              writeStream.once("close", () => resolve());
+              setTimeout(resolve, 250).unref();
+            }
+          });
+          await handle.close().catch(() => undefined);
+        } catch (err) {
+          await closeAndRemove(dest, handle, writeStream);
+          await cleanupBatch();
+          if (limitError === "FILE_LIMIT") {
+            return replyEarlyReject(
+              413,
+              `File vượt giới hạn ${Math.round(maxFileBytes / (1024 * 1024))} MB/file của phiên khách`,
+            );
+          }
+          if (limitError === "TOTAL_LIMIT") {
+            return replyEarlyReject(
+              413,
+              `Vượt tổng dung lượng ${Math.round(session.limits.maxTotalBytes / (1024 * 1024))} MB của phiên khách`,
+            );
+          }
+          throw err;
+        }
+
+        if (abortController.signal.aborted || req.raw.aborted) {
+          await closeAndRemove(dest);
+          await cleanupBatch();
+          throw new Error("UPLOAD_ABORTED");
+        }
+        if (part.file.truncated) {
+          await closeAndRemove(dest);
+          await cleanupBatch();
+          return replyEarlyReject(
+            413,
+            `File vượt giới hạn ${Math.round(maxFileBytes / (1024 * 1024))} MB/file của phiên khách`,
+          );
+        }
+
+        written.push({
+          dest,
+          destDir,
+          baseName: path.basename(dest),
+          mime: part.mimetype ?? "",
+          size: partBytes,
+          sha256: hasher.digest("hex"),
+          classification,
+        });
+      }
+
+      if (abortController.signal.aborted || req.raw.aborted) {
+        await cleanupBatch();
+        throw new Error("UPLOAD_ABORTED");
+      }
+
+      clearIdleTimer();
+
+      if (written.length === 0) {
+        return reply.code(400).send({ ok: false, error: "Không có file nào được gửi" });
+      }
+
+      const fromLabel = `Khách · ${session.label}`;
+      const pendingResults: GuestPendingItem[] = [];
+      const acceptedResults: { name: string; size: number; checksumStatus: ChecksumStatus }[] = [];
+      const totalWritten = written.length;
+
+      while (written.length > 0) {
+        const w = written.shift()!;
+        activeUploads.delete(w.dest);
+        const expectedForEntry = totalWritten === 1 ? expectedSha256Header : undefined;
+        let checksumStatus: ChecksumStatus = "unverified";
+        if (expectedForEntry) {
+          const matched =
+            w.sha256.length === expectedForEntry.length &&
+            crypto.timingSafeEqual(Buffer.from(w.sha256), Buffer.from(expectedForEntry));
+          checksumStatus = matched ? "verified" : "mismatch";
+        }
+
+        if (checksumStatus === "mismatch" && expectedForEntry) {
+          const { inboxItem } = await quarantineChecksumMismatch({
+            srcPath: w.dest,
+            originalName: w.baseName,
+            mime: w.mime,
+            size: w.size,
+            actualSha256: w.sha256,
+            expectedSha256: expectedForEntry,
+            from: fromLabel,
+            source: "guest",
+            guestSessionId: session.id,
+          });
+          return reply.code(422).send({
+            ok: false,
+            error: CHECKSUM_MISMATCH_WARNING,
+            data: {
+              checksumStatus: "mismatch",
+              expectedSha256: expectedForEntry,
+              actualSha256: w.sha256,
+              inboxId: inboxItem.id,
+            },
+          });
+        }
+
+        if (requireApproval) {
+          const qRel = toPosixRelativePath(guestQuarantineDir, w.dest);
+          const pendingRec: StoredGuestPendingItem = {
+            id: crypto.randomUUID(),
+            sessionId: session.id,
+            sessionLabel: session.label,
+            kind: "file",
+            title: w.baseName,
+            at: new Date().toISOString(),
+            size: w.size,
+            ...(w.mime ? { mime: w.mime } : {}),
+            category: w.classification.category,
+            categoryLabel: w.classification.categoryLabel,
+            sha256: w.sha256,
+            ...(expectedForEntry ? { expectedSha256: expectedForEntry } : {}),
+            checksumStatus,
+            ...(w.classification.dangerous
+              ? { dangerous: true, warning: w.classification.warning }
+              : {}),
+            quarantineRelPath: qRel,
+          };
+          guestPending.add(pendingRec);
+          reservation.commitFile(w.size);
+          committedCount += 1;
+          const pubItem = toPublicGuestPending(pendingRec);
+          pendingResults.push(pubItem);
+          broadcast({ type: "guest-pending", action: "added", item: pubItem });
+        } else {
+          let ingested: { files: TransferItem[]; inboxItems: InboxItem[] };
+          try {
+            ingested = await ingestCommittedFile({
+              dest: w.dest,
+              destDir: w.destDir,
+              uploadRootDir,
+              uploadSettings,
+              mime: w.mime,
+              sha256: w.sha256,
+              ...(expectedForEntry ? { expectedSha256: expectedForEntry } : {}),
+              checksumStatus,
+              from: fromLabel,
+              source: "guest",
+              allowAutoOpen: false, // File từ khách KHÔNG BAO GIỜ tự mở/chạy
+              guestSessionId: session.id,
+              req,
+            });
+          } catch (err) {
+            await closeAndRemove(w.dest);
+            throw err;
+          }
+          reservation.commitFile(w.size);
+          committedCount += 1;
+          for (const f of ingested.files) {
+            acceptedResults.push({
+              name: f.name,
+              size: f.size,
+              checksumStatus: f.checksumStatus ?? checksumStatus,
+            });
+          }
+        }
+      }
+
+      await saveGuestSessions();
+      if (requireApproval) await saveGuestPending();
+      broadcast({ type: "guest-session", sessionId: session.id, action: "updated" });
+
+      return {
+        ok: true,
+        data: requireApproval
+          ? {
+              status: "pending",
+              note: "Đã gửi file vào khu cách ly — đang chờ chủ PC duyệt",
+              items: pendingResults.map((p) => ({
+                id: p.id,
+                title: p.title,
+                size: p.size,
+                checksumStatus: p.checksumStatus,
+                dangerous: p.dangerous,
+              })),
+            }
+          : {
+              status: "accepted",
+              note: "Đã gửi vào Hộp thư PC",
+              files: acceptedResults,
+            },
+      };
+    } catch (err) {
+      await cleanupBatch();
+      if (committedCount > 0) {
+        await saveGuestSessions().catch(() => undefined);
+        if (requireApproval) await saveGuestPending().catch(() => undefined);
+      }
+      if (reply.sent) return reply;
+      if (timedOut) {
+        logStructuredError(
+          req.log,
+          {
+            event: "guest.upload_timeout",
+            code: "UPLOAD_TIMEOUT",
+            statusCode: 408,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: "Quá thời gian chờ dữ liệu khách gửi; đã dọn file dở",
+          },
+          "warn",
+        );
+        if (!req.raw.destroyed) {
+          return reply
+            .code(408)
+            .send({ ok: false, error: "Quá thời gian chờ dữ liệu tải lên; đã dọn file dở" });
+        }
+        return reply;
+      }
+      if (isAbortedError(err)) {
+        logStructuredError(
+          req.log,
+          {
+            event: "guest.upload_aborted",
+            code: "UPLOAD_ABORTED",
+            statusCode: 499,
+            method: req.method,
+            path: req.url,
+            reqId: req.id,
+            reason: "Khách hủy tải lên; đã dọn file dở",
+          },
+          "warn",
+        );
+        if (!req.raw.destroyed) {
+          return reply.code(499).send({ ok: false, error: "Đã hủy tải lên" });
+        }
+        return reply;
+      }
+      const code = (err as { code?: string }).code ?? "";
+      if (code === "FST_REQ_FILE_TOO_LARGE") {
+        return replyEarlyReject(
+          413,
+          `File vượt giới hạn ${Math.round(session.limits.maxFileBytes / (1024 * 1024))} MB/file của phiên khách`,
+        );
+      }
+      if (code === "FST_FILES_LIMIT" || code === "FST_PARTS_LIMIT") {
+        return replyEarlyReject(
+          413,
+          `Vượt giới hạn tối đa ${session.limits.maxFiles} file cho phiên khách này`,
+        );
+      }
+      logStructuredError(
+        req.log,
+        {
+          event: "guest.upload_failed",
+          code: code || "GUEST_UPLOAD_ERROR",
+          statusCode: 500,
+          method: req.method,
+          path: req.url,
+          reqId: req.id,
+          reason: err instanceof Error ? err.message : String(err),
+        },
+        "error",
+      );
+      return reply.code(500).send({ ok: false, error: "Không lưu được file khách gửi" });
+    } finally {
+      clearIdleTimer();
+      reservation.release();
+      releaseLock?.();
+      req.raw.off("end", onRawEnd);
+      req.raw.off("aborted", markAborted);
+      req.raw.off("close", onRawClose);
+      activeUploadTasks.delete(taskId);
+      resolveDone();
+    }
+  });
+
+  // ---- Tùy chọn HTTPS mạng nhà (CA cục bộ, mặc định TẮT) ----
+  app.get("/api/tls/status", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const status = await tlsManager.getStatus({
+      enabled: settings.httpsEnabled,
+      active: httpsActive,
+      lanIpAddress: lanIp(),
+      httpsPort,
+    });
+    return { ok: true, data: status };
+  });
+
+  app.post("/api/tls/generate", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ tạo chứng chỉ HTTPS từ máy chủ PC" });
+    }
+    await tlsManager.generateOrRotate([lanIp()]);
+    const status = await tlsManager.getStatus({
+      enabled: settings.httpsEnabled,
+      active: httpsActive,
+      lanIpAddress: lanIp(),
+      httpsPort,
+    });
+    return { ok: true, data: status };
+  });
+
+  app.delete("/api/tls/cert", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ xóa chứng chỉ HTTPS từ máy chủ PC" });
+    }
+    await tlsManager.removeAll();
+    if (settings.httpsEnabled) {
+      settings = { ...settings, httpsEnabled: false };
+      await saveSettings();
+      broadcast({ type: "settings", settings });
+    }
+    const status = await tlsManager.getStatus({
+      enabled: settings.httpsEnabled,
+      active: httpsActive,
+      lanIpAddress: lanIp(),
+      httpsPort,
+    });
+    return { ok: true, data: status };
+  });
+
+  app.get("/api/tls/ca-cert", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const pem = await tlsManager.readCaCertPem();
+    if (!pem) {
+      return reply
+        .code(404)
+        .send({ ok: false, error: "Chưa tạo chứng chỉ CA cục bộ — hãy tạo trong Cài đặt trên PC" });
+    }
+    void reply.header("Content-Type", "application/x-x509-ca-cert");
+    void reply.header("Content-Disposition", 'attachment; filename="airbridge-local-ca.crt"');
+    void reply.header("X-Content-Type-Options", "nosniff");
+    void reply.header("Cache-Control", "no-store");
+    return reply.send(pem);
+  });
+
+  // ---- Gửi file từ PC sang iPhone đã ghép (kéo-thả cửa sổ Desktop / Electron / Explorer) ----
+  app.post<{ Querystring: { targetDeviceId?: string } }>("/api/desktop/send", async (req, reply) => {
+    if (!isLocalhost(req)) {
+      return reply.code(403).send({ ok: false, error: "Chỉ gửi file từ máy chủ PC" });
+    }
+    const rawTarget =
+      (typeof req.headers["x-target-device-id"] === "string"
+        ? req.headers["x-target-device-id"].trim()
+        : "") || (typeof req.query?.targetDeviceId === "string" ? req.query.targetDeviceId.trim() : "");
+    let targetDevice: StoredDevice | undefined;
+    if (rawTarget) {
+      targetDevice = devices.find((d) => d.id === rawTarget);
+      if (!targetDevice) {
+        return reply.code(404).send({ ok: false, error: "Không tìm thấy thiết bị iPhone đã chọn" });
+      }
+    }
+
+    const uploadRootDir = downloadDir;
+    const uploadSettings = { ...settings };
+    const saved: TransferItem[] = [];
+    for await (const part of req.files()) {
+      if (!part.filename) {
+        part.file.resume();
+        continue;
+      }
+      const safeName = sanitizeFilename(part.filename);
+      const cls = classifyFile(safeName, part.mimetype, uploadSettings.inboxAutoClassify);
+      const subdirSegments = computeInboxSubdirSegments(cls.category, {
+        autoClassify: uploadSettings.inboxAutoClassify,
+        byCategory: uploadSettings.inboxSubfolderByCategory,
+        byDate: uploadSettings.inboxSubfolderByDate,
+      });
+      const destDir = await ensureSafeSubdir(uploadRootDir, subdirSegments);
+      const { filePath: dest, handle } = await reserveUniquePath(destDir, safeName);
+      activeUploads.add(dest);
+      const writeStream = handle.createWriteStream({ highWaterMark: 256 * 1024 });
+      const hasher = crypto.createHash("sha256");
+      const tap = new Transform({
+        highWaterMark: 256 * 1024,
+        transform(chunk: Buffer, _enc, cb) {
+          hasher.update(chunk);
+          cb(null, chunk);
+        },
+      });
+      try {
+        await pipeline(part.file, tap, writeStream);
+        await new Promise<void>((resolve) => {
+          if (writeStream.closed) resolve();
+          else {
+            writeStream.once("close", () => resolve());
+            setTimeout(resolve, 250).unref();
+          }
+        });
+        await handle.close().catch(() => undefined);
+      } catch (err) {
+        if (!writeStream.destroyed) writeStream.destroy();
+        await handle.close().catch(() => undefined);
+        activeUploads.delete(dest);
+        await fsp.rm(dest, { force: true }).catch(() => undefined);
+        throw err;
+      }
+      activeUploads.delete(dest);
+      const ingested = await ingestCommittedFile({
+        dest,
+        destDir,
+        uploadRootDir,
+        uploadSettings,
+        mime: part.mimetype ?? "",
+        sha256: hasher.digest("hex"),
+        checksumStatus: "verified",
+        from: "Máy tính",
+        source: "desktop",
+        allowAutoOpen: false,
+        ...(targetDevice
+          ? { targetDeviceId: targetDevice.id, targetDeviceName: targetDevice.name }
+          : {}),
+        req,
+      });
+      saved.push(...ingested.files);
+    }
+
+    if (saved.length === 0) {
+      return reply.code(400).send({ ok: false, error: "Chưa chọn file nào để gửi sang iPhone" });
+    }
+    return {
+      ok: true,
+      data: {
+        files: saved,
+        targetDeviceId: targetDevice?.id ?? null,
+        targetDeviceName: targetDevice?.name ?? "Tất cả thiết bị đã ghép",
+        onlineTargets: targetDevice
+          ? (sockets.get(targetDevice.id)?.size ?? 0) > 0
+            ? 1
+            : 0
+          : devices.filter((d) => (sockets.get(d.id)?.size ?? 0) > 0).length,
+      },
+    };
   });
 
   app.get("/ws", { websocket: true }, (socket, req) => {
@@ -1511,15 +3749,19 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return reply.sendFile("index.html");
   });
 
-  // Cho phép tầng trên (settings v0.3) đổi thư mục nhận an toàn.
+  // Cho phép tầng trên (settings v0.3, HTTPS đồng hành) tương tác an toàn.
   app.decorate("airbridge", {
     adapter,
+    tlsManager,
     getDownloadDir: () => downloadDir,
     getSettings: () => settings,
     setDownloadDir: async (dir: string) => {
       const resolved = path.resolve(dir);
       await fsp.mkdir(resolved, { recursive: true });
       downloadDir = resolved;
+    },
+    setHttpsActive: (active: boolean) => {
+      httpsActive = active;
     },
   });
 
@@ -1530,9 +3772,11 @@ declare module "fastify" {
   interface FastifyInstance {
     airbridge: {
       adapter: PlatformAdapter;
+      tlsManager: LocalTlsManager;
       getDownloadDir: () => string;
       getSettings: () => AirBridgeSettings;
       setDownloadDir: (dir: string) => Promise<void>;
+      setHttpsActive: (active: boolean) => void;
     };
   }
 }

@@ -38,24 +38,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={toast}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4 sm:bottom-4 pb-[env(safe-area-inset-bottom)]">
         {toasts.map((t) => (
           <div
             key={t.id}
             role="status"
-            className={`glass toast-in pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl px-4 py-3 text-sm shadow-2xl ${
+            className={`toast-in pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl border bg-zinc-950/95 px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${
               t.kind === 'error'
-                ? 'border-red-400/40 text-red-100'
+                ? 'border-rose-400/50 text-rose-100'
                 : t.kind === 'ok'
-                  ? 'border-emerald-400/40 text-emerald-50'
-                  : 'text-slate-100'
+                  ? 'border-emerald-400/50 text-emerald-50'
+                  : 'border-white/20 text-slate-100'
             }`}
           >
-            <span className="min-w-0 flex-1 break-words">{t.message}</span>
+            <span className="min-w-0 flex-1 break-words leading-snug">{t.message}</span>
             {t.action && (
               <button
                 type="button"
-                className="shrink-0 rounded-xl border border-white/20 bg-white/15 px-3 py-1 text-xs font-semibold text-white transition hover:bg-white/25 active:scale-95"
+                className="min-h-[40px] shrink-0 rounded-xl border border-white/25 bg-white/15 px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-white/25 active:scale-95"
                 onClick={() => {
                   t.action?.onClick();
                   dismiss(t.id);

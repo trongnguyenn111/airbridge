@@ -21,6 +21,6 @@
     "test": "pnpm --filter @airbridge/shared build && pnpm --filter @airbridge/server build && pnpm --filter @airbridge/web build && pnpm --filter @airbridge/server test && node scripts/smoke-test.mjs",
     "typecheck": "pnpm --filter @airbridge/shared build && pnpm -r typecheck"
   },
-  "version": "1.0.1",
+  "version": "1.3.0",
   "type": "module"
 }

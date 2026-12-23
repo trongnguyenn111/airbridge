@@ -5,6 +5,13 @@ import {
   type DownloadProgressInfo,
 } from './download-resume';
 import {
+  ChecksumMismatchError,
+  uploadFileResumable,
+  type ResumableUploadProgress,
+  type ResumableUploadResult,
+  type UploadChecksumStatus,
+} from './upload-resume';
+import {
   ApiError,
   createNetworkError,
   httpStatusMessage,
@@ -23,11 +30,15 @@ import { TransferMeter, formatBytesValue, type TransferMetrics } from './transfe
 
 export {
   ApiError,
+  ChecksumMismatchError,
   TransferCancelledError,
   isNetworkError,
   isUnauthorizedError,
   toVietnameseError,
   type DownloadProgressInfo,
+  type ResumableUploadProgress,
+  type ResumableUploadResult,
+  type UploadChecksumStatus,
 };
 
 const TOKEN_KEY = 'airbridge_token';
@@ -80,20 +91,244 @@ export const auth = {
   },
 };
 
+export type InboxCategory = 'images' | 'videos' | 'documents' | 'audio' | 'archives' | 'other';
+export type InboxItemKind = 'file' | 'text' | 'link';
+export type HeicStatus = 'original-kept' | 'converted' | 'converted-removed-original' | 'failed';
+export type LinkSafety = 'safe' | 'blocked';
+export type ChecksumStatus = 'verifying' | 'verified' | 'mismatch' | 'unverified';
+
+export interface PlatformCapabilities {
+  openFile: boolean;
+  openFolder: boolean;
+  remote: boolean;
+  remoteMode: 'windows' | 'mock' | 'unsupported';
+  clipboard: boolean;
+}
+
+export interface InboxItem {
+  id: string;
+  kind: InboxItemKind;
+  title: string;
+  at: string;
+  from: string;
+  source: 'upload' | 'camera' | 'clipboard' | 'open-link' | 'inbox' | 'shortcut' | 'guest' | 'desktop';
+  category?: InboxCategory;
+  categoryLabel?: string;
+  relativePath?: string;
+  size?: number;
+  mime?: string;
+  sha256?: string;
+  expectedSha256?: string;
+  checksumStatus?: ChecksumStatus;
+  quarantined?: boolean;
+  guestSessionId?: string;
+  targetDeviceId?: string;
+  targetDeviceName?: string;
+  isDuplicate?: boolean;
+  duplicateOf?: string;
+  convertedFrom?: string;
+  convertedTo?: string;
+  heicStatus?: HeicStatus;
+  conversionError?: string;
+  dangerous?: boolean;
+  warning?: string;
+  text?: string;
+  url?: string;
+  linkSafety?: LinkSafety;
+  savedFilePath?: string;
+  autoOpened?: boolean;
+}
+
+export interface InboxResponse {
+  items: InboxItem[];
+  total: number;
+  capabilities: PlatformCapabilities;
+  settings: AirBridgeSettings;
+}
+
 export interface Status { paired: boolean; deviceName?: string; serverName?: string; lanUrl?: string }
-export interface FileItem { name: string; size: number; mtime: string | number; convertedFrom?: string; conversionError?: string }
+export interface FileItem {
+  name: string;
+  size: number;
+  mtime: string | number;
+  relativePath?: string;
+  inboxId?: string;
+  category?: InboxCategory;
+  categoryLabel?: string;
+  sha256?: string;
+  expectedSha256?: string;
+  checksumStatus?: ChecksumStatus;
+  quarantined?: boolean;
+  targetDeviceId?: string;
+  targetDeviceName?: string;
+  isDuplicate?: boolean;
+  duplicateOf?: string;
+  dangerous?: boolean;
+  warning?: string;
+  convertedFrom?: string;
+  heicStatus?: HeicStatus;
+  conversionError?: string;
+}
 export type ClipboardSource = 'device' | 'desktop' | 'shortcut' | 'system';
 export interface ClipItem { text: string; at: string | number; from?: string; source?: ClipboardSource }
 export interface Device {
   id?: string; deviceId?: string; deviceName?: string; name?: string;
   createdAt?: string; lastSeenAt?: string; online?: boolean;
 }
-export interface AirBridgeSettings { heicConvert: boolean; remoteEnabled: boolean; downloadDir: string }
-export interface SettingsInfo {
-  settings: AirBridgeSettings; effectiveDownloadDir: string;
-  version?: string; platform?: string; serverName?: string; devices?: number; lanUrl?: string;
+export interface AirBridgeSettings {
+  heicConvert: boolean;
+  heicKeepOriginal: boolean;
+  inboxAutoClassify: boolean;
+  inboxSubfolderByCategory: boolean;
+  inboxSubfolderByDate: boolean;
+  inboxAutoOpenLinks: boolean;
+  inboxAutoOpenFiles: boolean;
+  remoteEnabled: boolean;
+  downloadDir: string;
+  guestAutoAccept: boolean;
+  guestDefaultTtlMinutes: number;
+  guestMaxFileMb: number;
+  guestMaxTotalMb: number;
+  guestMaxFiles: number;
+  httpsEnabled: boolean;
 }
-export type RemoteAction = 'volume-up' | 'volume-down' | 'mute' | 'media-play-pause' | 'media-next' | 'media-prev' | 'lock';
+
+export interface GuestLimits {
+  maxFileBytes: number;
+  maxTotalBytes: number;
+  maxFiles: number;
+  requireApproval: boolean;
+}
+
+export interface GuestSessionInfo {
+  id: string;
+  label: string;
+  createdAt: string;
+  expiresAt: number;
+  ttlMs: number;
+  revoked: boolean;
+  revokedAt?: string;
+  limits: GuestLimits;
+  filesCount: number;
+  totalBytes: number;
+  textCount: number;
+  createdBy: string;
+}
+
+export interface GuestSessionCreated {
+  session: GuestSessionInfo;
+  token: string;
+  guestUrl: string;
+  qrDataUrl: string;
+}
+
+export interface GuestPendingItem {
+  id: string;
+  sessionId: string;
+  sessionLabel: string;
+  kind: InboxItemKind;
+  title: string;
+  at: string;
+  size?: number;
+  mime?: string;
+  category?: InboxCategory;
+  categoryLabel?: string;
+  sha256?: string;
+  expectedSha256?: string;
+  checksumStatus?: ChecksumStatus;
+  dangerous?: boolean;
+  warning?: string;
+  text?: string;
+  url?: string;
+  linkSafety?: LinkSafety;
+}
+
+export interface GuestPublicInfo {
+  serverName: string;
+  sessionLabel: string;
+  expiresAt: number;
+  remainingMs: number;
+  limits: GuestLimits;
+  usage: {
+    filesCount: number;
+    totalBytes: number;
+    textCount: number;
+  };
+}
+
+export interface LocalTlsStatus {
+  enabled: boolean;
+  active: boolean;
+  httpsPort: number;
+  httpsUrl?: string;
+  hasCert: boolean;
+  caFingerprint?: string;
+  leafFingerprint?: string;
+  validFrom?: string;
+  validTo?: string;
+  sanIps?: string[];
+  sanDns?: string[];
+  restartRequired?: boolean;
+}
+export interface SettingsInfo {
+  settings: AirBridgeSettings;
+  effectiveDownloadDir: string;
+  capabilities?: PlatformCapabilities;
+  version?: string;
+  platform?: string;
+  serverName?: string;
+  devices?: number;
+  lanUrl?: string;
+}
+
+export type RemoteSimpleAction =
+  | 'volume-up'
+  | 'volume-down'
+  | 'mute'
+  | 'media-play-pause'
+  | 'media-next'
+  | 'media-prev'
+  | 'present-prev'
+  | 'present-next'
+  | 'mouse-click'
+  | 'mouse-right-click'
+  | 'lock';
+
+export type RemoteAction =
+  | RemoteSimpleAction
+  | 'mouse-move'
+  | 'mouse-scroll'
+  | 'keyboard-text'
+  | 'keyboard-key';
+
+export type RemoteSpecialKey =
+  | 'Enter' | 'Backspace' | 'Tab' | 'Escape' | 'Space'
+  | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
+  | 'Home' | 'End' | 'PageUp' | 'PageDown'
+  | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12';
+
+export type RemoteCommand =
+  | { action: RemoteSimpleAction }
+  | { action: 'mouse-move'; dx: number; dy: number }
+  | { action: 'mouse-scroll'; dy: number }
+  | { action: 'keyboard-text'; text: string }
+  | { action: 'keyboard-key'; key: RemoteSpecialKey };
+
+export interface RemoteResult {
+  action: RemoteAction;
+  simulated?: boolean;
+  note?: string;
+}
+
+export interface RemoteAuditEntry {
+  at: string;
+  deviceId: string;
+  deviceName: string;
+  action: RemoteAction;
+  ok: boolean;
+  simulated?: boolean;
+}
+
 export interface PairingCreate {
   pin: string; expiresAt?: string | number; ttlMs?: number;
   url?: string; pairUrl?: string; pairingUrl?: string; lanUrl?: string;
@@ -101,12 +336,23 @@ export interface PairingCreate {
 export type WsEvent =
   | { type: 'pairing'; device?: { id?: string; name?: string } }
   | { type: 'presence'; deviceId?: string; online?: boolean }
-  | { type: 'upload'; file?: { name?: string; size?: number }; from?: string }
+  | { type: 'upload'; file?: FileItem; from?: string }
+  | { type: 'inbox'; item?: InboxItem }
   | { type: 'clipboard'; item?: { text?: string; from?: string; at?: string; source?: ClipboardSource } }
   | { type: 'open-link'; url?: string; from?: string }
   | { type: 'revoke'; deviceId?: string }
-  | { type: 'camera'; file?: { name?: string; size?: number }; from?: string }
-  | { type: 'settings'; settings?: AirBridgeSettings };
+  | { type: 'camera'; file?: FileItem; from?: string }
+  | { type: 'settings'; settings?: AirBridgeSettings }
+  | { type: 'guest-session'; sessionId?: string; action?: 'created' | 'revoked' | 'updated' }
+  | { type: 'guest-pending'; action?: 'added' | 'approved' | 'rejected'; item?: GuestPendingItem; id?: string }
+  | {
+      type: 'send-to-device';
+      file?: FileItem;
+      inboxItem?: InboxItem;
+      targetDeviceId?: string;
+      targetDeviceName?: string;
+      from?: string;
+    };
 
 interface Envelope<T> { ok: boolean; data: T; error?: string; message?: string }
 
@@ -139,6 +385,30 @@ export const api = {
     }),
   status: () => request<Status>('/api/status'),
   files: () => request<FileItem[]>('/api/files'),
+  inbox: (params?: { filter?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.filter && params.filter !== 'all') qs.set('filter', params.filter);
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<InboxResponse>(`/api/inbox${suffix}`);
+  },
+  sendInboxText: (payload: { text?: string; url?: string }) =>
+    request<InboxItem>('/api/inbox/text', { method: 'POST', body: JSON.stringify(payload) }),
+  saveInboxText: (id: string) =>
+    request<{ item: InboxItem; file: { name: string; relativePath: string; size: number } }>(
+      `/api/inbox/${encodeURIComponent(id)}/save-text`,
+      { method: 'POST', body: '{}' },
+    ),
+  openInboxItem: (id: string) =>
+    request<{ opened: 'file' | 'link'; url?: string; openedVia?: string; relativePath?: string }>(
+      `/api/inbox/${encodeURIComponent(id)}/open`,
+      { method: 'POST', body: '{}' },
+    ),
+  openInboxFolder: (id: string) =>
+    request<{ dir: string; relativePath: string }>(
+      `/api/inbox/${encodeURIComponent(id)}/open-folder`,
+      { method: 'POST', body: '{}' },
+    ),
   clipboard: (q?: string) =>
     request<{ items: ClipItem[] }>(q?.trim() ? `/api/clipboard?q=${encodeURIComponent(q.trim())}` : '/api/clipboard'),
   sendClipboard: (text: string) =>
@@ -157,10 +427,67 @@ export const api = {
   settings: () => request<SettingsInfo>('/api/settings'),
   updateSettings: (patch: Partial<AirBridgeSettings>) =>
     request<SettingsInfo>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
-  remote: (action: RemoteAction) =>
-    request<{ action: RemoteAction }>('/api/remote', { method: 'POST', body: JSON.stringify({ action }) }),
+  remote: (cmd: RemoteAction | RemoteCommand) => {
+    const payload = typeof cmd === 'string' ? { action: cmd } : cmd;
+    return request<RemoteResult>('/api/remote', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  remoteAudit: () => request<{ entries: RemoteAuditEntry[] }>('/api/remote/audit'),
   openFolder: () => request<{ dir: string }>('/api/open-folder', { method: 'POST', body: '{}' }),
+  // ---- QR Khách gửi file (chủ PC quản lý) ----
+  guestSessions: () =>
+    request<{ sessions: GuestSessionInfo[]; pending: GuestPendingItem[]; settings: AirBridgeSettings }>(
+      '/api/guest/sessions',
+    ),
+  createGuestSession: (payload?: {
+    label?: string;
+    ttlMinutes?: number;
+    maxFileMb?: number;
+    maxTotalMb?: number;
+    maxFiles?: number;
+    requireApproval?: boolean;
+  }) =>
+    request<GuestSessionCreated>('/api/guest/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  revokeGuestSession: (id: string) =>
+    request<{ session: GuestSessionInfo }>(`/api/guest/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  approveGuestPending: (id: string) =>
+    request<{ item?: InboxItem; files?: FileItem[] }>(
+      `/api/guest/pending/${encodeURIComponent(id)}/approve`,
+      { method: 'POST', body: '{}' },
+    ),
+  rejectGuestPending: (id: string) =>
+    request<{ rejected: string }>(`/api/guest/pending/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  // ---- HTTPS cục bộ (tùy chọn) ----
+  tlsStatus: () => request<LocalTlsStatus>('/api/tls/status'),
+  generateTlsCert: () => request<LocalTlsStatus>('/api/tls/generate', { method: 'POST', body: '{}' }),
+  deleteTlsCert: () => request<LocalTlsStatus>('/api/tls/cert', { method: 'DELETE' }),
 };
+
+export interface FileTargetRef {
+  name: string;
+  relativePath?: string;
+  inboxId?: string;
+}
+
+export function resolveFileEndpoint(target: string | FileTargetRef): { url: string; downloadName: string } {
+  if (typeof target === 'string') {
+    return { url: `/api/files/${encodeURIComponent(target)}`, downloadName: target };
+  }
+  if (target.inboxId && target.relativePath && target.relativePath.includes('/')) {
+    return {
+      url: `/api/inbox/${encodeURIComponent(target.inboxId)}/download`,
+      downloadName: target.name,
+    };
+  }
+  return { url: `/api/files/${encodeURIComponent(target.name)}`, downloadName: target.name };
+}
 
 /** Upload 1 file bằng XHR để có tiến độ, tốc độ, ETA và hủy chủ động (AbortSignal). Field multipart: "file". */
 export function uploadFile(
@@ -247,38 +574,133 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
-/**
- * Tải file từ PC qua fetch + ReadableStream kèm tự động nối tiếp (Range + If-Range) khi đứt mạng,
- * hiển thị tiến độ, tốc độ, ETA và cho phép hủy.
- * (Với file quá lớn trên thiết bị ít RAM, PWA vẫn giữ liên kết tải trực tiếp của trình duyệt.)
- */
-export async function downloadFileWithProgress(
-  name: string,
-  expectedSize: number,
-  onProgress: (metrics: DownloadProgressInfo) => void,
+/** Upload 1 file theo từng đoạn nối tiếp kèm kiểm tra SHA-256 cuối file (tự nối tiếp khi đứt mạng). */
+export function uploadFileWithResume(
+  file: File,
+  onProgress: (metrics: ResumableUploadProgress) => void,
   signal?: AbortSignal,
-): Promise<{ resumedCount: number }> {
-  const result = await downloadResumable({
-    url: `/api/files/${encodeURIComponent(name)}`,
+): Promise<ResumableUploadResult<FileItem>> {
+  return uploadFileResumable<FileItem>({
+    file,
     token: auth.token,
-    expectedSize,
     onProgress,
     signal,
   });
-  const blob = new Blob(result.chunks as BlobPart[], { type: result.contentType });
-  result.chunks.length = 0;
-  triggerBlobDownload(blob, name);
-  return { resumedCount: result.resumedCount };
+}
+
+/** Gửi file từ máy tính chủ (/desktop hoặc Electron) sang iPhone đã ghép. */
+export async function sendFileFromDesktop(
+  file: File,
+  targetDeviceId?: string,
+  onProgress?: (metrics: TransferMetrics) => void,
+  signal?: AbortSignal,
+): Promise<{ files: FileItem[]; targetDeviceName: string; onlineTargets: number }> {
+  if (signal?.aborted) throw new TransferCancelledError('Đã hủy gửi file');
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const meter = new TransferMeter(file.size);
+    let lastEmit = 0;
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const cleanup = () => signal?.removeEventListener('abort', onAbort);
+
+    const qs = targetDeviceId ? `?targetDeviceId=${encodeURIComponent(targetDeviceId)}` : '';
+    xhr.open('POST', `/api/desktop/send${qs}`);
+    if (targetDeviceId) xhr.setRequestHeader('X-Target-Device-Id', targetDeviceId);
+    onProgress?.(meter.update(0, file.size));
+    xhr.upload.onprogress = (e) => {
+      const now = Date.now();
+      const total = e.lengthComputable && e.total > 0 ? e.total : file.size;
+      if (now - lastEmit >= 80 || e.loaded >= total) {
+        lastEmit = now;
+        onProgress?.(meter.update(e.loaded, total, now));
+      }
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new TransferCancelledError('Đã hủy gửi file'));
+    };
+    xhr.onload = () => {
+      cleanup();
+      let body: Envelope<{ files: FileItem[]; targetDeviceName: string; onlineTargets: number }> | null = null;
+      try {
+        body = JSON.parse(xhr.responseText) as Envelope<{
+          files: FileItem[];
+          targetDeviceName: string;
+          onlineTargets: number;
+        }>;
+      } catch {
+        /* không phải JSON */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body?.ok && body.data) {
+        onProgress?.(meter.finish());
+        resolve(body.data);
+      } else {
+        reject(new ApiError(httpStatusMessage(xhr.status, body?.error), { status: xhr.status }));
+      }
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(createNetworkError('upload', typeof navigator !== 'undefined' && navigator.onLine === false));
+    };
+    const form = new FormData();
+    form.append('file', file);
+    xhr.send(form);
+  });
 }
 
 /**
- * Tải ảnh xem trước qua endpoint /api/files/:filename kèm header Authorization: Bearer
+ * Tải file từ PC qua fetch + ReadableStream kèm tự động nối tiếp (Range + If-Range) khi đứt mạng,
+ * kiểm tra SHA-256 khi server/file có hash, hiển thị tiến độ, tốc độ, ETA và cho phép hủy.
+ */
+export async function downloadFileWithProgress(
+  target: string | FileTargetRef,
+  expectedSize: number,
+  onProgress: (metrics: DownloadProgressInfo) => void,
+  signal?: AbortSignal,
+  expectedSha256?: string,
+): Promise<{ resumedCount: number; checksumStatus: 'verified' | 'mismatch' | 'unverified'; sha256: string }> {
+  const { url, downloadName } = resolveFileEndpoint(target);
+  const result = await downloadResumable({
+    url,
+    token: auth.token,
+    expectedSize,
+    expectedSha256,
+    onProgress,
+    signal,
+  });
+  if (result.checksumStatus === 'mismatch') {
+    result.chunks.length = 0;
+    throw new ChecksumMismatchError(
+      'File tải về bị lỗi khi truyền qua Wi-Fi — hãy bấm Tải lại.',
+      {
+        expectedSha256: result.expectedSha256 ?? expectedSha256 ?? '',
+        actualSha256: result.sha256,
+      },
+    );
+  }
+  const blob = new Blob(result.chunks as BlobPart[], { type: result.contentType });
+  result.chunks.length = 0;
+  triggerBlobDownload(blob, downloadName);
+  return {
+    resumedCount: result.resumedCount,
+    checksumStatus: result.checksumStatus,
+    sha256: result.sha256,
+  };
+}
+
+/**
+ * Tải ảnh xem trước kèm header Authorization: Bearer
  * (KHÔNG đưa token vào URL/log) rồi tạo Object URL trong bộ nhớ. Người gọi phải tự revokeObjectURL.
  */
-export async function fetchImagePreviewUrl(name: string, signal?: AbortSignal): Promise<string> {
+export async function fetchImagePreviewUrl(
+  target: string | FileTargetRef,
+  signal?: AbortSignal,
+): Promise<string> {
+  const { url, downloadName } = resolveFileEndpoint(target);
   let res: Response;
   try {
-    res = await fetch(`/api/files/${encodeURIComponent(name)}`, {
+    res = await fetch(url, {
       headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : undefined,
       signal,
     });
@@ -292,20 +714,21 @@ export async function fetchImagePreviewUrl(name: string, signal?: AbortSignal): 
     throw new ApiError(httpStatusMessage(res.status, body?.error || body?.message), { status: res.status });
   }
   const rawBlob = await res.blob();
-  const mime = getPreviewImageMime(name);
+  const mime = getPreviewImageMime(downloadName);
   const typedBlob = mime ? new Blob([rawBlob], { type: mime }) : rawBlob;
   return URL.createObjectURL(typedBlob);
 }
 
 /**
- * Đọc tối đa ~64KB đầu của file văn bản qua endpoint /api/files/:filename kèm header Authorization: Bearer
+ * Đọc tối đa ~64KB đầu của file văn bản kèm header Authorization: Bearer
  * và header Range (KHÔNG đưa token vào URL/log, không tải cả file lớn vào RAM).
  */
 export async function fetchTextPreview(
-  name: string,
+  target: string | FileTargetRef,
   expectedSize: number,
   signal?: AbortSignal,
 ): Promise<DecodedTextPreview> {
+  const { url } = resolveFileEndpoint(target);
   const headers: Record<string, string> = {};
   if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
   if (expectedSize > 0) {
@@ -314,7 +737,7 @@ export async function fetchTextPreview(
 
   let res: Response;
   try {
-    res = await fetch(`/api/files/${encodeURIComponent(name)}`, { headers, signal });
+    res = await fetch(url, { headers, signal });
   } catch (err) {
     if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -396,8 +819,9 @@ export async function uploadCamera(file: File): Promise<FileItem[]> {
 }
 
 /** Thẻ <a> không gửi được header nên token đi qua query (dự phòng cho file rất lớn / tải trực tiếp). */
-export function downloadUrl(name: string): string {
-  return `/api/files/${encodeURIComponent(name)}?token=${encodeURIComponent(auth.token ?? '')}`;
+export function downloadUrl(target: string | FileTargetRef): string {
+  const { url } = resolveFileEndpoint(target);
+  return auth.token ? `${url}?token=${encodeURIComponent(auth.token)}` : url;
 }
 
 export function wsUrl(): string {

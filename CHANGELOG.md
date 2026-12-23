@@ -3,15 +3,113 @@
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Mốc nào chưa đo
 trên Windows/iPhone thật đều ghi rõ.
 
-## [Unreleased]
+## [1.3.0] — Chưa phát hành (Unreleased)
 
-Cải tiến độ ổn định truyền file lớn/nối lại, trải nghiệm truyền file, xem trước file,
-lịch sử truyền, UX ghép đôi/khôi phục sau reload, phím tắt desktop, clipboard, độ ổn định
-kết nối và tài liệu demo; mọi kiểm thử tự động mới chạy trên Linux (Vitest 66/66, smoke
-HTTP thật 30/30, tốc độ đo trên loopback không phải Wi-Fi thật), Windows/iPhone/`.exe` thật
-và GitHub Actions thật vẫn **chưa đo** (không khẳng định 100%).
+> **Trạng thái:** Đang ở working tree chưa commit/tag/phát hành (bản phát hành chính thức gần nhất trên GitHub là **v1.0.1**).
+> Kiểm thử tự động chạy trên Linux (**Vitest 86/86**, **smoke HTTP thật 44/44**, đo UI 390px + 1280px bằng Chromium headless);
+> **Windows thật, iPhone thật, file `.exe` và GitHub Actions thật vẫn chưa đo** (không khẳng định 100%).
+> Khác mạng Internet (P2P/TURN) và AirDrop thật (AWDL) để dành **kế hoạch 2.0** (chỉ có tài liệu thiết kế/nợ, không gắn tính năng giả).
 
 ### Added
+- **QR Khách gửi file (`apps/server/src/guest.ts`, `GuestApp.tsx`, `GuestAccessSection.tsx`)**:
+  - Chủ PC (từ `/desktop` hoặc thiết bị đã ghép) tạo phiên QR khách với thời hạn cấu hình `1–60` phút (mặc định **10 phút**);
+    token ngẫu nhiên `crypto.randomBytes(32)` chỉ hiển thị **một lần** lúc tạo, server chỉ lưu băm SHA-256 trong
+    `data/guest-sessions.json` (`0600`), thu hồi tức thì (`DELETE /api/guest/sessions/:id`) và tự vô hiệu khi hết hạn (`410`).
+  - Trang khách tối giản tiếng Việt nền đen `/guest` (không cần cài app, xóa `?token=` khỏi thanh địa chỉ ngay khi mở):
+    CHỈ cho phép gửi file và văn bản vào Hộp thư. Hook `onRequest` chặn `403` mọi yêu cầu mang token khách gọi tới API chủ PC
+    (`/api/files`, `/api/inbox`, `/api/clipboard`, `/api/remote`, `/api/devices`, `/api/settings`, `/api/tls/*`, `/ws`, …).
+  - Giới hạn mặc định an toàn (cấu hình trong Cài đặt nâng cao): tối đa **50 MB/file**, **200 MB/phiên**, **10 file/phiên**,
+    giới hạn tốc độ **10 lần gửi/phút** (`429` + `Retry-After`). Mặc định chế độ **chờ chủ PC duyệt** (`guestAutoAccept: false`):
+    file khách nằm tại `data/guest-quarantine/<sessionId>/` ngoài `Downloads/AirBridge` cho tới khi bấm **Duyệt vào Hộp thư**
+    hoặc **Từ chối & xóa** (xóa sạch file tạm). File chương trình/script luôn gắn cảnh báo và không bao giờ tự mở;
+    path traversal trên tên file khách bị chặn thẳng `400`.
+- **Đứt mạng gửi tiếp + kiểm tra file nguyên vẹn SHA-256 (`apps/server/src/resumable.ts`, `apps/web/src/upload-resume.ts`, `sha256.ts`, `packages/shared/src/sha256.ts`)**:
+  - Upload theo đoạn nối tiếp (`/api/uploads/init`, `GET /api/uploads/:id`, `PUT /api/uploads/:id/chunk`,
+    `POST /api/uploads/:id/complete`, `DELETE /api/uploads/:id`): lưu `.part` tạm tại `data/uploads/`, ngắt giữa đoạn
+    tự cắt về mốc offset an toàn gần nhất để gửi tiếp chính xác; client tự đồng bộ vị trí và gửi tiếp khi rớt mạng hoặc sau reload.
+  - Thuật toán `IncrementalSha256` (FIPS 180-4) thuần TypeScript 0 dependency, O(1) RAM — chạy được cả trên HTTP LAN nơi
+    `crypto.subtle` bị khóa; giới hạn tự tính phía client **256 MB trên di động/Safari** và **512 MB trên máy tính**
+    (server luôn tính SHA-256 theo luồng stream cho mọi kích thước file). Download nối tiếp (`download-resume.ts`) bổ sung
+    kiểm chứng đối chiếu `X-AirBridge-SHA256` theo luồng.
+  - Hiển thị trạng thái kiểm tra nguyên vẹn rõ ràng (`đang kiểm tra` / `đã kiểm tra file nguyên vẹn` / `file bị lỗi khi gửi`)
+    trong API, hàng đợi, Hộp thư và lịch sử truyền. File sai mã kiểm tra trả `422` (không báo thành công giả), gắn nhãn rõ
+    và giữ riêng an toàn tại `data/checksum-quarantine/`, tuyệt đối không tự xóa.
+- **Tùy chọn Bảo mật LAN / HTTPS cục bộ (`apps/server/src/tls.ts`, `docs/lan-https-design.md`)**:
+  - Giữ HTTP mặc định kèm ghi chú Wi-Fi nhà; thêm tùy chọn bật/tắt `httpsEnabled` (mặc định TẮT) trong **Cài đặt nâng cao** trên `/desktop`.
+    Sinh bộ Local Root CA + chứng chỉ máy chủ ECDSA P-256 X.509v3 (hạn 365 ngày ≤ 398 ngày ATS, SAN IP/localhost) thuần `node:crypto`
+    + ASN.1 DER (0 dependency, chạy cả Windows & Linux không cần OpenSSL CLI), mở cổng HTTPS đồng hành `8766` khi bật, cung cấp tải
+    `airbridge-local-ca.crt` + hướng dẫn tin cậy từng bước tiếng Việt và cảnh báo giới hạn/rủi ro (chưa đo iPhone thật).
+- **Windows tiện tay (`apps/desktop/src/windows-integration.ts`, `apps/desktop/src/main.ts`, `apps/desktop/build/installer.nsh`, `DesktopSendSection.tsx`)**:
+  - Thêm API localhost `POST /api/desktop/send` và sự kiện WebSocket `send-to-device` gửi file từ PC sang iPhone đã ghép
+    (chọn đích thiết bị khi có nhiều iPhone, thông báo nút **Tải ngay** trên PWA).
+  - Electron bổ sung cửa sổ kéo-thả gọn (`?mode=drop`) từ Tray, hỗ trợ `--send-file`, và tùy chọn menu chuột phải Explorer
+    **“Gửi sang iPhone (AirBridge)”** qua `HKCU` registry (không cần admin, guard `process.platform === "win32"`, Linux/dev no-op,
+    gỡ cài đặt NSIS tự xóa khóa registry qua `customUnInstall`). *Chưa test trên Windows thật.*
+- **Tài liệu thiết kế Khác mạng — kế hoạch 2.0 (`docs/remote-access-design.md`)**:
+  - Dừng trung thực ở tài liệu thiết kế (nợ cho kế hoạch 2.0 cùng AirDrop thật AWDL, không gắn UI giả, không relay tự bịa):
+    phân tích WebRTC/STUN/TURN/CGNAT, so sánh VPN cá nhân (WireGuard/Tailscale) vs tự host Signaling+TURN vs relay dự án,
+    chi phí, riêng tư, rủi ro lạm dụng và tiêu chí nghiệm thu.
+- **Test v1.3.0**: thêm 10 test Vitest (`apps/server/test/v130.test.ts`: vòng đời/băm SHA-256/hết hạn/thu hồi token khách,
+  cách ly quyền 403 trên toàn bộ API chủ + WS, khu cách ly duyệt/từ chối xóa + file thực thi không tự mở, giới hạn dung lượng/số file/rate limit/path traversal thô,
+  `IncrementalSha256` khớp `node:crypto`, ngắt giữa chunk + resume + `verified`, sai checksum 422 + cách ly không xóa + download checksum,
+  sinh CA/Leaf X.509v3 + bắt tay HTTPS thật, PC→iPhone targeted WS, guard `win32`/HKCU/`--send-file`) và 9 mục smoke HTTP thật →
+  tổng Vitest **86/86**, smoke **44/44**.
+
+### Changed
+- **Đơn giản hóa & chuẩn hóa UX toàn diện (1.2–1.3)**:
+  - Tiếng Việt đời thường trên toàn bộ màn hình chính (bỏ thuật ngữ kỹ thuật như `checksum`, `SHA-256`, `token`, `allowlist`, `rate limit`, `Bearer` khỏi màn hình chính; chỉ để chi tiết kỹ thuật trong phần gấp gọn / **Cài đặt nâng cao**).
+  - Gấp gọn các mục nâng cao (quy tắc phân loại Hộp thư chi tiết, giới hạn QR khách, HTTPS cục bộ, nhật ký điều khiển PC/Audit, Phím tắt iOS Shortcuts) vào **Cài đặt nâng cao** trên `/desktop`; mặc định an toàn dùng được ngay.
+  - Tổ chức lại `/desktop` gọn gàng (hàng trên: Ghép đôi 3 bước + Thiết bị & nút bật/tắt Điều khiển PC rõ ràng; phía dưới: 4 tab `Hộp thư & Gửi file`, `QR khách`, `Chép & dán`, `Cài đặt`).
+  - Tối ưu dùng một tay trên iPhone 390px: thanh điều hướng dưới cùng vừa tầm ngón cái (`min-h-[52px]`), mỗi màn hình một nút chính rõ nhất, điều khiển PC chia 3 chế độ (`Chuột`, `Gõ chữ`, `Slide/Loa`), đồng hồ đếm ngược QR khách nổi bật, xác nhận 2 bước chống bấm nhầm cho hành động nguy hiểm (khóa màn hình PC, tắt/thu hồi QR khách, từ chối/xóa file khách, mở thư mục file chương trình, ngắt ghép đôi).
+  - Kiểm chứng bằng Chromium headless ở **390×844** và **1280×900**: 0px tràn ngang, 100% nút chạm ≥44px, chữ chính ≥14px, 0 thuật ngữ kỹ thuật ngoài phần gấp gọn.
+
+---
+
+## [1.2.0] — Chưa phát hành (Unreleased)
+
+> **Trạng thái:** Đã hoàn thiện trong working tree (gộp cùng bản đích 1.3.0 trước khi phát hành);
+> mọi kiểm thử tự động chạy trên Linux (**Vitest 76/76** tại mốc này, **smoke 35/35**), **Windows/iPhone thật chưa đo**.
+
+### Added
+- **Hộp thư PC thông minh (`apps/server/src/inbox.ts`, `SmartInboxSection.tsx`)**:
+  - Tự phân loại file nhận vào 6 nhóm (`Ảnh`, `Video`, `Tài liệu`, `Âm thanh`, `File nén`, `Khác`)
+    theo đuôi + MIME; tuỳ chọn tạo thư mục con theo loại và/hoặc theo ngày (`YYYY-MM-DD`) trong
+    `Downloads/AirBridge` (mặc định tắt thư mục con để giữ nguyên đường dẫn phẳng cũ); chống path
+    traversal và symlink ở mọi cấp đường dẫn (kể cả tên loại/ngày do server sinh).
+  - Tùy chọn giữ hoặc bỏ file HEIC gốc sau khi chuyển JPG thành công (`heicKeepOriginal`, mặc định BẬT;
+    lỗi chuyển đổi luôn giữ bản gốc), hiển thị trạng thái chuyển đổi trong Hộp thư.
+  - Phát hiện trùng file bằng SHA-256 tính theo luồng stream trong lúc ghi (không nạp file lớn vào RAM),
+    gắn nhãn "trùng với `<tên file>`", tuyệt đối không tự xóa hay ghi đè file người dùng.
+  - Nhận diện file thực thi/script (`.exe`, `.msi`, `.bat`, `.cmd`, `.ps1`, `.sh`, `.js`, `.vbs`,
+    `.scr`, `.jar`…): gắn nhãn cảnh báo rõ, KHÔNG BAO GIỜ tự mở và chặn mở trực tiếp qua API (`403`),
+    chỉ cho mở thư mục để người dùng tự kiểm tra.
+  - Text/link nhận được hiển thị thành thẻ hành động trong Hộp thư: sao chép, mở link (chỉ `http`/`https`;
+    `javascript:`/`file:`/`data:` bị từ chối hoặc gắn nhãn chặn), lưu đoạn chữ thành `.txt` vào thư mục
+    `Văn bản` khi người dùng bấm. Tự mở link/file **mặc định TẮT**.
+  - API Inbox (`/api/inbox`, `/api/inbox/text`, `/api/inbox/:id/save-text`, `/api/inbox/:id/open`,
+    `/api/inbox/:id/open-folder`, `/api/inbox/:id/download`) yêu cầu thiết bị đã ghép (hoặc localhost PC),
+    kiểm chứng đường dẫn trong thư mục AirBridge và kiểm tra khả năng nền tảng (`PlatformAdapter.openFile`).
+  - Giao diện Hộp thư tiếng Việt mobile-first nền đen/Liquid Glass đồng nhất trên cả PWA và `/desktop`:
+    lọc theo loại, tìm không dấu, badge trạng thái, khu cài đặt quy tắc, vùng chạm `>=44px`.
+  - *Nợ kỹ thuật*: OCR ảnh chụp màn hình chưa làm (không giả lập OCR vì thiếu công cụ nhẹ offline/giấy phép rõ).
+- **Điều khiển PC bằng iPhone (`apps/server/src/remote.ts`, `RemoteControlSection.tsx`, `platform.ts`)**:
+  - Nâng cấp `POST /api/remote` với schema allowlist cứng trong `@airbridge/shared`: touchpad
+    (`mouse-move`, `mouse-click`, `mouse-right-click`, `mouse-scroll`), bàn phím (`keyboard-text` ≤500 ký tự,
+    `keyboard-key` allowlist gồm `Enter`, `Backspace`, `Tab`, `Escape`, `Space`, mũi tên, `Home`/`End`/`PageUp`/`PageDown`,
+    `F1`–`F12`), trình chiếu (`present-prev`, `present-next`), âm lượng/media và khóa màn hình (`lock`).
+  - Bảo mật cứng: tuyệt đối không nhận lệnh shell tuỳ ý, validate chặt giới hạn `dx`/`dy`/cuộn/độ dài chữ,
+    chỉ thiết bị đã ghép (`401`) + công tắc `remoteEnabled` mặc định TẮT (`403`), rate limit riêng hai ngăn
+    (touchpad 60/s mượt mà, lệnh rời rạc 20/2s chống flood → `429`), audit log tối thiểu (`GET /api/remote/audit`
+    localhost-only + structured log ghi thời gian/thiết bị/loại action, tuyệt đối KHÔNG log nội dung chữ gõ/clipboard).
+  - `WindowsAdapter` tái dùng cơ chế `execFile` + `user32.dll` args cố định/stdin UTF-8 (chưa đo Windows thật);
+    `PosixAdapter` trên Linux/dev dùng chế độ mock/no-op có ghi loại lệnh để kiểm thử logic và UI.
+  - Giao diện Điều khiển mobile-first (`RemoteControlSection.tsx`): vùng touchpad lớn + thanh cuộn dọc đặt
+    `touch-action: none`, nút click trái/phải/cuộn, ô gửi chữ + phím đặc biệt + F1–F12, trình chiếu/media/khóa máy.
+  - *Nợ kỹ thuật*: tắt/khởi động lại PC chưa bật để tránh rủi ro mất dữ liệu và chưa kiểm chứng Windows thật.
+- **Test mới vòng này**: thêm 10 test Vitest (`apps/server/test/v105.test.ts`: đủ 6 loại file, thư mục con theo loại/ngày,
+  HEIC giữ/bỏ gốc, trùng SHA-256 không xóa file, link `http`/`https` vs `javascript:`/`file:`, lưu `.txt` vào `Văn bản`,
+  path traversal + symlink thư mục phân loại, file thực thi cảnh báo + chặn mở trực tiếp, remote allowlist/auth/validate/rate-limit/audit
+  không lộ chữ gõ, Linux mock adapter) và 5 mục smoke HTTP thật (`scripts/smoke-test.mjs`) → tổng Vitest **76/76**, smoke **35/35**.
 - **Truyền file nâng cao trên PWA**: hiển thị tốc độ truyền (`MB/s` theo cửa sổ trượt)
   và thời gian còn lại ước tính (ETA) khi upload và download; hàng đợi nhiều file
   tuần tự rõ trạng thái từng file (`Đang chờ`, `Đang gửi`, `Hoàn tất`, `Đã hủy`,
@@ -81,6 +179,8 @@ và GitHub Actions thật vẫn **chưa đo** (không khẳng định 100%).
   smoke 30/30.
 
 ### Fixed
+- Đóng ngay kết nối HTTP keep-alive rỗi khi dừng server (`forceCloseConnections: "idle"`), tránh treo khi thoát app hoặc chạy test.
+- Cấu hình ESLint bổ sung `globals.browser` cho `docs/**/*.js` để `pnpm lint` sạch toàn repo.
 - Trang `/desktop` gửi clipboard không còn tự nhận lại sự kiện WebSocket `clipboard`
   của chính mình (tránh hiện toast nhầm như nhận từ iPhone).
 - Hiển thị rõ cảnh báo lỗi chuyển đổi HEIC (`conversionError`) ngay trên thẻ file

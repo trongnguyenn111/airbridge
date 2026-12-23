@@ -1,6 +1,6 @@
 /* AirBridge service worker: cache app shell để "Thêm vào MH chính" mở nhanh.
    Không bao giờ cache /api hay /ws — dữ liệu LAN luôn lấy trực tiếp từ server. */
-const CACHE = 'airbridge-shell-v3';
+const CACHE = 'airbridge-shell-v4';
 const SHELL = ['/', '/desktop', '/manifest.json', '/icons/icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,8 +18,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
-  // Không bao giờ cache URL chứa PIN ghép đôi/token.
-  if (url.searchParams.has('pair') || url.searchParams.has('token')) return;
+  // Không bao giờ cache URL chứa PIN ghép đôi/token hoặc trang khách.
+  if (url.pathname.startsWith('/guest') || url.searchParams.has('pair') || url.searchParams.has('token')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

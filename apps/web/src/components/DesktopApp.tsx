@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   api, desktopWsUrl, formatTime, toVietnameseError,
-  type ClipItem, type Device, type PairingCreate, type SettingsInfo, type WsEvent,
+  type ClipItem, type Device, type GuestPendingItem, type GuestSessionCreated,
+  type GuestSessionInfo, type InboxItem, type LocalTlsStatus, type PairingCreate,
+  type PlatformCapabilities, type RemoteAuditEntry, type SettingsInfo, type WsEvent,
 } from '../api';
 import {
   appendTransferHistory, clearTransferHistory, loadTransferHistory, TRANSFER_HISTORY_KEY,
@@ -12,9 +14,14 @@ import { DEFAULT_PIN_TTL_MS, getPairingCountdown } from '../pairing';
 import { matchDesktopShortcut } from '../shortcuts';
 import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
+import DesktopSendSection from './DesktopSendSection';
+import GuestAccessSection from './GuestAccessSection';
+import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
+
+type DesktopTab = 'inbox' | 'guest' | 'clip' | 'settings';
 
 function pairUrl(data: PairingCreate): string {
   const base = data.pairUrl || data.url || data.lanUrl || `${location.origin}/`;
@@ -22,8 +29,27 @@ function pairUrl(data: PairingCreate): string {
   return `${base}${base.includes('?') ? '&' : '?'}pair=${encodeURIComponent(data.pin)}`;
 }
 
+const REMOTE_ACTION_LABELS: Record<string, string> = {
+  'mouse-move': 'Di chuột',
+  'mouse-click': 'Chuột trái',
+  'mouse-right-click': 'Chuột phải',
+  'mouse-scroll': 'Cuộn trang',
+  'keyboard-text': 'Gõ chữ (ẩn nội dung)',
+  'keyboard-key': 'Bấm phím',
+  'present-prev': 'Slide trước',
+  'present-next': 'Slide sau',
+  'volume-up': 'Tăng âm',
+  'volume-down': 'Giảm âm',
+  mute: 'Tắt tiếng',
+  'media-play-pause': 'Phát / Dừng',
+  'media-next': 'Bài sau',
+  'media-prev': 'Bài trước',
+  lock: 'Khóa màn hình',
+};
+
 export default function DesktopApp() {
   const toast = useToast();
+  const [activeTab, setActiveTab] = useState<DesktopTab>('inbox');
   const [serverName, setServerName] = useState('');
   const [pairing, setPairing] = useState<PairingCreate | null>(null);
   const [qr, setQr] = useState('');
@@ -32,26 +58,52 @@ export default function DesktopApp() {
   const [creating, setCreating] = useState(false);
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [devicesError, setDevicesError] = useState('');
+  const [confirmRevokeDeviceId, setConfirmRevokeDeviceId] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [transferHistory, setTransferHistory] = useState<TransferHistoryEntry[]>(() => loadTransferHistory());
   const [clipText, setClipText] = useState('');
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxError, setInboxError] = useState('');
+  const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(null);
   const [settingsInfo, setSettingsInfo] = useState<SettingsInfo | null>(null);
   const [settingsError, setSettingsError] = useState('');
   const [downloadDirInput, setDownloadDirInput] = useState('');
+  const [guestSessions, setGuestSessions] = useState<GuestSessionInfo[]>([]);
+  const [guestPending, setGuestPending] = useState<GuestPendingItem[]>([]);
+  const [guestCreating, setGuestCreating] = useState(false);
+  const [latestGuestCreated, setLatestGuestCreated] = useState<GuestSessionCreated | null>(null);
+  const [tlsStatus, setTlsStatus] = useState<LocalTlsStatus | null>(null);
+  const [tlsBusy, setTlsBusy] = useState(false);
+  const [confirmDeleteCert, setConfirmDeleteCert] = useState(false);
+  const [remoteAudit, setRemoteAudit] = useState<RemoteAuditEntry[]>([]);
   const [wsStatus, setWsStatus] = useState<WsConnStatus>({ state: 'connecting', attempt: 0, nextRetryAt: null });
+
+  const isDropMode =
+    typeof location !== 'undefined' &&
+    new URLSearchParams(location.search).get('mode') === 'drop';
 
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
   const clipSearchRef = useRef<HTMLInputElement>(null);
+  const pendingFocusClipSearchRef = useRef(false);
   const qrCloseBtnRef = useRef<HTMLButtonElement>(null);
   const downloadDirDirtyRef = useRef(false);
 
   const retryWaitSec = useRetryCountdown(wsStatus.state === 'reconnecting' ? wsStatus.nextRetryAt : null);
 
+  useEffect(() => {
+    if (!confirmRevokeDeviceId && !confirmDeleteCert) return;
+    const t = setTimeout(() => {
+      setConfirmRevokeDeviceId(null);
+      setConfirmDeleteCert(false);
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [confirmRevokeDeviceId, confirmDeleteCert]);
+
   const handleClearHistory = useCallback(() => {
-    if (!window.confirm('Xóa toàn bộ lịch sử truyền gần đây trên trình duyệt này?')) return;
     clearTransferHistory();
     setTransferHistory([]);
     toast('Đã xóa lịch sử truyền', 'ok');
@@ -61,6 +113,7 @@ export default function DesktopApp() {
     try {
       const info = await api.settings();
       setSettingsInfo(info);
+      if (info.capabilities) setCapabilities(info.capabilities);
       setSettingsError('');
       if (info.serverName) setServerName(info.serverName);
       if (forceSyncInput || !downloadDirDirtyRef.current) {
@@ -69,15 +122,131 @@ export default function DesktopApp() {
       }
     } catch (e) {
       setSettingsError(
-        toVietnameseError(e, 'Không tải được cài đặt (trang Cài đặt chỉ dùng trên chính máy tính).'),
+        toVietnameseError(e, 'Không tải được cài đặt (chỉ chỉnh được trên chính máy tính chạy AirBridge).'),
       );
     }
   }, []);
+
+  const loadInbox = useCallback(async () => {
+    setInboxLoading(true);
+    try {
+      const res = await api.inbox();
+      setInboxItems(res.items ?? []);
+      setCapabilities(res.capabilities ?? null);
+      setInboxError('');
+    } catch (e) {
+      setInboxError(toVietnameseError(e, 'Không tải được Hộp thư PC'));
+    } finally {
+      setInboxLoading(false);
+    }
+  }, []);
+
+  const loadGuests = useCallback(async () => {
+    try {
+      const res = await api.guestSessions();
+      setGuestSessions(res.sessions ?? []);
+      setGuestPending(res.pending ?? []);
+    } catch {
+      /* giữ trạng thái cũ */
+    }
+  }, []);
+
+  const loadTls = useCallback(async () => {
+    try {
+      setTlsStatus(await api.tlsStatus());
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
+
+  const loadRemoteAudit = useCallback(async () => {
+    try {
+      const res = await api.remoteAudit();
+      setRemoteAudit(res.entries ?? []);
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
+
+  async function handleCreateGuestSession(opts: { label: string; ttlMinutes: number }) {
+    setGuestCreating(true);
+    try {
+      const created = await api.createGuestSession(opts);
+      setLatestGuestCreated(created);
+      toast('Đã mở mã QR cho khách — cho khách quét mã ngay nhé', 'ok');
+      void loadGuests();
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không tạo được mã QR khách'), 'error');
+    } finally {
+      setGuestCreating(false);
+    }
+  }
+
+  async function handleRevokeGuestSession(id: string) {
+    try {
+      await api.revokeGuestSession(id);
+      setLatestGuestCreated((cur) => (cur?.session.id === id ? null : cur));
+      toast('Đã tắt mã QR khách ngay lập tức', 'ok');
+      void loadGuests();
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không tắt được mã QR khách'), 'error');
+    }
+  }
+
+  async function handleApproveGuestPending(id: string) {
+    try {
+      await api.approveGuestPending(id);
+      toast('Đã nhận file của khách vào Hộp thư PC ✅', 'ok');
+      void loadGuests();
+      void loadInbox();
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không duyệt được file này'), 'error');
+    }
+  }
+
+  async function handleRejectGuestPending(id: string) {
+    try {
+      await api.rejectGuestPending(id);
+      toast('Đã từ chối và xóa file tạm 🗑️', 'info');
+      void loadGuests();
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không xóa được file này'), 'error');
+    }
+  }
+
+  async function handleGenerateTlsCert() {
+    setTlsBusy(true);
+    try {
+      const next = await api.generateTlsCert();
+      setTlsStatus(next);
+      toast('Đã tạo chứng chỉ HTTPS cục bộ mới', 'ok');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không tạo được chứng chỉ cục bộ'), 'error');
+    } finally {
+      setTlsBusy(false);
+    }
+  }
+
+  async function handleDeleteTlsCert() {
+    setConfirmDeleteCert(false);
+    setTlsBusy(true);
+    try {
+      const next = await api.deleteTlsCert();
+      setTlsStatus(next);
+      void loadSettings();
+      toast('Đã xóa chứng chỉ cục bộ và tắt HTTPS', 'info');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không xóa được chứng chỉ'), 'error');
+    } finally {
+      setTlsBusy(false);
+    }
+  }
 
   async function patchSettings(patch: Partial<SettingsInfo['settings']>, okMsg: string) {
     try {
       const info = await api.updateSettings(patch);
       setSettingsInfo((prev) => (prev ? { ...prev, ...info } : info));
+      if (info.capabilities) setCapabilities(info.capabilities);
       setSettingsError('');
       if ('downloadDir' in patch) {
         setDownloadDirInput(info.settings.downloadDir);
@@ -87,6 +256,49 @@ export default function DesktopApp() {
     } catch (e) {
       toast(toVietnameseError(e, 'Không lưu được cài đặt'), 'error');
       void loadSettings(true);
+    }
+  }
+
+  async function handleSendInboxText(text: string) {
+    try {
+      const created = await api.sendInboxText({ text });
+      setInboxItems((prev) => [created, ...prev.filter((x) => x.id !== created.id)].slice(0, 300));
+      toast(
+        created.linkSafety === 'blocked'
+          ? 'Đã lưu ghi chú (liên kết không an toàn đã bị chặn mở)'
+          : 'Đã lưu vào Hộp thư PC',
+        created.linkSafety === 'blocked' ? 'info' : 'ok',
+      );
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không thêm được vào Hộp thư'), 'error');
+    }
+  }
+
+  async function handleOpenInboxItem(item: InboxItem) {
+    try {
+      const res = await api.openInboxItem(item.id);
+      toast(res.opened === 'link' ? 'Đã mở link trên PC 🌐' : 'Đã mở file trên PC 🖥️', 'ok');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không mở được mục này trên PC'), 'error');
+    }
+  }
+
+  async function handleOpenInboxFolder(item: InboxItem) {
+    try {
+      await api.openInboxFolder(item.id);
+      toast('Đã mở thư mục chứa file 📂', 'ok');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không mở được thư mục trên PC'), 'error');
+    }
+  }
+
+  async function handleSaveInboxText(item: InboxItem) {
+    try {
+      const res = await api.saveInboxText(item.id);
+      setInboxItems((prev) => prev.map((x) => (x.id === item.id ? res.item : x)));
+      toast(`Đã lưu thành file ${res.file.relativePath}`, 'ok');
+    } catch (e) {
+      toast(toVietnameseError(e, 'Không lưu được file văn bản'), 'error');
     }
   }
 
@@ -102,35 +314,35 @@ export default function DesktopApp() {
   const copyText = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Đã copy vào clipboard PC', 'ok');
+      toast('Đã sao chép', 'ok');
     } catch {
       const ta = document.createElement('textarea');
       ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
       const ok = document.execCommand('copy');
       ta.remove();
-      toast(ok ? 'Đã copy vào clipboard PC' : 'Không copy tự động được — hãy chọn đoạn chữ rồi bấm Ctrl+C', ok ? 'ok' : 'error');
+      toast(ok ? 'Đã sao chép' : 'Không tự sao chép được — hãy bôi đen chữ rồi bấm Ctrl+C', ok ? 'ok' : 'error');
     }
   }, [toast]);
 
   const quickPaste = useCallback(async () => {
     if (!navigator.clipboard?.readText) {
       clipInputRef.current?.focus();
-      toast('Trình duyệt không hỗ trợ đọc clipboard — hãy bấm Ctrl+V hoặc dùng “Kéo clipboard PC”', 'error');
+      toast('Hãy bấm Ctrl+V vào ô nhập hoặc bấm “Lấy từ bộ nhớ tạm PC”', 'info');
       return;
     }
     try {
       const text = await navigator.clipboard.readText();
       if (!text) {
-        toast('Clipboard hiện đang trống', 'info');
+        toast('Bộ nhớ tạm hiện đang trống', 'info');
         return;
       }
       setClipText(text);
       clipInputRef.current?.focus();
-      toast('Đã dán nhanh từ clipboard', 'ok');
+      toast('Đã dán vào ô nhập', 'ok');
     } catch {
       clipInputRef.current?.focus();
-      toast('Trình duyệt chặn đọc clipboard — hãy bấm Ctrl+V vào ô nhập hoặc bấm “Kéo clipboard PC”', 'error');
+      toast('Trình duyệt chặn đọc tự động — hãy bấm Ctrl+V vào ô nhập', 'info');
     }
   }, [toast]);
 
@@ -138,10 +350,13 @@ export default function DesktopApp() {
     api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
     void loadDevices();
     void loadClip();
+    void loadInbox();
     void loadSettings();
+    void loadGuests();
+    void loadTls();
+    void loadRemoteAudit();
     const poll = setInterval(() => { void loadDevices(); void loadClip(); }, 8000);
 
-    // WebSocket localhost tự nối lại với exponential backoff.
     const handle = createReconnectingWs({
       getUrl: desktopWsUrl,
       onStatus: setWsStatus,
@@ -149,13 +364,17 @@ export default function DesktopApp() {
         api.status().then((s) => setServerName(s.serverName ?? '')).catch(() => {});
         void loadDevices();
         void loadClip();
+        void loadInbox();
         void loadSettings();
+        void loadGuests();
+        void loadTls();
+        void loadRemoteAudit();
         if (reconnected) {
-          toast('🟢 Đã nối lại kết nối với máy chủ AirBridge', 'ok');
+          toast('🟢 Đã nối lại với máy chủ AirBridge', 'ok');
         }
       },
       onUnauthorized: () => {
-        toast('Trang desktop chỉ hoạt động trên chính máy tính chạy AirBridge (localhost)', 'error');
+        toast('Trang quản lý này chỉ mở trên chính máy tính chạy AirBridge', 'error');
       },
       onMessage: (raw) => {
         let msg: WsEvent;
@@ -163,22 +382,53 @@ export default function DesktopApp() {
         if (msg.type === 'open-link' && msg.url) {
           const opened = window.open(msg.url, '_blank', 'noopener');
           if (opened) toast(`Đã mở link từ ${msg.from ?? 'iPhone'}`, 'ok');
-          else toast(`Trình duyệt chặn cửa sổ mới — hãy cho phép popup cho trang này, hoặc mở tay: ${msg.url}`, 'error');
+          else toast(`Trình duyệt chặn mở tab mới — hãy cho phép popup hoặc mở link: ${msg.url}`, 'error');
+        } else if (msg.type === 'inbox' && msg.item) {
+          const incoming = msg.item;
+          setInboxItems((prev) => {
+            const idx = prev.findIndex((x) => x.id === incoming.id);
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = incoming;
+              return copy;
+            }
+            return [incoming, ...prev].slice(0, 300);
+          });
         } else if (msg.type === 'upload') {
           const name = msg.file?.name ?? '';
-          toast(`📥 Nhận file: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          toast(`📥 Nhận file mới: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
           if (name) {
-            setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done' }));
+            setTransferHistory(
+              appendTransferHistory({
+                fileName: name,
+                direction: 'download',
+                size: msg.file?.size ?? 0,
+                status: 'done',
+                checksumStatus: msg.file?.checksumStatus,
+              }),
+            );
           }
+          void loadInbox();
+        } else if (msg.type === 'guest-session') {
+          void loadGuests();
+        } else if (msg.type === 'guest-pending') {
+          if (msg.action === 'added' && msg.item) {
+            toast(`🎟️ Khách vừa gửi “${msg.item.title}” — chờ bạn duyệt`, 'info', {
+              label: 'Xem ngay',
+              onClick: () => setActiveTab('guest'),
+            });
+          }
+          void loadGuests();
         } else if (msg.type === 'camera') {
           const name = msg.file?.name ?? '';
-          toast(`📸 Ảnh chụp mới: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
+          toast(`📸 Ảnh mới chụp: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
           if (name) {
             setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done' }));
           }
+          void loadInbox();
         } else if (msg.type === 'pairing') {
           const deviceLabel = msg.device?.name ?? 'thiết bị mới';
-          toast(`📱 Đã ghép đôi: ${deviceLabel}`, 'ok');
+          toast(`📱 Đã ghép đôi thành công: ${deviceLabel}`, 'ok');
           setLastPairedDevice(deviceLabel);
           setPairing(null);
           setQr('');
@@ -195,7 +445,7 @@ export default function DesktopApp() {
               : prev,
           );
         } else if (msg.type === 'revoke') {
-          toast('Một thiết bị vừa hủy ghép đôi', 'info');
+          toast('Một thiết bị vừa ngắt ghép đôi', 'info');
           void loadDevices();
         } else if (msg.type === 'settings' && msg.settings) {
           void loadSettings();
@@ -203,13 +453,13 @@ export default function DesktopApp() {
           const text = msg.item?.text ?? '';
           const preview = text.length > 70 ? `${text.slice(0, 70)}…` : text;
           if (msg.item?.source === 'system') {
-            toast(`📋 Đã cập nhật clipboard PC: ${preview}`, 'info');
+            toast(`📋 Đã lấy chữ mới từ máy tính: ${preview}`, 'info');
           } else {
-            const from = msg.item?.from || 'thiết bị khác';
+            const from = msg.item?.from || 'điện thoại';
             toast(
-              `📋 Clipboard từ ${from}: ${preview}`,
+              `📋 Chữ mới từ ${from}: ${preview}`,
               'ok',
-              text ? { label: 'Copy', onClick: () => void copyText(text) } : undefined,
+              text ? { label: 'Sao chép', onClick: () => void copyText(text) } : undefined,
             );
           }
           void loadClip();
@@ -225,9 +475,8 @@ export default function DesktopApp() {
       handle.close();
       wsRef.current = null;
     };
-  }, [loadDevices, loadClip, loadSettings, copyText, toast]);
+  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteAudit, copyText, toast]);
 
-  // Đồng bộ lịch sử truyền nếu tab khác cùng origin cập nhật/xóa.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === TRANSFER_HISTORY_KEY || e.key === null) {
@@ -238,7 +487,17 @@ export default function DesktopApp() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  // Phím tắt desktop: "/" hoặc Ctrl+K focus ô tìm clipboard, Esc đóng lightbox/modal.
+  useEffect(() => {
+    if (activeTab === 'clip' && pendingFocusClipSearchRef.current) {
+      pendingFocusClipSearchRef.current = false;
+      clipSearchRef.current?.focus();
+      clipSearchRef.current?.select();
+    }
+    if (activeTab === 'settings') {
+      void loadRemoteAudit();
+    }
+  }, [activeTab, loadRemoteAudit]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const action = matchDesktopShortcut(e, { hasOpenModal: qrLightboxOpen });
@@ -247,15 +506,19 @@ export default function DesktopApp() {
         setQrLightboxOpen(false);
       } else if (action === 'focus-clipboard-search') {
         e.preventDefault();
-        clipSearchRef.current?.focus();
-        clipSearchRef.current?.select();
+        if (activeTab === 'clip') {
+          clipSearchRef.current?.focus();
+          clipSearchRef.current?.select();
+        } else {
+          pendingFocusClipSearchRef.current = true;
+          setActiveTab('clip');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [qrLightboxOpen]);
+  }, [qrLightboxOpen, activeTab]);
 
-  // Khóa cuộn nền và focus nút đóng khi mở lightbox QR.
   useEffect(() => {
     if (!qrLightboxOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -277,10 +540,10 @@ export default function DesktopApp() {
       setQr(await QRCode.toDataURL(pairUrl(data), {
         width: 560, margin: 2, color: { dark: '#0b1020', light: '#ffffff' },
       }));
-      toast('Đã tạo mã PIN ghép đôi', 'ok');
+      toast('Đã tạo mã QR & PIN ghép đôi — dùng iPhone quét ngay nhé', 'ok');
     } catch (e) {
       toast(
-        toVietnameseError(e, 'Không tạo được PIN (trang này chỉ dùng trên chính máy tính)'),
+        toVietnameseError(e, 'Không tạo được mã ghép đôi (chỉ tạo được trên chính máy tính chạy AirBridge)'),
         'error',
       );
     } finally { setCreating(false); }
@@ -290,10 +553,10 @@ export default function DesktopApp() {
     const id = device.id ?? device.deviceId;
     const name = device.deviceName ?? device.name ?? 'thiết bị này';
     if (!id) return;
-    if (!window.confirm(`Thu hồi ghép đôi của ${name}? Thiết bị sẽ bị đăng xuất ngay.`)) return;
+    setConfirmRevokeDeviceId(null);
     try {
       await api.revokeDevice(id);
-      toast(`Đã thu hồi ${name}`, 'ok');
+      toast(`Đã ngắt ghép đôi với ${name}`, 'ok');
       void loadDevices();
     } catch (e) { toast(toVietnameseError(e, 'Thu hồi thất bại'), 'error'); }
   }
@@ -310,7 +573,11 @@ export default function DesktopApp() {
   const isPinExpired = Boolean(countdown?.isExpired);
   const isPinActive = Boolean(pairing && countdown && !countdown.isExpired);
 
-  // Tự đóng lightbox QR nếu PIN vừa hết hạn.
+  const activeGuestCount = useMemo(
+    () => guestSessions.filter((s) => !s.revoked && s.expiresAt > now).length,
+    [guestSessions, now],
+  );
+
   useEffect(() => {
     if (isPinExpired && qrLightboxOpen) setQrLightboxOpen(false);
   }, [isPinExpired, qrLightboxOpen]);
@@ -319,25 +586,57 @@ export default function DesktopApp() {
     && ['localhost', '127.0.0.1'].includes(location.hostname);
 
   const pairingStatusBadge = isPinActive
-    ? { label: '🟡 Đang chờ iPhone quét QR / nhập PIN', cls: 'border-amber-400/35 bg-amber-500/15 text-amber-100' }
+    ? { label: '🟡 Chờ iPhone quét QR', cls: 'border-amber-400/40 bg-amber-500/15 text-amber-100' }
     : isPinExpired
-      ? { label: '🔴 Mã PIN đã hết hạn', cls: 'border-red-400/35 bg-red-500/15 text-red-100' }
+      ? { label: '⏰ Mã đã hết giờ', cls: 'border-amber-400/45 bg-amber-500/15 text-amber-100' }
       : lastPairedDevice
-        ? { label: `🟢 Vừa ghép đôi: ${lastPairedDevice}`, cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
+        ? { label: `🟢 Vừa ghép: ${lastPairedDevice}`, cls: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100' }
         : (devices?.length ?? 0) > 0
-          ? { label: `🟢 Đã ghép đôi ${devices?.length} thiết bị`, cls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100' }
-          : { label: '⚪ Chưa có thiết bị ghép đôi', cls: 'border-white/15 bg-white/8 text-slate-300' };
+          ? { label: `🟢 ${devices?.length} thiết bị đã ghép`, cls: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100' }
+          : { label: '⚪ Chưa ghép iPhone', cls: 'border-white/15 bg-white/8 text-slate-200' };
 
-  const activeStep = isPinActive ? 2 : lastPairedDevice ? 3 : 1;
+  const activeStep = isPinActive ? 2 : (devices?.length ?? 0) > 0 || lastPairedDevice ? 3 : 1;
+
+  // Chế độ cửa sổ kéo-thả gọn cho Electron Tray / Explorer trên Windows (?mode=drop)
+  if (isDropMode) {
+    return (
+      <div className="mx-auto w-full max-w-lg px-4 py-5">
+        <DesktopSendSection
+          compact
+          devices={devices ?? []}
+          onSent={(fileName, size) => {
+            setTransferHistory(
+              appendTransferHistory({
+                fileName,
+                direction: 'upload',
+                size,
+                status: 'done',
+                checksumStatus: 'verified',
+              }),
+            );
+          }}
+        />
+        <div className="mt-3 text-center">
+          <a href="/desktop" className="text-sm text-slate-300 underline hover:text-white">
+            Mở giao diện AirBridge đầy đủ →
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-8">
+    <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-6 sm:pt-8">
       <header className="glass flex flex-wrap items-center justify-between gap-3 rounded-3xl px-5 py-4">
         <div className="flex items-center gap-3">
-          <img src="/icons/icon.png" alt="" className="h-12 w-12 rounded-2xl" />
+          <img src="/icons/icon.png" alt="" className="h-11 w-11 rounded-2xl" />
           <div>
-            <h1 className="text-xl font-bold leading-tight">AirBridge <span className="text-slate-400">· Máy tính</span></h1>
-            <p className="text-sm text-slate-400">{serverName ? `Máy chủ: ${serverName}` : 'Kết nối iPhone qua mạng LAN'}</p>
+            <h1 className="text-xl font-bold leading-tight text-slate-50">
+              AirBridge <span className="text-slate-300">· Máy tính</span>
+            </h1>
+            <p className="text-sm text-slate-300">
+              {serverName ? `Máy: ${serverName} · Dùng trong Wi-Fi nhà` : 'Gửi file & điều khiển PC qua Wi-Fi nhà'}
+            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -346,71 +645,90 @@ export default function DesktopApp() {
             onReconnect={() => wsRef.current?.reconnectNow()}
             hideRetryButton={wsStatus.state === 'reconnecting' || wsStatus.state === 'offline'}
           />
-          <a href="/" className="btn-soft text-sm">Mở giao diện điện thoại →</a>
+          <a href="/" className="btn-soft text-sm">Bản điện thoại →</a>
         </div>
       </header>
 
       {(wsStatus.state === 'reconnecting' || wsStatus.state === 'offline') && (
         <div
           role="status"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-3 text-xs text-amber-100"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-sm text-amber-100"
         >
           <span>
             {wsStatus.state === 'offline'
-              ? '⚠️ Mất kết nối mạng — sẽ tự nối lại với máy chủ AirBridge khi sẵn sàng.'
+              ? '⚠️ Mất kết nối mạng — sẽ tự nối lại với AirBridge khi sẵn sàng.'
               : retryWaitSec !== null && retryWaitSec > 0
-                ? `⚠️ Mất kết nối tới máy chủ AirBridge trên máy tính — tự nối lại sau ${retryWaitSec}s (lần ${wsStatus.attempt}).`
-                : `⚠️ Đang thử nối lại tới máy chủ AirBridge (lần ${wsStatus.attempt})…`}
+                ? `⚠️ Mất kết nối tới AirBridge trên máy tính — tự nối lại sau ${retryWaitSec}s.`
+                : '⚠️ Đang thử nối lại tới máy chủ AirBridge…'}
           </span>
           <button
             type="button"
             onClick={() => wsRef.current?.reconnectNow()}
-            className="rounded-xl border border-amber-300/40 bg-amber-400/20 px-3 py-1 font-semibold text-amber-50 transition hover:bg-amber-400/30 active:scale-95"
+            className="btn-warn !rounded-xl text-sm"
           >
             Nối lại ngay
           </button>
         </div>
       )}
 
+      {guestPending.length > 0 && activeTab !== 'guest' && (
+        <div
+          role="status"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 px-4 py-3 text-sm text-amber-100"
+        >
+          <span>
+            🎟️ Có <strong>{guestPending.length} mục</strong> do khách gửi đang chờ bạn duyệt nhận.
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('guest')}
+            className="btn-warn !rounded-xl text-sm"
+          >
+            Xem &amp; duyệt ngay →
+          </button>
+        </div>
+      )}
+
+      {/* Hàng đầu: Ghép đôi 3 bước + Thiết bị & Công tắc điều khiển PC */}
       <div className="mt-5 grid gap-5 md:grid-cols-2">
-        <section className="glass rounded-[2rem] p-6">
+        <section className="glass rounded-[2rem] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xl font-bold">Ghép đôi iPhone</h2>
-            <span className={`rounded-full border px-3 py-1 text-xs font-medium ${pairingStatusBadge.cls}`}>
+            <h2 className="text-xl font-bold text-slate-50">🔗 Ghép đôi iPhone</h2>
+            <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${pairingStatusBadge.cls}`}>
               {pairingStatusBadge.label}
             </span>
           </div>
 
-          <ol className="mt-3 space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-xs leading-relaxed text-slate-300">
-            <li className={`flex items-start gap-2.5 ${activeStep === 1 ? 'text-slate-100' : ''}`}>
-              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-bold ${
-                activeStep > 1 ? 'bg-emerald-500/25 text-emerald-200' : 'bg-sky-500/25 text-sky-200'
+          <ol className="mt-3.5 space-y-2 rounded-2xl border border-white/12 bg-white/[0.04] p-4 text-sm leading-relaxed text-slate-200">
+            <li className="flex items-start gap-2.5">
+              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                activeStep > 1 ? 'bg-emerald-500/25 text-emerald-100' : 'bg-sky-500/25 text-sky-100'
               }`}>1</span>
-              <span>Bấm <strong>Tạo mã PIN ghép đôi</strong> (PC và iPhone dùng chung Wi-Fi nhà).</span>
+              <span>Bấm <strong>Tạo mã QR ghép đôi</strong> (cùng Wi-Fi nhà).</span>
             </li>
-            <li className={`flex items-start gap-2.5 ${activeStep === 2 ? 'text-slate-100' : ''}`}>
-              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-bold ${
-                activeStep > 2 ? 'bg-emerald-500/25 text-emerald-200' : activeStep === 2 ? 'bg-amber-500/30 text-amber-100' : 'bg-white/10 text-slate-400'
+            <li className="flex items-start gap-2.5">
+              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                activeStep > 2 ? 'bg-emerald-500/25 text-emerald-100' : activeStep === 2 ? 'bg-amber-500/30 text-amber-100' : 'bg-white/10 text-slate-300'
               }`}>2</span>
-              <span>Mở <strong>Camera iPhone</strong> quét mã QR (hoặc mở địa chỉ LAN rồi nhập 6 số PIN).</span>
+              <span>Dùng <strong>Camera iPhone</strong> quét mã QR hoặc nhập 6 số PIN.</span>
             </li>
-            <li className={`flex items-start gap-2.5 ${activeStep === 3 ? 'text-slate-100' : ''}`}>
-              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-bold ${
-                activeStep === 3 ? 'bg-emerald-500/25 text-emerald-200' : 'bg-white/10 text-slate-400'
+            <li className="flex items-start gap-2.5">
+              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                activeStep === 3 ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/10 text-slate-300'
               }`}>3</span>
-              <span>Bấm <strong>Ghép đôi</strong> trên iPhone — hoàn tất để gửi file &amp; clipboard hai chiều.</span>
+              <span>Gửi file từ iPhone và xem ngay trong <strong>Hộp thư PC</strong> bên dưới.</span>
             </li>
           </ol>
 
           {lastPairedDevice && !pairing && (
-            <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100">
-              ✅ Đã ghép đôi thành công với <strong>{lastPairedDevice}</strong>! Mã PIN cũ đã tự hủy sau 1 lần dùng.
+            <div className="mt-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/12 px-4 py-3 text-sm text-emerald-100">
+              ✅ Đã ghép đôi thành công với <strong>{lastPairedDevice}</strong>! Bạn có thể bắt đầu gửi file ngay.
             </div>
           )}
 
           {!pairing ? (
-            <button className="btn-primary mt-5 w-full py-4 text-base" disabled={creating} onClick={() => void createPin()}>
-              {creating ? 'Đang tạo…' : lastPairedDevice ? '🔗 Tạo mã PIN ghép thêm thiết bị' : '🔗 Tạo mã PIN ghép đôi'}
+            <button className="btn-primary mt-4 min-h-[52px] w-full text-base" disabled={creating} onClick={() => void createPin()}>
+              {creating ? 'Đang tạo mã…' : (devices?.length ?? 0) > 0 ? '🔗 Tạo mã QR ghép thêm máy' : '🔗 Tạo mã QR ghép đôi'}
             </button>
           ) : (
             <div className="mt-5 flex flex-col items-center text-center">
@@ -420,12 +738,12 @@ export default function DesktopApp() {
                     <div className="relative">
                       <img
                         src={qr}
-                        alt="Mã QR đã hết hạn"
-                        className="w-56 max-w-full rounded-3xl bg-white p-2 opacity-35 grayscale shadow-2xl"
+                        alt="Mã QR đã hết giờ"
+                        className="w-52 max-w-full rounded-3xl bg-white p-2 opacity-35 grayscale shadow-2xl"
                       />
                       <span className="absolute inset-0 flex items-center justify-center">
-                        <span className="rounded-xl border border-red-400/50 bg-slate-950/85 px-3.5 py-1.5 text-sm font-bold text-red-200 shadow-lg">
-                          ⏰ PIN đã hết hạn
+                        <span className="rounded-xl border border-amber-400/50 bg-slate-950/90 px-3.5 py-1.5 text-sm font-bold text-amber-100 shadow-lg">
+                          ⏰ Đã hết giờ
                         </span>
                       </span>
                     </div>
@@ -433,53 +751,51 @@ export default function DesktopApp() {
                     <button
                       type="button"
                       onClick={() => setQrLightboxOpen(true)}
-                      title="Bấm để phóng to mã QR (Esc để đóng)"
+                      title="Bấm để phóng to mã QR"
                       className="group relative rounded-3xl focus:outline-none focus:ring-4 focus:ring-sky-400/40"
                     >
                       <img
                         src={qr}
                         alt={`Mã QR ghép đôi, PIN ${pairing.pin}`}
-                        className="w-56 max-w-full rounded-3xl bg-white p-2 shadow-2xl transition group-hover:scale-[1.02]"
+                        className="w-52 max-w-full rounded-3xl bg-white p-2 shadow-2xl transition group-hover:scale-[1.02]"
                       />
-                      <span className="mt-1.5 block text-[11px] text-slate-400 group-hover:text-sky-300">
-                        🔍 Bấm vào QR để phóng to
+                      <span className="mt-1.5 block text-xs text-slate-300 group-hover:text-sky-200">
+                        🔍 Bấm vào mã QR để phóng to
                       </span>
                     </button>
                   )}
                 </div>
               )}
 
-              <p className="mt-4 text-sm text-slate-400">Mã PIN (dùng một lần)</p>
-              <p className={`text-5xl font-extrabold tracking-[.3em] ${isPinExpired ? 'text-slate-500 line-through' : ''}`}>
+              <p className="mt-3 text-sm text-slate-300">Mã PIN (dùng 1 lần)</p>
+              <p className={`text-4xl font-extrabold tracking-[.28em] sm:text-5xl ${isPinExpired ? 'text-slate-400 line-through' : 'text-white'}`}>
                 {pairing.pin}
               </p>
 
               {countdown && (
                 <div className="mt-3 w-full max-w-xs">
                   {countdown.isExpired ? (
-                    <div role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3.5 text-left text-xs leading-relaxed text-red-100">
-                      <p className="font-semibold text-red-200">
-                        ⏰ Mã PIN đã hết hiệu lực (sau {countdown.totalSec} giây).
-                      </p>
-                      <p className="mt-1 text-red-100/90">
-                        Vì bảo mật, mỗi mã chỉ sống ngắn và dùng 1 lần. Hãy bấm nút bên dưới để tạo PIN/QR mới rồi quét lại trên iPhone.
+                    <div role="alert" className="rounded-2xl border border-amber-400/45 bg-amber-500/12 px-4 py-3.5 text-left text-sm leading-relaxed text-amber-100">
+                      <p className="font-semibold">⏰ Mã ghép đôi đã hết giờ.</p>
+                      <p className="mt-1 text-xs text-amber-100/90">
+                        Bấm nút bên dưới để tạo mã mới rồi quét lại trên iPhone.
                       </p>
                       <button
                         type="button"
-                        className="btn-primary mt-3 w-full py-2.5 text-sm"
+                        className="btn-primary mt-3 w-full text-sm"
                         disabled={creating}
                         onClick={() => void createPin()}
                       >
-                        {creating ? 'Đang tạo…' : '↻ Tạo mã PIN mới'}
+                        {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
                       </button>
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center justify-between text-xs font-medium">
-                        <span className={countdown.isUrgent ? 'text-amber-300' : 'text-sky-200'}>
-                          ⏱️ Còn hiệu lực: {countdown.formatted}
+                      <div className="flex items-center justify-between text-sm font-semibold">
+                        <span className={countdown.isUrgent ? 'text-amber-200' : 'text-cyan-200'}>
+                          ⏱️ Còn {countdown.formatted}
                         </span>
-                        <span className={countdown.isUrgent ? 'text-amber-200' : 'text-slate-400'}>
+                        <span className="text-xs text-slate-300">
                           {countdown.remainingSec} giây
                         </span>
                       </div>
@@ -498,15 +814,13 @@ export default function DesktopApp() {
                 </div>
               )}
 
-              <p className="mt-3 max-w-full break-all text-xs text-slate-500">{pairUrl(pairing)}</p>
               {qrIsLocalhost && (
-                <p className="mt-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
-                  ⚠️ QR đang trỏ tới localhost vì máy chủ chưa trả địa chỉ LAN — điện thoại sẽ không mở được.
-                  Hãy nhập PIN tay trên iPhone, hoặc mở trang này bằng địa chỉ IP LAN của máy tính.
+                <p className="mt-3 rounded-2xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-100">
+                  ⚠️ Máy tính chưa nhận được địa chỉ Wi-Fi nhà — hãy mở AirBridge bằng địa chỉ IP Wi-Fi của PC để iPhone quét được QR.
                 </p>
               )}
               {!isPinExpired && (
-                <button className="btn-soft mt-4" disabled={creating} onClick={() => void createPin()}>
+                <button className="btn-soft mt-4 text-sm" disabled={creating} onClick={() => void createPin()}>
                   {creating ? 'Đang tạo…' : '↻ Tạo mã mới'}
                 </button>
               )}
@@ -514,95 +828,268 @@ export default function DesktopApp() {
           )}
         </section>
 
-        <section className="glass rounded-[2rem] p-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold">Thiết bị đã ghép đôi</h2>
-            <button className="btn-soft !px-3 !py-1.5 text-sm" onClick={() => void loadDevices()}>↻ Làm mới</button>
-          </div>
-          {devicesError && (
-            <p className="mt-4 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">{devicesError}</p>
-          )}
-          {devices === null && !devicesError && <p className="mt-4 text-sm text-slate-400">Đang tải…</p>}
-          {devices?.length === 0 && (
-            <p className="mt-4 text-sm leading-relaxed text-slate-400">
-              Chưa có thiết bị nào. Tạo mã PIN ở khung bên cạnh rồi quét QR bằng iPhone.
-            </p>
-          )}
-          <ul className="mt-4 space-y-3">
-            {devices?.map((d, i) => {
-              const id = d.id ?? d.deviceId ?? String(i);
-              return (
-                <li key={id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
-                  <span className="text-2xl">📱</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2 font-medium">
-                      <span className="truncate">{d.deviceName ?? d.name ?? 'Thiết bị'}</span>
-                      {d.online !== undefined && (
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                            d.online
-                              ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
-                              : 'border-white/10 bg-white/5 text-slate-400'
-                          }`}
-                        >
-                          <span className={`h-1.5 w-1.5 rounded-full ${d.online ? 'dot-live bg-emerald-400' : 'bg-slate-500'}`} />
-                          {d.online ? 'Đang nối' : 'Ngoại tuyến'}
+        <section className="glass flex flex-col justify-between rounded-[2rem] p-5 sm:p-6">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xl font-bold text-slate-50">📱 Thiết bị đã ghép</h2>
+              <button className="btn-ghost !px-3 text-sm" onClick={() => void loadDevices()} aria-label="Làm mới danh sách thiết bị">
+                ↻
+              </button>
+            </div>
+            {devicesError && (
+              <p className="mt-4 rounded-2xl border border-rose-400/40 bg-rose-500/12 px-4 py-3 text-sm text-rose-100">{devicesError}</p>
+            )}
+            {devices === null && !devicesError && <p className="mt-4 text-sm text-slate-300">Đang tải…</p>}
+            {devices?.length === 0 && (
+              <p className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm leading-relaxed text-slate-300">
+                Chưa có iPhone nào kết nối. Bấm <strong>Tạo mã QR ghép đôi</strong> ở khung bên cạnh rồi dùng Camera iPhone quét.
+              </p>
+            )}
+            <ul className="mt-3.5 space-y-2.5">
+              {devices?.map((d, i) => {
+                const id = d.id ?? d.deviceId ?? String(i);
+                const askingRevoke = confirmRevokeDeviceId === id;
+                return (
+                  <li key={id} className="rounded-2xl border border-white/12 bg-white/[0.05] px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <span className="text-2xl">📱</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-50">
+                            <span className="truncate">{d.deviceName ?? d.name ?? 'iPhone'}</span>
+                            {d.online !== undefined && (
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                                  d.online
+                                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100'
+                                    : 'border-white/15 bg-white/5 text-slate-300'
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${d.online ? 'dot-live bg-emerald-400' : 'bg-slate-400'}`} />
+                                {d.online ? 'Đang nối' : 'Chưa mở app'}
+                              </span>
+                            )}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-slate-300">
+                            {d.lastSeenAt ? `Hoạt động ${formatTime(d.lastSeenAt)}` : d.createdAt ? `Ghép lúc ${formatTime(d.createdAt)}` : ''}
+                          </span>
                         </span>
+                      </div>
+
+                      {askingRevoke ? (
+                        <div className="flex gap-2">
+                          <button type="button" className="btn-danger !rounded-xl !px-3 text-xs" onClick={() => void revoke(d)}>
+                            Xác nhận ngắt
+                          </button>
+                          <button type="button" className="btn-ghost !rounded-xl !px-3 text-xs" onClick={() => setConfirmRevokeDeviceId(null)}>
+                            Hủy
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-ghost shrink-0 !px-3 text-sm text-rose-200 hover:!bg-rose-500/15"
+                          onClick={() => setConfirmRevokeDeviceId(id)}
+                        >
+                          Ngắt ghép
+                        </button>
                       )}
-                    </span>
-                    <span className="block text-xs text-slate-400">
-                      {d.createdAt ? `Ghép đôi ${formatTime(d.createdAt)}` : ''}
-                      {d.lastSeenAt ? ` · Hoạt động ${formatTime(d.lastSeenAt)}` : ''}
-                    </span>
-                  </span>
-                  <button className="btn-ghost shrink-0 !text-red-300 hover:!bg-red-500/15" onClick={() => void revoke(d)}>
-                    Thu hồi
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="mt-5 text-xs leading-relaxed text-slate-500">
-            Thu hồi sẽ ngắt kết nối của thiết bị ngay lập tức. Trang máy tính này chỉ nên mở trên chính máy Windows chạy AirBridge.
-          </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Nút bật/tắt Điều khiển PC rõ ràng ngay màn hình chính */}
+          {settingsInfo && (
+            <div className="mt-5 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-slate-50">🎛️ Điều khiển PC bằng iPhone</p>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    {settingsInfo.settings.remoteEnabled
+                      ? 'Đang bật: iPhone đã ghép có thể di chuột, gõ chữ, chuyển slide và chỉnh loa.'
+                      : 'Mặc định tắt để bảo vệ máy. Bật lên khi bạn cần dùng iPhone điều khiển PC.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settingsInfo.settings.remoteEnabled}
+                  onClick={() =>
+                    void patchSettings(
+                      { remoteEnabled: !settingsInfo.settings.remoteEnabled },
+                      !settingsInfo.settings.remoteEnabled
+                        ? 'Đã bật điều khiển PC bằng iPhone'
+                        : 'Đã tắt điều khiển PC bằng iPhone',
+                    )
+                  }
+                  className={`min-h-[44px] shrink-0 rounded-full border px-4 text-sm font-semibold transition active:scale-95 ${
+                    settingsInfo.settings.remoteEnabled
+                      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                      : 'border-white/20 bg-white/10 text-slate-100 hover:bg-white/15'
+                  }`}
+                >
+                  {settingsInfo.settings.remoteEnabled ? '🟢 Đang bật' : '⚪ Đang tắt'}
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </div>
 
-      <div className="mt-5 grid gap-5 md:grid-cols-2">
-        <section className="glass rounded-[2rem] p-6">
-          <h2 className="text-xl font-bold">Clipboard hai chiều</h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-            Văn bản iPhone gửi lên được ghi thẳng vào clipboard Windows. Gửi ngược lại: bấm Dán nhanh,
-            hoặc copy trên PC rồi bấm “Kéo clipboard PC”.
+      {/* Thanh tab tính năng chính gọn gàng */}
+      <nav
+        className="glass mt-5 grid grid-cols-2 gap-1.5 rounded-3xl p-1.5 sm:grid-cols-4"
+        role="tablist"
+        aria-label="Khu làm việc trên máy tính"
+      >
+        {(
+          [
+            { id: 'inbox', label: '📥 Hộp thư & Gửi file', badge: inboxItems.length > 0 ? String(inboxItems.length) : undefined, badgeWarn: false },
+            {
+              id: 'guest',
+              label: '🎟️ QR khách',
+              badge: guestPending.length > 0 ? `${guestPending.length} chờ` : activeGuestCount > 0 ? 'Đang mở' : undefined,
+              badgeWarn: guestPending.length > 0,
+            },
+            { id: 'clip', label: '📋 Chép & dán', badge: undefined, badgeWarn: false },
+            { id: 'settings', label: '⚙️ Cài đặt', badge: undefined, badgeWarn: false },
+          ] as { id: DesktopTab; label: string; badge?: string; badgeWarn: boolean }[]
+        ).map((t) => {
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(t.id)}
+              className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3 text-sm font-semibold transition ${
+                active
+                  ? 'bg-gradient-to-r from-sky-500/85 to-fuchsia-500/80 text-white shadow-lg'
+                  : 'text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <span className="truncate">{t.label}</span>
+              {t.badge && (
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${
+                    t.badgeWarn
+                      ? 'bg-amber-400 text-black'
+                      : active
+                        ? 'bg-white/25 text-white'
+                        : 'bg-white/12 text-slate-100'
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Tab 1: Hộp thư PC + Gửi file PC → iPhone */}
+      {activeTab === 'inbox' && (
+        <div className="mt-5 space-y-5">
+          <SmartInboxSection
+            mode="desktop"
+            items={inboxItems}
+            loading={inboxLoading}
+            error={inboxError}
+            capabilities={capabilities}
+            settings={settingsInfo?.settings ?? null}
+            canEditSettings={Boolean(settingsInfo)}
+            onRefresh={() => void loadInbox()}
+            onSendText={handleSendInboxText}
+            onCopyText={(t) => void copyText(t)}
+            onOpenItem={handleOpenInboxItem}
+            onOpenFolder={handleOpenInboxFolder}
+            onSaveText={handleSaveInboxText}
+          />
+
+          <DesktopSendSection
+            devices={devices ?? []}
+            onSent={(fileName, size) => {
+              setTransferHistory(
+                appendTransferHistory({
+                  fileName,
+                  direction: 'upload',
+                  size,
+                  status: 'done',
+                  checksumStatus: 'verified',
+                }),
+              );
+              void loadInbox();
+            }}
+          />
+
+          <TransferHistorySection
+            entries={transferHistory}
+            onClear={handleClearHistory}
+            collapsible
+            subtitle="Các file gần đây trên trình duyệt này."
+          />
+        </div>
+      )}
+
+      {/* Tab 2: QR Khách gửi file */}
+      {activeTab === 'guest' && (
+        <GuestAccessSection
+          className="mt-5"
+          sessions={guestSessions}
+          pending={guestPending}
+          settings={settingsInfo?.settings ?? null}
+          latestCreated={latestGuestCreated}
+          now={now}
+          creating={guestCreating}
+          onCreateSession={handleCreateGuestSession}
+          onRevokeSession={handleRevokeGuestSession}
+          onApprovePending={handleApproveGuestPending}
+          onRejectPending={handleRejectGuestPending}
+          onCopyUrl={(url) => void copyText(url)}
+          onDismissCreated={() => setLatestGuestCreated(null)}
+          onRefresh={() => void loadGuests()}
+        />
+      )}
+
+      {/* Tab 3: Chép & dán chữ hai chiều */}
+      {activeTab === 'clip' && (
+        <section className="glass mt-5 rounded-[2rem] p-5 sm:p-6">
+          <h2 className="text-xl font-bold text-slate-50">📋 Chép &amp; dán chữ hai chiều</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-300">
+            Chữ iPhone gửi lên sẽ tự nằm sẵn trong bộ nhớ tạm Windows (bấm Ctrl+V để dán). Muốn gửi ngược sang iPhone, nhập bên dưới rồi bấm gửi.
           </p>
-          <textarea ref={clipInputRef} className="field mt-4 resize-y" rows={3} placeholder="Nội dung gửi sang iPhone…"
+          <textarea ref={clipInputRef} className="field mt-4 resize-y text-sm" rows={3} placeholder="Nhập hoặc dán chữ cần gửi sang iPhone…"
             value={clipText} onChange={(e) => setClipText(e.target.value)} />
           <div className="mt-3 flex flex-wrap gap-2.5">
-            <button className="btn-primary flex-1" disabled={!clipText.trim()} onClick={() => void (async () => {
-              try { await api.sendClipboard(clipText); setClipText(''); toast('Đã gửi sang iPhone', 'ok'); void loadClip(); }
+            <button className="btn-primary flex-1 text-sm" disabled={!clipText.trim()} onClick={() => void (async () => {
+              try { await api.sendClipboard(clipText); setClipText(''); toast('Đã gửi chữ sang iPhone', 'ok'); void loadClip(); }
               catch (e) { toast(toVietnameseError(e, 'Gửi thất bại'), 'error'); }
-            })()}>Gửi sang iPhone</button>
-            <button className="btn-soft" onClick={() => void quickPaste()}>📋 Dán nhanh</button>
-            <button className="btn-ghost" onClick={() => void (async () => {
-              try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã kéo clipboard PC vào lịch sử' : 'Clipboard PC chưa có gì mới', 'ok'); void loadClip(); }
-              catch (e) { toast(toVietnameseError(e, 'Không đọc được clipboard PC'), 'error'); }
-            })()}>⬇ Kéo clipboard PC</button>
+            })()}>📤 Gửi sang iPhone</button>
+            <button className="btn-soft text-sm" onClick={() => void quickPaste()}>📋 Dán nhanh</button>
+            <button className="btn-soft text-sm" onClick={() => void (async () => {
+              try { const r = await api.pullClipboard(); toast(r.changed ? 'Đã lấy chữ từ bộ nhớ tạm PC' : 'Máy tính chưa có chữ mới', 'ok'); void loadClip(); }
+              catch (e) { toast(toVietnameseError(e, 'Không đọc được bộ nhớ tạm PC'), 'error'); }
+            })()}>⬇ Lấy từ bộ nhớ tạm PC</button>
           </div>
 
-          <div className="mt-5 flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-200">Lịch sử ({clipItems.length}/50)</h3>
+          <div className="mt-6 flex items-center justify-between gap-2 border-t border-white/10 pt-5">
+            <h3 className="text-base font-semibold text-slate-100">Gần đây ({clipItems.length}/50)</h3>
             {clipQuery.trim() && (
-              <span className="text-xs text-sky-300">Khớp {filteredClipItems.length}/{clipItems.length}</span>
+              <span className="text-xs text-sky-200">Khớp {filteredClipItems.length}/{clipItems.length}</span>
             )}
           </div>
-          <div className="relative mt-2">
+          <div className="relative mt-2.5">
             <input
               ref={clipSearchRef}
               type="search"
-              aria-label="Tìm trong lịch sử clipboard"
-              title="Tìm trong lịch sử clipboard (phím tắt: / hoặc Ctrl+K)"
-              className="field !py-2 !pr-24 text-sm"
-              placeholder="🔍 Tìm trong lịch sử clipboard…"
+              aria-label="Tìm trong lịch sử chép dán"
+              title="Tìm nhanh (phím tắt: / hoặc Ctrl+K)"
+              className="field !py-2.5 !pr-24 text-sm"
+              placeholder="🔍 Tìm nhanh (không cần dấu)…"
               value={clipQuery}
               onChange={(e) => setClipQuery(e.target.value)}
             />
@@ -611,25 +1098,27 @@ export default function DesktopApp() {
                 type="button"
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={() => setClipQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg px-1.5 py-0.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white"
+                className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-sm text-slate-300 hover:bg-white/10 hover:text-white"
               >
                 ✕
               </button>
             ) : (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 text-[11px] text-slate-500"
+                className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 items-center gap-1 text-xs text-slate-400 sm:flex"
               >
                 <kbd className="kbd">/</kbd>
-                <span>hoặc</span>
-                <kbd className="kbd">Ctrl+K</kbd>
               </span>
             )}
           </div>
 
-          {clipItems.length === 0 && <p className="mt-3 text-sm text-slate-400">Chưa có nội dung clipboard nào.</p>}
+          {clipItems.length === 0 && (
+            <p className="mt-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-slate-300">
+              Chưa có chữ nào được đồng bộ. Nhập chữ ở trên hoặc gửi từ iPhone để hiện tại đây.
+            </p>
+          )}
           {clipItems.length > 0 && filteredClipItems.length === 0 && (
-            <p className="mt-3 text-sm text-slate-400">Không thấy mục nào khớp “{clipQuery}”.</p>
+            <p className="mt-3 text-sm text-slate-300">Không thấy mục nào khớp “{clipQuery}”.</p>
           )}
           <ul className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1">
             {filteredClipItems.map((item, i) => (
@@ -637,114 +1126,439 @@ export default function DesktopApp() {
                 <button
                   type="button"
                   onClick={() => void copyText(item.text)}
-                  className="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:bg-white/10 active:scale-[.99]"
+                  className="min-h-[52px] w-full rounded-2xl border border-white/12 bg-white/[0.05] px-4 py-3 text-left transition hover:bg-white/10 active:scale-[.99]"
                 >
-                  <span className="block whitespace-pre-wrap break-words text-sm">{item.text}</span>
-                  <span className="mt-1 block text-xs text-slate-400">
-                    {item.from ? `${item.from} · ` : ''}{formatTime(item.at)} · bấm để copy
+                  <span className="block whitespace-pre-wrap break-words text-sm text-slate-100">{item.text}</span>
+                  <span className="mt-1 block text-xs text-slate-300">
+                    {item.from ? `${item.from} · ` : ''}{formatTime(item.at)} · bấm để sao chép
                   </span>
                 </button>
               </li>
             ))}
           </ul>
         </section>
+      )}
 
-        <section className="glass rounded-[2rem] p-6">
-          <h2 className="text-xl font-bold">📱 iOS Shortcuts Setup</h2>
-          <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-300">
-            <li>Ghép đôi iPhone bằng QR/PIN ở khung trên, rồi trong PWA tab Clipboard bấm “Copy Device Token”.</li>
-            <li>Mở app <strong>Phím tắt</strong> trên iPhone, tạo phím tắt theo hướng dẫn từng bước trong <strong>shortcuts/README.md</strong> (Share Sheet gửi ảnh, Back Tap clipboard 2 chiều).</li>
-            <li>Điền địa chỉ server{settingsInfo?.lanUrl ? <> là <strong className="break-all">{settingsInfo.lanUrl}</strong></> : ' là IP LAN của máy này, cổng 8765'}, kèm header Authorization: Bearer + token.</li>
-          </ol>
-          <p className="mt-3 text-xs leading-relaxed text-slate-500">
-            Shortcuts gọi API gọn: POST /api/shortcuts/upload, GET/POST /api/shortcuts/clipboard,
-            POST /api/shortcuts/open-url, POST /api/shortcuts/camera. Chưa đo trên iPhone thật.
-          </p>
-        </section>
-      </div>
-
-      <section className="glass mt-5 rounded-[2rem] p-6">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xl font-bold">⚙️ Cài đặt</h2>
-          {!settingsInfo && settingsError && (
-            <button type="button" className="btn-soft !px-3 !py-1.5 text-xs" onClick={() => void loadSettings(true)}>
-              ↻ Thử lại
-            </button>
-          )}
-        </div>
-        {!settingsInfo ? (
-          settingsError ? (
-            <p role="alert" className="mt-3 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
-              {settingsError}
-            </p>
-          ) : (
-            <p className="mt-3 text-sm text-slate-400">Đang tải cài đặt… (trang Cài đặt chỉ dùng trên chính máy tính)</p>
-          )
-        ) : (
-          <div className="mt-4 space-y-5">
-            <label className="flex items-start justify-between gap-4">
-              <span>
-                <span className="block font-medium">Tự chuyển HEIC → JPG khi nhận ảnh</span>
-                <span className="block text-sm text-slate-400">Giữ cả file gốc; chuyển lỗi thì chỉ giữ gốc, không mất file.</span>
-              </span>
-              <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
-                checked={settingsInfo.settings.heicConvert}
-                onChange={(e) => void patchSettings({ heicConvert: e.target.checked }, e.target.checked ? 'Đã bật chuyển HEIC → JPG' : 'Đã tắt chuyển HEIC → JPG')} />
-            </label>
-            <label className="flex items-start justify-between gap-4">
-              <span>
-                <span className="block font-medium">Cho phép điều khiển từ xa (âm lượng / media / khóa máy)</span>
-                <span className="block text-sm text-slate-400">Mặc định TẮT. Chỉ bật khi bạn tin các thiết bị đã ghép đôi.</span>
-              </span>
-              <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
-                checked={settingsInfo.settings.remoteEnabled}
-                onChange={(e) => void patchSettings({ remoteEnabled: e.target.checked }, e.target.checked ? 'Đã bật điều khiển từ xa' : 'Đã tắt điều khiển từ xa')} />
-            </label>
+      {/* Tab 4: Cài đặt cơ bản + Cài đặt nâng cao gấp gọn */}
+      {activeTab === 'settings' && (
+        <section className="glass mt-5 rounded-[2rem] p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <label htmlFor="download-dir" className="mb-1.5 block font-medium">Thư mục nhận file</label>
-              <p className="mb-2 text-sm text-slate-400">
-                Đang nhận tại: <span className="break-all text-slate-200">{settingsInfo.effectiveDownloadDir}</span>
-                {' '}(để trống = mặc định Downloads/AirBridge)
+              <h2 className="text-xl font-bold text-slate-50">⚙️ Cài đặt</h2>
+              <p className="mt-0.5 text-sm text-slate-300">
+                Mặc định đã an toàn và dễ dùng ngay — bạn chỉ cần chỉnh khi thật sự cần.
               </p>
-              <div className="flex flex-wrap gap-2.5">
-                <input id="download-dir" className="field min-w-0 flex-1" placeholder="Ví dụ: D:\AirBridge"
-                  value={downloadDirInput} onChange={(e) => {
-                    downloadDirDirtyRef.current = true;
-                    setDownloadDirInput(e.target.value);
-                  }} />
-                <button className="btn-primary" onClick={() => void patchSettings({ downloadDir: downloadDirInput.trim() }, 'Đã đổi thư mục nhận file')}>
-                  Lưu thư mục
-                </button>
-                <button className="btn-soft" onClick={() => void (async () => {
-                  try { await api.openFolder(); }
-                  catch (e) { toast(toVietnameseError(e, 'Không mở được thư mục'), 'error'); }
-                })()}>Mở thư mục nhận</button>
-              </div>
             </div>
-            <p className="text-xs leading-relaxed text-slate-500">
-              Trạng thái: AirBridge {settingsInfo.version ? `v${settingsInfo.version}` : ''} ·
-              nền tảng {settingsInfo.platform ?? '—'} · máy {settingsInfo.serverName ?? '—'} ·
-              {' '}{settingsInfo.devices ?? 0} thiết bị đã ghép đôi.
-            </p>
+            {!settingsInfo && settingsError && (
+              <button type="button" className="btn-soft text-sm" onClick={() => void loadSettings(true)}>
+                ↻ Thử lại
+              </button>
+            )}
           </div>
-        )}
-      </section>
 
-      <TransferHistorySection
-        entries={transferHistory}
-        onClear={handleClearHistory}
-        subtitle="Ghi nhận các file truyền trên trình duyệt này (tối đa 100 mục, chỉ lưu metadata)."
-        className="mt-5"
-      />
+          {!settingsInfo ? (
+            settingsError ? (
+              <p role="alert" className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-sm text-amber-100">
+                {settingsError}
+              </p>
+            ) : (
+              <p className="mt-4 text-sm text-slate-300">Đang tải cài đặt…</p>
+            )
+          ) : (
+            <div className="mt-5 space-y-5">
+              {/* 3 cài đặt cơ bản dễ hiểu */}
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="download-dir" className="mb-1.5 block text-sm font-semibold text-slate-100">
+                    📂 Thư mục lưu file nhận từ iPhone
+                  </label>
+                  <p className="mb-2 text-sm text-slate-300">
+                    Hiện tại: <span className="break-all text-slate-100">{settingsInfo.effectiveDownloadDir}</span>
+                  </p>
+                  <div className="flex flex-wrap gap-2.5">
+                    <input id="download-dir" className="field min-w-0 flex-1 text-sm" placeholder="Để trống = mặc định Downloads/AirBridge"
+                      value={downloadDirInput} onChange={(e) => {
+                        downloadDirDirtyRef.current = true;
+                        setDownloadDirInput(e.target.value);
+                      }} />
+                    <button className="btn-primary text-sm" onClick={() => void patchSettings({ downloadDir: downloadDirInput.trim() }, 'Đã lưu thư mục nhận file')}>
+                      Lưu
+                    </button>
+                    <button className="btn-soft text-sm" onClick={() => void (async () => {
+                      try { await api.openFolder(); }
+                      catch (e) { toast(toVietnameseError(e, 'Không mở được thư mục'), 'error'); }
+                    })()}>📂 Mở thư mục</button>
+                  </div>
+                </div>
 
-      <footer className="glass mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs text-slate-400">
-        <span>⌨️ <strong className="text-slate-200">Phím tắt:</strong></span>
+                <label className="flex min-h-[56px] items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-100">🖼️ Tự đổi ảnh iPhone (HEIC) sang JPG</span>
+                    <span className="block text-xs text-slate-300">Giúp mở ảnh dễ trên Windows; ảnh gốc vẫn giữ nguyên để không mất ảnh.</span>
+                  </span>
+                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
+                    checked={settingsInfo.settings.heicConvert}
+                    onChange={(e) => void patchSettings({ heicConvert: e.target.checked }, e.target.checked ? 'Đã bật tự đổi ảnh sang JPG' : 'Đã tắt tự đổi ảnh sang JPG')} />
+                </label>
+
+                <label className="flex min-h-[56px] items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-100">🎛️ Cho phép điều khiển PC bằng iPhone</span>
+                    <span className="block text-xs text-slate-300">Di chuột, gõ chữ, chuyển slide, chỉnh âm lượng và khóa màn hình (mặc định TẮT).</span>
+                  </span>
+                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
+                    checked={settingsInfo.settings.remoteEnabled}
+                    onChange={(e) => void patchSettings({ remoteEnabled: e.target.checked }, e.target.checked ? 'Đã bật điều khiển PC' : 'Đã tắt điều khiển PC')} />
+                </label>
+              </div>
+
+              {/* Cài đặt nâng cao: gấp gọn mặc định */}
+              <details className="rounded-3xl border border-white/14 bg-white/[0.03] p-4 sm:p-5">
+                <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-base font-bold text-slate-100">
+                  <span>🛠️ Cài đặt nâng cao (Quy tắc Hộp thư, QR khách, HTTPS, Nhật ký &amp; Shortcuts)</span>
+                  <span className="rounded-xl border border-white/15 bg-white/8 px-3 py-1 text-xs font-medium text-slate-200">
+                    Mở / Thu gọn
+                  </span>
+                </summary>
+
+                <div className="mt-5 space-y-6 border-t border-white/10 pt-5">
+                  {/* 1. Quy tắc Hộp thư PC chi tiết */}
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-cyan-200">📥 Quy tắc phân loại Hộp thư chi tiết</h3>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Tự phân loại 6 nhóm file</span>
+                        <span className="block text-xs text-slate-300">Gắn nhãn Ảnh, Video, Tài liệu, Âm thanh, File nén, Khác theo đuôi &amp; MIME.</span>
+                      </span>
+                      <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                        checked={settingsInfo.settings.inboxAutoClassify}
+                        onChange={(e) => void patchSettings({ inboxAutoClassify: e.target.checked }, e.target.checked ? 'Đã bật tự phân loại file' : 'Đã tắt tự phân loại file')} />
+                    </label>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Tạo thư mục con theo loại file</span>
+                        <span className="block text-xs text-slate-300">Lưu vào Downloads/AirBridge/&lt;Loại&gt;/ (mặc định tắt để giữ đường dẫn phẳng cũ).</span>
+                      </span>
+                      <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                        checked={settingsInfo.settings.inboxSubfolderByCategory}
+                        onChange={(e) => void patchSettings({ inboxSubfolderByCategory: e.target.checked }, e.target.checked ? 'Đã bật thư mục con theo loại' : 'Đã tắt thư mục con theo loại')} />
+                    </label>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Tạo thư mục con theo ngày (YYYY-MM-DD)</span>
+                        <span className="block text-xs text-slate-300">Gom file nhận trong ngày vào thư mục ngày hôm nay.</span>
+                      </span>
+                      <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                        checked={settingsInfo.settings.inboxSubfolderByDate}
+                        onChange={(e) => void patchSettings({ inboxSubfolderByDate: e.target.checked }, e.target.checked ? 'Đã bật thư mục con theo ngày' : 'Đã tắt thư mục con theo ngày')} />
+                    </label>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Giữ file HEIC gốc sau khi đổi JPG</span>
+                        <span className="block text-xs text-slate-300">Nếu tắt, chỉ xóa file .heic sau khi đã tạo xong bản .jpg hợp lệ.</span>
+                      </span>
+                      <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                        checked={settingsInfo.settings.heicKeepOriginal}
+                        onChange={(e) => void patchSettings({ heicKeepOriginal: e.target.checked }, e.target.checked ? 'Đã bật giữ ảnh gốc HEIC' : 'Đã tắt giữ ảnh gốc HEIC')} />
+                    </label>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Tự mở link web khi nhận (mặc định TẮT)</span>
+                        <span className="block text-xs text-slate-300">Chỉ mở link http/https hợp lệ; mọi giao thức khác bị chặn.</span>
+                      </span>
+                      <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                        checked={settingsInfo.settings.inboxAutoOpenLinks}
+                        onChange={(e) => void patchSettings({ inboxAutoOpenLinks: e.target.checked }, e.target.checked ? 'Đã bật tự mở link' : 'Đã tắt tự mở link')} />
+                    </label>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Tự mở file an toàn khi nhận (mặc định TẮT)</span>
+                        <span className="block text-xs text-slate-300">File chương trình/script (.exe, .bat, .ps1, .sh, .js, .jar…) KHÔNG BAO GIỜ tự mở.</span>
+                      </span>
+                      <input type="checkbox" className="mt-1 h-6 w-6 shrink-0 accent-sky-500"
+                        checked={settingsInfo.settings.inboxAutoOpenFiles}
+                        onChange={(e) => void patchSettings({ inboxAutoOpenFiles: e.target.checked }, e.target.checked ? 'Đã bật tự mở file an toàn' : 'Đã tắt tự mở file')} />
+                    </label>
+                  </div>
+
+                  {/* 2. Giới hạn QR khách */}
+                  <div className="space-y-4 border-t border-white/10 pt-5">
+                    <h3 className="text-sm font-bold text-cyan-200">🎟️ Giới hạn &amp; duyệt cho QR Khách</h3>
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Tự nhận file khách không cần duyệt (mặc định TẮT)</span>
+                        <span className="block text-xs text-slate-300">Tắt = an toàn: file khách nằm vùng chờ để bạn duyệt hoặc xóa trước khi vào thư mục chính.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-6 w-6 shrink-0 accent-cyan-400"
+                        checked={settingsInfo.settings.guestAutoAccept}
+                        onChange={(e) =>
+                          void patchSettings(
+                            { guestAutoAccept: e.target.checked },
+                            e.target.checked ? 'Đã bật tự nhận file khách' : 'Đã bật chế độ duyệt file khách',
+                          )
+                        }
+                      />
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <label className="text-xs text-slate-200">
+                        Hạn mặc định (phút)
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          className="field mt-1 text-sm"
+                          value={settingsInfo.settings.guestDefaultTtlMinutes}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isInteger(v) && v >= 1 && v <= 60) {
+                              void patchSettings({ guestDefaultTtlMinutes: v }, `Đã đặt hạn QR khách ${v} phút`);
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="text-xs text-slate-200">
+                        Tối đa mỗi file (MB)
+                        <input
+                          type="number"
+                          min={1}
+                          max={500}
+                          className="field mt-1 text-sm"
+                          value={settingsInfo.settings.guestMaxFileMb}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isInteger(v) && v >= 1 && v <= 500) {
+                              const patch: Partial<SettingsInfo['settings']> = { guestMaxFileMb: v };
+                              if (settingsInfo.settings.guestMaxTotalMb < v) patch.guestMaxTotalMb = v;
+                              void patchSettings(patch, `Đã đặt tối đa ${v} MB/file khách`);
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="text-xs text-slate-200">
+                        Tổng dung lượng (MB)
+                        <input
+                          type="number"
+                          min={5}
+                          max={2048}
+                          className="field mt-1 text-sm"
+                          value={settingsInfo.settings.guestMaxTotalMb}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isInteger(v) && v >= Math.max(5, settingsInfo.settings.guestMaxFileMb) && v <= 2048) {
+                              void patchSettings({ guestMaxTotalMb: v }, `Đã đặt tổng phiên khách ${v} MB`);
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="text-xs text-slate-200">
+                        Số file tối đa
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          className="field mt-1 text-sm"
+                          value={settingsInfo.settings.guestMaxFiles}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isInteger(v) && v >= 1 && v <= 100) {
+                              void patchSettings({ guestMaxFiles: v }, `Đã đặt tối đa ${v} file/phiên khách`);
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* 3. Bảo mật LAN / HTTPS cục bộ */}
+                  <div className="space-y-3 border-t border-white/10 pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-indigo-200">🔐 Bảo mật mạng LAN / HTTPS cục bộ (tùy chọn)</h3>
+                      {tlsStatus && (
+                        <span
+                          className={`rounded-full border px-3 py-0.5 text-xs font-semibold ${
+                            tlsStatus.active
+                              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                              : 'border-white/15 bg-white/5 text-slate-300'
+                          }`}
+                        >
+                          {tlsStatus.active ? `🟢 HTTPS cổng ${tlsStatus.httpsPort} đang chạy` : '⚪ Mặc định HTTP LAN'}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-slate-300">
+                      Mặc định AirBridge dùng HTTP trong mạng LAN (không mã hóa đường truyền) để kết nối nhanh không cần cài chứng chỉ — chỉ nên dùng trên Wi-Fi nhà tin cậy, tuyệt đối không mở cổng 8765 ra Internet.
+                    </p>
+
+                    <label className="flex min-h-[48px] items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-slate-100">Bật cổng HTTPS đồng hành dùng chứng chỉ CA cục bộ</span>
+                        <span className="block text-xs text-slate-300">
+                          Cần cài và tin cậy hồ sơ CA trên iPhone, sau đó khởi động lại AirBridge. (Luồng cài CA trên iPhone thật chưa được đo thực tế.)
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="mt-1 h-6 w-6 shrink-0 accent-indigo-400"
+                        checked={settingsInfo.settings.httpsEnabled}
+                        onChange={(e) => {
+                          void patchSettings(
+                            { httpsEnabled: e.target.checked },
+                            e.target.checked
+                              ? 'Đã bật HTTPS cục bộ — khởi động lại AirBridge để áp dụng'
+                              : 'Đã tắt HTTPS cục bộ — khởi động lại AirBridge để áp dụng',
+                          ).then(() => void loadTls());
+                        }}
+                      />
+                    </label>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={tlsBusy}
+                        onClick={() => void handleGenerateTlsCert()}
+                        className="btn-soft !rounded-xl text-sm"
+                      >
+                        {tlsStatus?.hasCert ? '↻ Tạo lại / xoay chứng chỉ' : '🔑 Tạo chứng chỉ CA cục bộ'}
+                      </button>
+                      {tlsStatus?.hasCert && (
+                        <>
+                          <a
+                            href="/api/tls/ca-cert"
+                            download="airbridge-local-ca.crt"
+                            className="btn-soft !rounded-xl border-indigo-400/40 bg-indigo-500/15 text-sm text-indigo-100"
+                          >
+                            ⬇ Tải chứng chỉ CA (.crt)
+                          </a>
+                          {confirmDeleteCert ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={tlsBusy}
+                                onClick={() => void handleDeleteTlsCert()}
+                                className="btn-danger !rounded-xl text-sm"
+                              >
+                                Xác nhận xóa chứng chỉ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCert(false)}
+                                className="btn-ghost !rounded-xl text-sm"
+                              >
+                                Hủy
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={tlsBusy}
+                              onClick={() => setConfirmDeleteCert(true)}
+                              className="btn-warn !rounded-xl text-sm"
+                            >
+                              Xóa chứng chỉ
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {tlsStatus?.hasCert && (
+                      <div className="space-y-1 rounded-xl border border-white/10 bg-black/40 p-3 text-xs leading-relaxed text-slate-300">
+                        {tlsStatus.httpsUrl && (
+                          <p>Địa chỉ HTTPS đồng hành: <strong className="text-indigo-200">{tlsStatus.httpsUrl}</strong></p>
+                        )}
+                        <p className="break-all">CA SHA-256: <span className="font-mono text-slate-300">{tlsStatus.caFingerprint}</span></p>
+                        <p>Hạn chứng chỉ: {tlsStatus.validTo ? formatTime(tlsStatus.validTo) : '—'} (SAN: {(tlsStatus.sanIps ?? []).join(', ')})</p>
+                        {tlsStatus.restartRequired && (
+                          <p className="text-amber-200">⚠️ Hãy khởi động lại AirBridge để áp dụng thay đổi HTTPS.</p>
+                        )}
+                      </div>
+                    )}
+
+                    <details className="rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-xs text-slate-300">
+                      <summary className="cursor-pointer font-medium text-slate-100">
+                        📖 Hướng dẫn cài &amp; tin cậy chứng chỉ CA trên iPhone (từng bước)
+                      </summary>
+                      <ol className="mt-2 list-decimal space-y-1 pl-5 leading-relaxed text-slate-200">
+                        <li>Bấm <strong>Tạo chứng chỉ CA cục bộ</strong>, bật công tắc HTTPS rồi khởi động lại AirBridge.</li>
+                        <li>Trên Safari iPhone mở <code>http://&lt;IP-PC&gt;:8765/api/tls/ca-cert</code> → chọn <strong>Cho phép</strong>.</li>
+                        <li>Vào iPhone: <strong>Cài đặt → Đã tải về hồ sơ → Cài đặt</strong>.</li>
+                        <li>Vào <strong>Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng chỉ</strong> → bật tin cậy <em>AirBridge Local CA</em>.</li>
+                        <li>Truy cập <code>https://&lt;IP-PC&gt;:{tlsStatus?.httpsPort ?? 8766}</code>.</li>
+                      </ol>
+                      <p className="mt-2 text-amber-200">
+                        ⚠️ Giữ bí mật khóa <code>data/tls/ca-key.pem</code> trên PC. Luồng tin cậy CA chưa đo trên iPhone thật — xem <code>docs/lan-https-design.md</code>.
+                      </p>
+                    </details>
+                  </div>
+
+                  {/* 4. Nhật ký điều khiển PC (Audit log) */}
+                  <div className="space-y-3 border-t border-white/10 pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-100">🧾 Nhật ký điều khiển PC (Audit)</h3>
+                        <p className="text-xs text-slate-300">Chỉ ghi thời gian, thiết bị và loại thao tác — tuyệt đối không lưu chữ bạn gõ.</p>
+                      </div>
+                      <button type="button" onClick={() => void loadRemoteAudit()} className="btn-soft !rounded-xl !px-3 text-xs">
+                        ↻ Tải nhật ký
+                      </button>
+                    </div>
+                    {remoteAudit.length === 0 ? (
+                      <p className="text-xs text-slate-400">Chưa có lệnh điều khiển nào trong phiên chạy này.</p>
+                    ) : (
+                      <ul className="max-h-48 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                        {remoteAudit.slice(0, 30).map((entry, idx) => (
+                          <li key={`${entry.at}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-slate-200">
+                            <span>
+                              <strong>{REMOTE_ACTION_LABELS[entry.action] ?? entry.action}</strong> · {entry.deviceName}
+                              {entry.simulated ? ' (mô phỏng Linux)' : ''}
+                            </span>
+                            <span className="text-slate-400">{formatTime(entry.at)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* 5. Phím tắt iPhone (Shortcuts) */}
+                  <div className="space-y-2 border-t border-white/10 pt-5 text-sm text-slate-300">
+                    <h3 className="text-sm font-bold text-slate-100">📱 Phím tắt iPhone (iOS Shortcuts)</h3>
+                    <ol className="list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-200">
+                      <li>Trên iPhone (tab Chép/Dán → Cài đặt nâng cao) bấm sao chép mã ghép nối.</li>
+                      <li>Làm theo từng bước trong <strong>shortcuts/README.md</strong> để tạo phím tắt Share Sheet / Back Tap.</li>
+                      <li>Địa chỉ máy chủ:{' '}
+                        {settingsInfo.lanUrl ? (
+                          <strong className="break-all text-slate-50">{settingsInfo.lanUrl}</strong>
+                        ) : (
+                          'IP Wi-Fi của máy tính, cổng 8765'
+                        )}
+                      </li>
+                    </ol>
+                  </div>
+
+                  {/* Thông tin hệ thống */}
+                  <p className="border-t border-white/10 pt-4 text-xs leading-relaxed text-slate-400">
+                    AirBridge {settingsInfo.version ? `v${settingsInfo.version}` : ''} ·
+                    nền tảng {settingsInfo.platform ?? '—'} · máy {settingsInfo.serverName ?? '—'} ·
+                    {' '}{settingsInfo.devices ?? 0} thiết bị đã ghép.
+                  </p>
+                </div>
+              </details>
+            </div>
+          )}
+        </section>
+      )}
+
+      <footer className="glass mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs text-slate-300">
+        <span>📶 Dùng trong Wi-Fi nhà tin cậy · Không qua đám mây</span>
         <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>
-            <kbd className="kbd">/</kbd> hoặc <kbd className="kbd">Ctrl</kbd>+<kbd className="kbd">K</kbd> tìm lịch sử clipboard
+            <kbd className="kbd">/</kbd> hoặc <kbd className="kbd">Ctrl</kbd>+<kbd className="kbd">K</kbd> tìm chữ đã chép
           </span>
           <span>
-            <kbd className="kbd">Esc</kbd> đóng hộp thoại / lightbox
+            <kbd className="kbd">Esc</kbd> đóng cửa sổ phóng to
           </span>
         </span>
       </footer>
@@ -754,20 +1568,20 @@ export default function DesktopApp() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="qr-lightbox-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-md"
           onClick={(e) => {
             if (e.target === e.currentTarget) setQrLightboxOpen(false);
           }}
         >
           <div className="glass flex w-full max-w-md flex-col items-center rounded-3xl p-6 text-center shadow-2xl">
             <div className="flex w-full items-center justify-between gap-2">
-              <h3 id="qr-lightbox-title" className="text-base font-bold">Mã QR ghép đôi</h3>
+              <h3 id="qr-lightbox-title" className="text-base font-bold text-slate-50">Mã QR ghép đôi</h3>
               <button
                 ref={qrCloseBtnRef}
                 type="button"
                 onClick={() => setQrLightboxOpen(false)}
                 aria-label="Đóng mã QR phóng to"
-                className="rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:bg-white/20"
+                className="btn-soft !rounded-xl !px-3.5 text-sm"
               >
                 ✕ Đóng
               </button>
@@ -777,13 +1591,13 @@ export default function DesktopApp() {
               alt={`Mã QR ghép đôi phóng to, PIN ${pairing.pin}`}
               className="mt-4 w-72 max-w-full rounded-3xl bg-white p-3 shadow-2xl"
             />
-            <p className="mt-4 text-4xl font-extrabold tracking-[.3em]">{pairing.pin}</p>
+            <p className="mt-4 text-4xl font-extrabold tracking-[.3em] text-white">{pairing.pin}</p>
             {countdown && (
-              <p className={`mt-2 text-sm font-medium ${countdown.isUrgent ? 'text-amber-300' : 'text-sky-200'}`}>
+              <p className={`mt-2 text-base font-semibold ${countdown.isUrgent ? 'text-amber-200' : 'text-cyan-200'}`}>
                 ⏱️ Còn hiệu lực: {countdown.formatted} ({countdown.remainingSec} giây)
               </p>
             )}
-            <p className="mt-3 text-[11px] text-slate-400">
+            <p className="mt-3 text-xs text-slate-300">
               Nhấn <kbd className="kbd">Esc</kbd> hoặc chạm nền tối để đóng
             </p>
           </div>

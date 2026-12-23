@@ -9,6 +9,7 @@ body {
   @apply bg-black text-slate-100 antialiased;
   font-family: var(--font-sans);
   min-height: 100dvh;
+  overflow-x: clip;
 }
 
 /* Nền đen + kính mờ (Dark Glassmorphism) */
@@ -18,32 +19,40 @@ body {
 }
 .glass {
   background: linear-gradient(150deg, rgba(255,255,255,.10), rgba(255,255,255,.04));
-  border: 1px solid rgba(255,255,255,.14);
+  border: 1px solid rgba(255,255,255,.15);
   backdrop-filter: blur(18px) saturate(150%);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
   box-shadow: 0 18px 50px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.14);
 }
 .field {
-  @apply w-full rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-base text-slate-50
-         placeholder:text-slate-500 outline-none transition focus:border-sky-400/70 focus:bg-white/10
+  @apply w-full min-h-[44px] rounded-2xl border border-white/18 bg-white/[0.06] px-4 py-3 text-base text-slate-50
+         placeholder:text-slate-400 outline-none transition focus:border-sky-400/75 focus:bg-white/10
          focus:ring-4 focus:ring-sky-400/20;
 }
 .btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 font-semibold text-white
-         bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 shadow-lg shadow-indigo-500/30
-         transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none;
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold text-white
+         bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 shadow-lg shadow-indigo-500/25
+         transition hover:brightness-110 active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none;
 }
 .btn-soft {
-  @apply inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/8 px-4 py-2.5
-         font-medium text-slate-100 transition hover:bg-white/15 active:scale-[.98] disabled:opacity-50;
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-white/18 bg-white/[0.09] px-4 py-2.5
+         text-sm font-medium text-slate-100 transition hover:bg-white/15 active:scale-[.98] disabled:opacity-50;
 }
 .btn-ghost {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium
-         text-slate-300 transition hover:bg-white/10 hover:text-white active:scale-[.98] disabled:opacity-50;
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium
+         text-slate-200 transition hover:bg-white/10 hover:text-white active:scale-[.98] disabled:opacity-50;
+}
+.btn-warn {
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/15
+         px-4 py-2.5 text-sm font-semibold text-amber-100 transition hover:bg-amber-500/25 active:scale-[.98] disabled:opacity-50;
+}
+.btn-danger {
+  @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-rose-400/40 bg-rose-500/15
+         px-4 py-2.5 text-sm font-semibold text-rose-100 transition hover:bg-rose-500/25 active:scale-[.98] disabled:opacity-50;
 }
 .kbd {
   @apply inline-flex items-center rounded-md border border-white/20 bg-white/10 px-1.5 py-0.5
-         font-mono text-[11px] font-medium text-slate-200 shadow-inner;
+         font-mono text-xs font-medium text-slate-200 shadow-inner;
 }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
 .toast-in { animation: toast-in .25s ease-out; }

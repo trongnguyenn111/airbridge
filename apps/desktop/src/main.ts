@@ -1,21 +1,33 @@
 // AirBridge Desktop — Electron System Tray cho Windows.
 // Khởi động server AirBridge (cổng 8765) như tiến trình con, Tray để mở UI desktop,
-// mở thư mục nhận, xem trạng thái và thoát. Không crash khi headless/CI:
-// chỉ typecheck/build trên Linux, không chạy GUI trong CI.
-import { app, dialog, Menu, nativeImage, shell, Tray } from "electron";
+// cửa sổ kéo-thả gửi file sang iPhone, tích hợp chuột phải Explorer (HKCU, guard win32),
+// mở thư mục nhận, xem trạng thái và thoát.
+// Không crash khi headless/CI: chỉ typecheck/build trên Linux, không chạy GUI trong CI.
+// LƯU Ý: Hành vi Tray/BrowserWindow/Explorer trên Windows thật chưa được kiểm chứng thực tế.
+import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, shell, Tray } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  isExplorerContextMenuRegistered,
+  parseSendFileArgs,
+  registerExplorerContextMenu,
+  streamLocalFileToAirBridge,
+  unregisterExplorerContextMenu,
+} from "./windows-integration";
 
 const parsedPort = Number(process.env.AIRBRIDGE_PORT ?? 8765);
 const PORT =
   Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8765;
 const DESKTOP_URL = `http://localhost:${PORT}/desktop`;
+const DROP_WINDOW_URL = `http://localhost:${PORT}/desktop?mode=drop`;
 
 let tray: Tray | null = null;
+let dropWindow: BrowserWindow | null = null;
 let serverProc: ChildProcess | null = null;
 let statusLabel = "Trạng thái: đang khởi động…";
+let contextMenuEnabled = false;
 
 interface RuntimePaths {
   serverEntry: string;
@@ -25,6 +37,12 @@ interface RuntimePaths {
   iconPath: string;
 }
 
+interface PairedDeviceSummary {
+  id: string;
+  name: string;
+  online?: boolean;
+}
+
 function resolvePaths(): RuntimePaths {
   const packaged = app.isPackaged;
   // Đóng gói: extraResources/airbridge/{server,web}. Dev: đường dẫn trong monorepo.
@@ -32,9 +50,7 @@ function resolvePaths(): RuntimePaths {
     ? path.join(process.resourcesPath, "airbridge")
     : path.resolve(__dirname, "..", "..");
   return {
-    serverEntry: packaged
-      ? path.join(base, "server", "dist", "index.js")
-      : path.join(base, "server", "dist", "index.js"),
+    serverEntry: path.join(base, "server", "dist", "index.js"),
     webDist: path.join(base, "web", "dist"),
     dataDir: process.env.AIRBRIDGE_DATA_DIR ?? path.join(app.getPath("userData"), "data"),
     downloadDir:
@@ -71,6 +87,162 @@ function startServer(paths: RuntimePaths): void {
   });
 }
 
+async function waitForServerReady(maxWaitMs = 10_000): Promise<boolean> {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT}/api/health`);
+      if (res.ok) return true;
+    } catch {
+      /* server đang khởi động */
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
+async function fetchPairedDevices(): Promise<PairedDeviceSummary[]> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/devices`);
+    if (!res.ok) return [];
+    const body = (await res.json()) as { ok?: boolean; data?: PairedDeviceSummary[] };
+    return Array.isArray(body.data) ? body.data : [];
+  } catch {
+    return [];
+  }
+}
+
+function notifyUser(title: string, body: string): void {
+  try {
+    if (Notification.isSupported()) {
+      new Notification({ title, body }).show();
+      return;
+    }
+  } catch {
+    /* fallback */
+  }
+  console.log(`[AirBridge] ${title}: ${body}`);
+}
+
+function openDropWindow(paths: RuntimePaths): void {
+  if (dropWindow && !dropWindow.isDestroyed()) {
+    dropWindow.show();
+    dropWindow.focus();
+    return;
+  }
+  const icon = nativeImage.createFromPath(paths.iconPath);
+  dropWindow = new BrowserWindow({
+    width: 480,
+    height: 540,
+    minWidth: 380,
+    minHeight: 420,
+    title: "AirBridge — Kéo thả gửi sang iPhone",
+    backgroundColor: "#000000",
+    autoHideMenuBar: true,
+    ...(icon.isEmpty() ? {} : { icon }),
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  dropWindow.on("closed", () => {
+    dropWindow = null;
+  });
+  void dropWindow.loadURL(DROP_WINDOW_URL);
+}
+
+/** Xử lý gửi 1 hoặc nhiều file từ chuột phải Explorer (--send-file) hoặc kéo thả vào Tray. */
+async function handleSendLocalFiles(filePaths: string[], paths: RuntimePaths): Promise<void> {
+  const validFiles = filePaths.filter((p) => {
+    try {
+      const st = fs.lstatSync(p);
+      return !st.isSymbolicLink() && st.isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (validFiles.length === 0) return;
+
+  const ready = await waitForServerReady();
+  if (!ready) {
+    void dialog.showErrorBox("AirBridge", "Máy chủ AirBridge chưa sẵn sàng. Hãy thử lại sau vài giây.");
+    return;
+  }
+
+  const devices = await fetchPairedDevices();
+  if (devices.length === 0) {
+    const choice = await dialog.showMessageBox({
+      type: "info",
+      title: "AirBridge — Chưa có iPhone ghép đôi",
+      message: "Chưa có iPhone nào được ghép đôi với máy tính này.",
+      detail: "Hãy mở giao diện máy tính để tạo mã QR/PIN ghép đôi iPhone trước khi gửi file.",
+      buttons: ["Mở trang ghép đôi", "Đóng"],
+      defaultId: 0,
+    });
+    if (choice.response === 0) {
+      void shell.openExternal(DESKTOP_URL);
+    }
+    return;
+  }
+
+  let targetDeviceId: string | undefined;
+  if (devices.length === 1) {
+    targetDeviceId = devices[0]!.id;
+  } else {
+    const labels = [
+      ...devices.map((d) => `${d.name}${d.online ? " (Đang nối)" : " (Ngoại tuyến)"}`),
+      `Tất cả thiết bị (${devices.length})`,
+      "Hủy",
+    ];
+    const picked = await dialog.showMessageBox({
+      type: "question",
+      title: "AirBridge — Chọn iPhone nhận file",
+      message:
+        validFiles.length === 1
+          ? `Chọn thiết bị nhận “${path.basename(validFiles[0]!)}”:`
+          : `Chọn thiết bị nhận ${validFiles.length} file:`,
+      buttons: labels,
+      cancelId: labels.length - 1,
+      defaultId: 0,
+    });
+    if (picked.response === labels.length - 1) return; // Hủy
+    if (picked.response < devices.length) {
+      targetDeviceId = devices[picked.response]!.id;
+    }
+  }
+
+  let successCount = 0;
+  let lastTarget = "";
+  let lastError = "";
+  for (const fp of validFiles) {
+    const res = await streamLocalFileToAirBridge({
+      port: PORT,
+      filePath: fp,
+      ...(targetDeviceId ? { targetDeviceId } : {}),
+    });
+    if (res.ok) {
+      successCount += 1;
+      lastTarget = res.targetDeviceName ?? "iPhone";
+    } else {
+      lastError = res.error ?? "Gửi file thất bại";
+    }
+  }
+
+  if (successCount > 0) {
+    notifyUser(
+      "AirBridge — Đã gửi sang iPhone",
+      successCount === 1
+        ? `Đã gửi “${path.basename(validFiles[0]!)}” tới ${lastTarget}. Mở AirBridge trên iPhone để tải.`
+        : `Đã gửi ${successCount}/${validFiles.length} file tới ${lastTarget}.`,
+    );
+  }
+  if (lastError && successCount === 0) {
+    void dialog.showErrorBox("AirBridge — Gửi file thất bại", lastError);
+  }
+  void fetchStatus(paths, 99);
+}
+
 async function fetchStatus(paths: RuntimePaths, attempt = 0): Promise<void> {
   try {
     const res = await fetch(`http://127.0.0.1:${PORT}/api/settings`);
@@ -92,39 +264,76 @@ async function fetchStatus(paths: RuntimePaths, attempt = 0): Promise<void> {
   refreshMenu(paths);
 }
 
+async function toggleWindowsContextMenu(paths: RuntimePaths): Promise<void> {
+  if (process.platform !== "win32") return;
+  const res = contextMenuEnabled
+    ? await unregisterExplorerContextMenu()
+    : await registerExplorerContextMenu(process.execPath);
+  if (res.ok) {
+    contextMenuEnabled = !contextMenuEnabled;
+    notifyUser("AirBridge — Menu chuột phải Explorer", res.note ?? "Đã cập nhật.");
+  } else if (res.error) {
+    void dialog.showErrorBox("AirBridge", res.error);
+  }
+  refreshMenu(paths);
+}
+
 function refreshMenu(paths: RuntimePaths): void {
   if (!tray) return;
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "AirBridge", enabled: false },
-      { label: statusLabel, enabled: false },
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { label: "AirBridge", enabled: false },
+    { label: statusLabel, enabled: false },
+    { type: "separator" },
+    {
+      label: "📤 Gửi file sang iPhone (cửa sổ kéo-thả)",
+      click: () => openDropWindow(paths),
+    },
+    {
+      label: "Mở giao diện máy tính (QR/PIN, Khách, Cài đặt)",
+      click: () => void shell.openExternal(DESKTOP_URL),
+    },
+    {
+      label: "Mở thư mục nhận file",
+      click: () => void shell.openPath(paths.downloadDir),
+    },
+    {
+      label: "Kiểm tra trạng thái",
+      click: () => void fetchStatus(paths),
+    },
+  ];
+
+  if (process.platform === "win32") {
+    template.push(
       { type: "separator" },
       {
-        label: "Mở giao diện máy tính (QR/PIN, Cài đặt)",
-        click: () => void shell.openExternal(DESKTOP_URL),
+        label: "Chuột phải Explorer: “Gửi sang iPhone” (HKCU)",
+        type: "checkbox",
+        checked: contextMenuEnabled,
+        click: () => void toggleWindowsContextMenu(paths),
       },
-      {
-        label: "Mở thư mục nhận file",
-        click: () => void shell.openPath(paths.downloadDir),
-      },
-      {
-        label: "Kiểm tra trạng thái",
-        click: () => void fetchStatus(paths),
-      },
-      { type: "separator" },
-      {
-        label: "Thoát AirBridge",
-        click: () => app.quit(),
-      },
-    ]),
+    );
+  }
+
+  template.push(
+    { type: "separator" },
+    {
+      label: "Thoát AirBridge",
+      click: () => app.quit(),
+    },
   );
+
+  tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
 function createTray(paths: RuntimePaths): void {
   const icon = nativeImage.createFromPath(paths.iconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 16, height: 16 }));
   tray.setToolTip("AirBridge — iPhone ↔ Windows qua LAN");
-  tray.on("double-click", () => void shell.openExternal(DESKTOP_URL));
+  tray.on("double-click", () => openDropWindow(paths));
+  // Hỗ trợ kéo thả file trực tiếp lên biểu tượng khay trên nền tảng Electron hỗ trợ (Windows dùng cửa sổ kéo-thả + chuột phải Explorer).
+  tray.on("drop-files", (_event, files) => {
+    void handleSendLocalFiles(files, paths);
+  });
   refreshMenu(paths);
 }
 
@@ -135,18 +344,34 @@ const headless =
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    void shell.openExternal(DESKTOP_URL);
+  let activePaths: RuntimePaths | null = null;
+
+  app.on("second-instance", (_event, argv) => {
+    const filesToSend = parseSendFileArgs(argv);
+    if (filesToSend.length > 0 && activePaths) {
+      void handleSendLocalFiles(filesToSend, activePaths);
+      return;
+    }
+    if (activePaths && !headless) {
+      openDropWindow(activePaths);
+    } else {
+      void shell.openExternal(DESKTOP_URL);
+    }
   });
+
   app.whenReady().then(
-    () => {
+    async () => {
       const paths = resolvePaths();
+      activePaths = paths;
       startServer(paths);
       if (headless) {
         // CI/headless: không tạo Tray/GUI, chỉ ghi log rồi thoát sạch.
         console.log("AirBridge Desktop: chế độ headless, bỏ qua Tray.");
         setTimeout(() => app.quit(), 500);
         return;
+      }
+      if (process.platform === "win32") {
+        contextMenuEnabled = await isExplorerContextMenuRegistered();
       }
       try {
         createTray(paths);
@@ -157,6 +382,10 @@ if (!app.requestSingleInstanceLock()) {
         );
       }
       void fetchStatus(paths);
+      const initialSendFiles = parseSendFileArgs(process.argv);
+      if (initialSendFiles.length > 0) {
+        void handleSendLocalFiles(initialSendFiles, paths);
+      }
       // Cập nhật trạng thái/thư mục nhận định kỳ (vd đổi trong Cài đặt).
       setInterval(() => void fetchStatus(paths, 99), 15_000);
     },
@@ -171,6 +400,10 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("before-quit", () => {
+    if (dropWindow && !dropWindow.isDestroyed()) {
+      dropWindow.destroy();
+      dropWindow = null;
+    }
     serverProc?.kill();
     serverProc = null;
     tray?.destroy();

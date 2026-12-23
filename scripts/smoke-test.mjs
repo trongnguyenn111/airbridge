@@ -249,6 +249,127 @@ const abortCleaned =
   (!tmpRoot || !fs.existsSync(path.join(tmpRoot, "downloads", abortName)));
 check("hủy upload dọn file dở", abortCleaned);
 
+// 11. Hộp thư PC thông minh + Điều khiển PC (allowlist, chặn file thực thi/link xấu, mock remote)
+const inboxRes = await json("/api/inbox", { headers: auth2 });
+check(
+  "Hộp thư PC trả danh sách mục đã phân loại",
+  inboxRes.status === 200 && Array.isArray(inboxRes.body.data.items) && inboxRes.body.data.items.length > 0,
+);
+const inboxNoAuth = await json("/api/inbox", { headers: { authorization: "Bearer token-khong-hop-le" } });
+check("Hộp thư PC token sai bị 401", inboxNoAuth.status === 401);
+
+const badInboxUrl = await json("/api/inbox/text", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ url: "javascript:alert(1)" }),
+});
+check("Hộp thư chặn link javascript:", badInboxUrl.status === 400);
+
+const exeForm = new FormData();
+exeForm.append("file", new Blob([Buffer.from("MZ-fake")]), "smoke-tool.exe");
+const exeUp = await json("/api/upload", { method: "POST", headers: auth2, body: exeForm });
+const exeInboxId = exeUp.body?.data?.files?.[0]?.inboxId;
+const exeOpenBlocked = exeInboxId
+  ? await json(`/api/inbox/${exeInboxId}/open`, { method: "POST", headers: auth2 })
+  : { status: 0 };
+check(
+  "file thực thi gắn cảnh báo & chặn mở trực tiếp 403",
+  exeUp.status === 200 &&
+    exeUp.body.data.files[0].dangerous === true &&
+    exeOpenBlocked.status === 403,
+);
+
+const badRemote = await json("/api/remote", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ action: "shell; whoami" }),
+});
+check("remote action lạ bị chặn 400", badRemote.status === 400);
+
+// 12. v1.3.0: QR Khách gửi file (cách ly 403, khu cách ly duyệt, thu hồi) + Resumable upload + SHA-256 + TLS status
+const guestPage = await fetch(BASE + "/guest");
+check("PWA /guest trả 200", guestPage.status === 200);
+
+const guestCreated = await json("/api/guest/sessions", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ label: "Khách smoke", ttlMinutes: 10 }),
+});
+const guestToken = guestCreated.body?.data?.token ?? "";
+const guestSessionId = guestCreated.body?.data?.session?.id ?? "";
+check("tạo phiên QR khách (10 phút)", guestCreated.status === 200 && guestToken.length === 64);
+
+const guestBlockedOwner = await json("/api/files", {
+  headers: { "x-guest-token": guestToken },
+});
+check("khách gọi /api/files bị chặn 403", guestBlockedOwner.status === 403);
+
+const guestForm = new FormData();
+guestForm.append("file", new Blob([Buffer.from("noi-dung-tu-khach")]), "khach-gui.txt");
+const guestUp = await json("/api/guest/public/upload", {
+  method: "POST",
+  headers: { "x-guest-token": guestToken },
+  body: guestForm,
+});
+const pendingId = guestUp.body?.data?.items?.[0]?.id ?? "";
+check("khách gửi file vào khu cách ly chờ duyệt", guestUp.status === 200 && guestUp.body?.data?.status === "pending" && Boolean(pendingId));
+
+const guestApprove = await json(`/api/guest/pending/${pendingId}/approve`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: "{}",
+});
+check("chủ PC duyệt file khách vào Hộp thư", guestApprove.status === 200 && guestApprove.body?.data?.item?.source === "guest");
+
+const guestRevoke = await json(`/api/guest/sessions/${guestSessionId}`, { method: "DELETE" });
+const guestAfterRevoke = await json("/api/guest/public/info", { headers: { "x-guest-token": guestToken } });
+check("thu hồi phiên khách vô hiệu tức thì", guestRevoke.status === 200 && guestAfterRevoke.status === 401);
+
+// Resumable upload 2 chunk + xác minh SHA-256
+const resPayload = crypto.randomBytes(180 * 1024);
+const resHash = crypto.createHash("sha256").update(resPayload).digest("hex");
+const resInit = await json("/api/uploads/init", {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ filename: "smoke-resumable.bin", size: resPayload.length, chunkSize: 100 * 1024 }),
+});
+const resUploadId = resInit.body?.data?.uploadId ?? "";
+const resChunk1 = await json(`/api/uploads/${resUploadId}/chunk`, {
+  method: "PUT",
+  headers: { ...auth2, "content-type": "application/octet-stream", "x-chunk-offset": "0" },
+  body: resPayload.subarray(0, 100 * 1024),
+});
+const resChunk2 = await json(`/api/uploads/${resUploadId}/chunk`, {
+  method: "PUT",
+  headers: { ...auth2, "content-type": "application/octet-stream", "x-chunk-offset": String(100 * 1024) },
+  body: resPayload.subarray(100 * 1024),
+});
+const resComplete = await json(`/api/uploads/${resUploadId}/complete`, {
+  method: "POST",
+  headers: { ...auth2, "content-type": "application/json" },
+  body: JSON.stringify({ expectedSha256: resHash }),
+});
+check(
+  "resumable upload + SHA-256 verified",
+  resInit.status === 200 &&
+    resChunk1.status === 200 &&
+    resChunk2.status === 200 &&
+    resComplete.status === 200 &&
+    resComplete.body?.data?.checksumStatus === "verified",
+);
+
+const badHashForm = new FormData();
+badHashForm.append("file", new Blob([Buffer.from("sai-hash")]), "smoke-bad-hash.txt");
+const badHashRes = await json("/api/upload", {
+  method: "POST",
+  headers: { ...auth2, "x-expected-sha256": "0".repeat(64) },
+  body: badHashForm,
+});
+check("upload sai SHA-256 trả 422 mismatch", badHashRes.status === 422 && badHashRes.body?.data?.checksumStatus === "mismatch");
+
+const tlsStatusRes = await json("/api/tls/status");
+check("TLS cục bộ mặc định tắt", tlsStatusRes.status === 200 && tlsStatusRes.body?.data?.enabled === false);
+
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(new URL("./smoke-result.json", import.meta.url), JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} test PASS`);

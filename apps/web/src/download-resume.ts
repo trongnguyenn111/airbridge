@@ -2,6 +2,7 @@
 // (dùng header Authorization: Bearer, KHÔNG đưa token vào URL).
 import { computeBackoffMs, type BackoffOptions } from './backoff.js';
 import { ApiError, createNetworkError, httpStatusMessage, isBrowserOffline } from './errors.js';
+import { IncrementalSha256, isValidSha256Hex } from './sha256.js';
 import { TransferMeter, type TransferMetrics } from './transfer.js';
 
 export class TransferCancelledError extends Error {
@@ -48,6 +49,8 @@ export interface ResumableDownloadOptions {
   url: string;
   token?: string | null;
   expectedSize: number;
+  /** Mã SHA-256 kỳ vọng (nếu đã biết từ danh sách file; server cũng có thể gửi qua header X-AirBridge-SHA256). */
+  expectedSha256?: string;
   onProgress?: (info: DownloadProgressInfo) => void;
   signal?: AbortSignal;
   maxResumeAttempts?: number;
@@ -62,6 +65,9 @@ export interface ResumableDownloadResult {
   totalBytes: number;
   contentType: string;
   resumedCount: number;
+  sha256: string;
+  expectedSha256?: string;
+  checksumStatus: 'verified' | 'mismatch' | 'unverified';
 }
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -104,6 +110,7 @@ export async function downloadResumable(
     url,
     token,
     expectedSize,
+    expectedSha256: initialExpectedSha256,
     onProgress,
     signal,
     maxResumeAttempts = 5,
@@ -117,6 +124,10 @@ export async function downloadResumable(
   }
 
   let meter = new TransferMeter(expectedSize);
+  let hasher = new IncrementalSha256();
+  let expectedSha256 = isValidSha256Hex(initialExpectedSha256)
+    ? initialExpectedSha256.toLowerCase()
+    : undefined;
   const chunks: Uint8Array[] = [];
   let loaded = 0;
   let total = Math.max(0, expectedSize);
@@ -125,6 +136,22 @@ export async function downloadResumable(
   let resumeAttempt = 0;
   let totalResumed = 0;
   let lastEmit = 0;
+
+  const finalizeChecksum = (): {
+    sha256: string;
+    expectedSha256?: string;
+    checksumStatus: 'verified' | 'mismatch' | 'unverified';
+  } => {
+    const actual = hasher.digestHex();
+    if (!expectedSha256) {
+      return { sha256: actual, checksumStatus: 'unverified' };
+    }
+    return {
+      sha256: actual,
+      expectedSha256,
+      checksumStatus: actual === expectedSha256 ? 'verified' : 'mismatch',
+    };
+  };
 
   const emitProgress = (metrics: TransferMetrics, statusNote?: string) => {
     onProgress?.({ ...metrics, resumeAttempt, ...(statusNote ? { statusNote } : {}) });
@@ -184,7 +211,11 @@ export async function downloadResumable(
 
       const respEtag = res.headers.get('ETag');
       const respType = res.headers.get('Content-Type');
+      const respSha = res.headers.get('X-AirBridge-SHA256');
       if (respType) contentType = respType;
+      if (!expectedSha256 && isValidSha256Hex(respSha)) {
+        expectedSha256 = respSha.toLowerCase();
+      }
 
       if (loaded > 0 && res.status === 206) {
         const parsedRange = parseContentRangeHeader(res.headers.get('Content-Range'));
@@ -202,6 +233,10 @@ export async function downloadResumable(
           chunks.length = 0;
           loaded = 0;
           meter = new TransferMeter(expectedSize);
+          hasher = new IncrementalSha256();
+          if (isValidSha256Hex(respSha)) {
+            expectedSha256 = respSha.toLowerCase();
+          }
         }
         const headerLen = Number(res.headers.get('Content-Length') ?? 0);
         if (Number.isFinite(headerLen) && headerLen >= 0) {
@@ -214,6 +249,7 @@ export async function downloadResumable(
         const buf = new Uint8Array(await res.arrayBuffer());
         if (buf.byteLength > 0) {
           chunks.push(buf);
+          hasher.update(buf);
           loaded += buf.byteLength;
         }
         if (total > 0 && loaded < total) {
@@ -231,7 +267,13 @@ export async function downloadResumable(
           throw createNetworkError('download', false);
         }
         emitProgress(meter.finish());
-        return { chunks, totalBytes: loaded, contentType, resumedCount: totalResumed };
+        return {
+          chunks,
+          totalBytes: loaded,
+          contentType,
+          resumedCount: totalResumed,
+          ...finalizeChecksum(),
+        };
       }
 
       const reader = res.body.getReader();
@@ -243,6 +285,7 @@ export async function downloadResumable(
           if (done) break;
           if (value && value.byteLength > 0) {
             chunks.push(value);
+            hasher.update(value);
             loaded += value.byteLength;
             bytesInSegment += value.byteLength;
             // Khi đã nhận thêm dữ liệu mới sau khi nối lại, reset đếm lỗi liên tiếp.
@@ -285,7 +328,13 @@ export async function downloadResumable(
       }
 
       emitProgress(meter.finish());
-      return { chunks, totalBytes: loaded, contentType, resumedCount: totalResumed };
+      return {
+        chunks,
+        totalBytes: loaded,
+        contentType,
+        resumedCount: totalResumed,
+        ...finalizeChecksum(),
+      };
     }
   } catch (err) {
     // Giải phóng bộ nhớ các mảnh đã tải ngay lập tức khi hủy hoặc lỗi.

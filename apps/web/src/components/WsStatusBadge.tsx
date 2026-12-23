@@ -32,14 +32,14 @@ export default function WsStatusBadge({
 
   if (unpairedLabel) {
     return (
-      <div className="flex items-center gap-2 text-xs text-slate-300" aria-live="polite">
-        <span className="h-2.5 w-2.5 rounded-full bg-slate-500" />
+      <div className="flex items-center gap-2 text-xs font-medium text-slate-300" aria-live="polite">
+        <span className="h-2.5 w-2.5 rounded-full bg-slate-400" />
         <span>{unpairedLabel}</span>
       </div>
     );
   }
 
-  let dotClass = 'bg-slate-500';
+  let dotClass = 'bg-slate-400';
   let label = 'Đang kết nối…';
   if (status.state === 'connected') {
     dotClass = 'dot-live bg-emerald-400';
@@ -51,14 +51,14 @@ export default function WsStatusBadge({
     dotClass = 'bg-amber-400';
     label =
       waitSec !== null && waitSec > 0
-        ? `Nối lại sau ${waitSec}s (lần ${status.attempt})`
-        : `Đang nối lại (lần ${status.attempt})…`;
+        ? `Nối lại sau ${waitSec}s`
+        : 'Đang nối lại…';
   } else if (status.state === 'offline') {
-    dotClass = 'bg-red-400';
-    label = 'Ngoại tuyến';
+    dotClass = 'bg-rose-400';
+    label = 'Mất mạng';
   } else if (status.state === 'unauthorized') {
-    dotClass = 'bg-red-400';
-    label = 'Không có quyền';
+    dotClass = 'bg-rose-400';
+    label = 'Cần ghép đôi lại';
   }
 
   const showRetry =
@@ -67,7 +67,7 @@ export default function WsStatusBadge({
     Boolean(onReconnect);
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-300" aria-live="polite">
+    <div className="flex flex-wrap items-center justify-end gap-2 text-xs font-medium text-slate-200" aria-live="polite">
       <span className="inline-flex items-center gap-1.5">
         <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass}`} />
         <span>{label}</span>
@@ -76,9 +76,9 @@ export default function WsStatusBadge({
         <button
           type="button"
           onClick={onReconnect}
-          className="rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-sky-200 transition hover:bg-white/20 active:scale-95"
+          className="min-h-[44px] rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-sky-200 transition hover:bg-white/20 active:scale-95"
         >
-          Nối lại ngay
+          Nối lại
         </button>
       )}
     </div>
