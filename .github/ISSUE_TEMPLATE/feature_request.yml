@@ -1,0 +1,52 @@
+name: Feature request
+description: Suggest an improvement. English, Tiếng Việt, and 中文 are all welcome.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AirBridge is local-first: features should work on a trusted home LAN
+        (or a relay you host yourself) without a cloud account. Ideas that
+        need a paid service or a public relay are unlikely to fit — see
+        [ARCHITECTURE.md](https://github.com/trongnguyenn111/airbridge/blob/master/ARCHITECTURE.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it behave from the phone and from the PC?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Workarounds you use now, or other designs you thought of.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - File transfer
+        - Smart PC Inbox
+        - Guest QR
+        - Remote Send (self-hosted relay)
+        - PC remote control
+        - iOS Shortcuts
+        - Desktop app / installer
+        - Documentation
+        - Other
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and did not find this request.
+          required: true

@@ -1,0 +1,78 @@
+name: Bug report
+description: Report a reproducible problem. English, Tiếng Việt, and 中文 are all welcome.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do **not** paste PINs, device tokens,
+        relay tokens, or private file contents. For security vulnerabilities,
+        use the private report link instead of a public issue — see
+        [SECURITY.md](https://github.com/trongnguyenn111/airbridge/blob/master/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: AirBridge version
+      description: Released version (e.g. v1.3.0) or source commit hash.
+      placeholder: "v1.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: PC platform
+      options:
+        - Windows (installer .exe)
+        - Windows (portable .exe)
+        - Windows (from source)
+        - Linux (from source)
+        - macOS (from source)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and browser
+      description: Device model, OS version, and browser (e.g. iPhone 11, iOS 27, Safari).
+      placeholder: "iPhone 11, iOS 27, Safari"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps, starting from a fresh page load if possible.
+      placeholder: |
+        1. Open the desktop page and scan the QR code
+        2. Send a file larger than …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error message shown, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Redact PINs, tokens, IP addresses, and private file names first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed PINs, tokens, and other secrets from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through the private security report).
+          required: true

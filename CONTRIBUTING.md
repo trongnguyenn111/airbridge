@@ -1,6 +1,36 @@
 # Contributing to AirBridge
 
 Thanks for helping! AirBridge is a pnpm + TypeScript-strict monorepo.
+Issues and PRs are welcome in **English, Tiếng Việt, or 中文** — use the
+[bug report](.github/ISSUE_TEMPLATE/bug_report.yml) /
+[feature request](.github/ISSUE_TEMPLATE/feature_request.yml) templates;
+security issues go privately via [SECURITY.md](SECURITY.md), never as a
+public issue.
+
+## Short summary (EN / VI / 中文)
+
+**English:** Install with `pnpm install --frozen-lockfile` (Node.js ≥ 20,
+pnpm 10). Before a PR, `pnpm typecheck`, `pnpm lint`, `pnpm test`, and
+`pnpm build` must all pass. Keep TypeScript strict (no `any`/`@ts-ignore`,
+no fake success), run OS commands only through `PlatformAdapter` +
+`execFile`, preserve the security invariants below, add tests for new API
+behavior, and state plainly what was not measured on real hardware.
+
+**Tiếng Việt:** Cài bằng `pnpm install --frozen-lockfile` (Node.js ≥ 20,
+pnpm 10). Trước khi mở PR, cả bốn lệnh `pnpm typecheck`, `pnpm lint`,
+`pnpm test`, `pnpm build` phải qua. Giữ TypeScript strict (không `any`/
+`@ts-ignore`, không giả lập thành công), lệnh hệ điều hành chỉ qua
+`PlatformAdapter` + `execFile`, giữ nguyên các bất biến bảo mật bên dưới,
+thêm test cho hành vi API mới, và ghi rõ phần chưa đo trên máy thật.
+
+**中文：** 使用 `pnpm install --frozen-lockfile` 安装（Node.js ≥ 20、
+pnpm 10）。提交 PR 前，`pnpm typecheck`、`pnpm lint`、`pnpm test`、
+`pnpm build` 四项必须全部通过。保持 TypeScript strict（不用 `any`/
+`@ts-ignore`，不伪造成功），系统命令只能经 `PlatformAdapter` +
+`execFile` 执行，保留下文的安全不变量，为新的 API 行为添加测试，
+并如实说明哪些内容尚未在真实硬件上验证。
+
+Full details below (English).
 
 ## Setup
 

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/trongnguyenn111/airbridge/security/advisories/new
+    about: Please report security issues privately instead of opening a public issue.
+  - name: Read the guide first
+    url: https://trongnguyenn111.github.io/airbridge/
+    about: Setup guide, downloads, and Remote Sender page.
+  - name: Contributing guide
+    url: https://github.com/trongnguyenn111/airbridge/blob/master/CONTRIBUTING.md
+    about: Setup, checks to run, and ground rules (English / Tiếng Việt / 中文 summary).
