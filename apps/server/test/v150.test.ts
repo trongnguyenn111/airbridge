@@ -174,6 +174,9 @@ describe("v1.5 lịch sử/biên nhận SHA", () => {
       totalBytes: 1000,
       uploadedBytes: 1000,
       downloadedBytes: 0,
+      cancelled: 0,
+      errors: 0,
+      attemptedBytes: 1000,
     });
   });
 

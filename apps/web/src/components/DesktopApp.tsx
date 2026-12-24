@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  api, desktopWsUrl, formatTime, toVietnameseError,
+  api, desktopWsUrl, formatBytes, formatTime, toVietnameseError,
   type ClipItem, type Device, type FileItem, type GuestPendingItem, type GuestSessionCreated,
   type GuestSessionInfo, type InboxItem, type LocalTlsStatus, type PairingCreate,
   type PlatformCapabilities, type RemoteAuditEntry, type RemoteRelaySessionCreated,
@@ -34,7 +34,11 @@ import {
   shouldAutoCheckForUpdate,
   type UpdateCheckResultV15,
 } from '../update-check';
-import { hashBlobIncremental } from '../sha256';
+import {
+  downloadVerifiedUpdate,
+  UpdateDownloadError,
+  type UpdateDownloadProgress,
+} from '../update-download';
 import FilePreviewModal from './FilePreviewModal';
 import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection, {
@@ -113,8 +117,10 @@ export default function DesktopApp() {
     isAutoUpdateCheckEnabled(typeof localStorage !== 'undefined' ? localStorage : null),
   );
   const [updateDownloadState, setUpdateDownloadState] = useState<
-    'idle' | 'downloading' | 'verified' | 'mismatch' | 'failed'
+    'idle' | 'downloading' | 'verified' | 'mismatch' | 'failed' | 'cancelled'
   >('idle');
+  const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const updateAbortRef = useRef<AbortController | null>(null);
   const autoUpdateCheckedRef = useRef(false);
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -664,35 +670,45 @@ export default function DesktopApp() {
     }
   }, [settingsInfo?.version]);
 
-  // Tải Setup .exe ngay trong app + kiểm chứng SHA-256 theo digest GitHub API.
-  // KHÔNG tự chạy installer (app chưa ký số): khớp digest thì lưu file để
-  // người dùng tự mở; lệch digest thì không lưu file.
+  // Tải Setup .exe ngay trong app theo dòng (streaming): tiến độ thật, hủy được,
+  // băm SHA-256 tăng dần từng chunk, khớp digest mới lưu file.
+  // KHÔNG tự chạy installer (app chưa ký số): người dùng tự mở file đã tải.
   async function handleDownloadUpdate() {
     const asset = updateResult?.setupAsset;
-    if (!asset) return;
+    if (!asset || updateDownloadState === 'downloading') return;
+    const controller = new AbortController();
+    updateAbortRef.current = controller;
     setUpdateDownloadState('downloading');
+    setUpdateProgress({ receivedBytes: 0, totalBytes: asset.size, percent: asset.size > 0 ? 0 : null });
     try {
-      const res = await fetch(asset.url, { signal: AbortSignal.timeout(600_000) });
-      if (!res.ok) throw new Error(String(res.status));
-      const blob = await res.blob();
-      if (asset.size > 0 && blob.size !== asset.size) throw new Error('size mismatch');
-      const digest = await hashBlobIncremental(blob);
-      if (digest !== asset.sha256) {
-        setUpdateDownloadState('mismatch');
-        toast('File tải về KHÔNG khớp SHA-256 của GitHub — đã hủy, không lưu file', 'error');
-        return;
-      }
+      const blob = await downloadVerifiedUpdate(asset, {
+        signal: controller.signal,
+        onProgress: setUpdateProgress,
+      });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = asset.name;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setUpdateDownloadState('verified');
       toast(`Đã tải ${asset.name} và khớp SHA-256 — mở file để cài bản mới`, 'ok');
-    } catch {
-      setUpdateDownloadState('failed');
-      toast('Chưa tải được bản mới trong app — hãy mở trang tải về của GitHub', 'error');
+    } catch (err) {
+      if (err instanceof UpdateDownloadError && err.code === 'aborted') {
+        setUpdateDownloadState('cancelled');
+        toast('Đã hủy tải bản cập nhật — không lưu file nào', 'info');
+      } else if (
+        err instanceof UpdateDownloadError &&
+        (err.code === 'digest-mismatch' || err.code === 'size-mismatch')
+      ) {
+        setUpdateDownloadState('mismatch');
+        toast('File tải về KHÔNG khớp kích thước/SHA-256 của GitHub — đã hủy, không lưu file', 'error');
+      } else {
+        setUpdateDownloadState('failed');
+        toast('Chưa tải được bản mới trong app — hãy mở trang tải về của GitHub', 'error');
+      }
+    } finally {
+      if (updateAbortRef.current === controller) updateAbortRef.current = null;
     }
   }
 
@@ -2238,11 +2254,50 @@ export default function DesktopApp() {
                         cài đặt (bản chưa ký số, Windows có thể hiện SmartScreen). Digest chỉ chống
                         lỗi truyền tải, không xác thực nhà phát hành.
                       </span>
+                      {updateDownloadState === 'downloading' && (
+                        <button
+                          type="button"
+                          className="btn-ghost min-h-[44px] text-sm"
+                          onClick={() => updateAbortRef.current?.abort()}
+                        >
+                          Hủy tải
+                        </button>
+                      )}
                       {updateDownloadState === 'verified' && (
                         <span role="status" className="text-sm text-emerald-200">✓ Đã khớp SHA-256</span>
                       )}
                       {updateDownloadState === 'mismatch' && (
                         <span role="alert" className="text-sm text-rose-200">⚠️ Lệch SHA-256 — đã hủy file</span>
+                      )}
+                      {updateDownloadState === 'cancelled' && (
+                        <span role="status" className="text-sm text-slate-200">Đã hủy tải</span>
+                      )}
+                      {updateProgress && updateDownloadState !== 'idle' && (
+                        <span className="w-full" role="status" aria-live="polite">
+                          <span className="block text-xs text-slate-300">
+                            {formatBytes(updateProgress.receivedBytes)}
+                            {updateProgress.totalBytes > 0
+                              ? ` / ${formatBytes(updateProgress.totalBytes)}`
+                              : ''}
+                            {updateProgress.percent !== null ? ` · ${updateProgress.percent}%` : ''}
+                            {' · băm SHA-256 ngay khi tải'}
+                          </span>
+                          {updateProgress.percent !== null && (
+                            <span
+                              className="mt-1 block h-2 overflow-hidden rounded-full bg-white/10"
+                              role="progressbar"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={updateProgress.percent}
+                              aria-label="Tiến độ tải bản cập nhật"
+                            >
+                              <span
+                                className="block h-full rounded-full bg-sky-400 transition-[width]"
+                                style={{ width: `${updateProgress.percent}%` }}
+                              />
+                            </span>
+                          )}
+                        </span>
                       )}
                     </div>
                   )}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { formatBytes, formatTime } from '../api';
 import {
@@ -7,6 +7,8 @@ import {
   MAX_TRANSFER_HISTORY,
   shortSha256,
   summarizeTransferHistory,
+  verifyReceiptJson,
+  type ReceiptVerifyResult,
   type TransferHistoryEntry,
 } from '../history';
 
@@ -37,7 +39,18 @@ export default function TransferHistorySection({
   const [open, setOpen] = useState(!collapsible);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copiedShaId, setCopiedShaId] = useState<string | null>(null);
+  const [verifyResult, setVerifyResult] = useState<ReceiptVerifyResult | null>(null);
+  const verifyInputRef = useRef<HTMLInputElement>(null);
   const summary = summarizeTransferHistory(entries);
+
+  async function handleVerifyReceipt(file: File) {
+    // Biên nhận tối đa 100 mục metadata — file lớn bất thường thì từ chối đọc.
+    if (file.size > 1024 * 1024) {
+      setVerifyResult({ ok: false, reason: 'invalid-schema' });
+      return;
+    }
+    setVerifyResult(verifyReceiptJson(await file.text()));
+  }
 
   function exportReceipt(kind: 'txt' | 'json') {
     const content = kind === 'txt' ? buildReceiptText(entries) : buildReceiptJson(entries);
@@ -83,8 +96,10 @@ export default function TransferHistorySection({
               {summary.done}/{summary.total} xong · {summary.verified} nguyên vẹn SHA-256
             </span>
             <span className="rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-1">
-              Tổng {formatBytes(summary.totalBytes)} (gửi {formatBytes(summary.uploadedBytes)} · nhận{' '}
+              Đã truyền xong {formatBytes(summary.totalBytes)} (gửi {formatBytes(summary.uploadedBytes)} · nhận{' '}
               {formatBytes(summary.downloadedBytes)})
+              {summary.cancelled > 0 ? ` · ${summary.cancelled} hủy` : ''}
+              {summary.errors > 0 ? ` · ${summary.errors} lỗi` : ''}
             </span>
             <button type="button" onClick={() => exportReceipt('txt')} className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-xs">
               Xuất biên nhận .txt
@@ -92,10 +107,47 @@ export default function TransferHistorySection({
             <button type="button" onClick={() => exportReceipt('json')} className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-xs">
               .json
             </button>
+            <button
+              type="button"
+              onClick={() => verifyInputRef.current?.click()}
+              className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-xs"
+            >
+              Kiểm tra biên nhận .json
+            </button>
+            <input
+              ref={verifyInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              aria-label="Chọn file biên nhận JSON để kiểm tra vân tay"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void handleVerifyReceipt(file);
+              }}
+            />
           </div>
+          {verifyResult && (
+            <p
+              role={verifyResult.ok ? 'status' : 'alert'}
+              className={`mt-2 rounded-xl border px-3 py-2 text-xs ${
+                verifyResult.ok
+                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-100'
+                  : 'border-rose-400/35 bg-rose-500/10 text-rose-100'
+              }`}
+            >
+              {verifyResult.ok
+                ? `✓ Biên nhận nguyên vẹn từ lúc xuất: ${verifyResult.entryCount} mục, vân tay ${shortSha256(verifyResult.fingerprint)} khớp. Vân tay chống sửa lén, không phải chữ ký số.`
+                : verifyResult.reason === 'fingerprint-mismatch'
+                  ? '⚠️ Vân tay không khớp — biên nhận đã bị sửa sau khi xuất hoặc file hỏng.'
+                  : verifyResult.reason === 'missing-fingerprint'
+                    ? '⚠️ Biên nhận này không có vân tay (bản xuất cũ) nên không kiểm chứng được.'
+                    : '⚠️ File không phải biên nhận AirBridge hợp lệ.'}
+            </p>
+          )}
           <p className="mt-1.5 text-xs text-slate-400">
-            Biên nhận xuất ra gồm tên file, thời gian, thiết bị và SHA-256 — không kèm đường dẫn trên PC,
-            không kèm nội dung file. Chỉ gửi cho người bạn tin cậy.
+            Biên nhận xuất ra gồm tên file, thời gian, thiết bị, SHA-256 và vân tay chống sửa lén —
+            không kèm đường dẫn trên PC, không kèm nội dung file. Chỉ gửi cho người bạn tin cậy.
           </p>
           <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
             {entries.map((item) => {

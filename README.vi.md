@@ -24,7 +24,7 @@
 
 </div>
 
-> **Phiên bản & trạng thái nói thẳng:** Bản **v1.4.0 đã phát hành ngày 24/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) kèm `AirBridge.Setup.1.4.0.exe` (99.192.917 byte) và `AirBridge-Portable-1.4.0.exe` (88.084.614 byte). Màn hình chính desktop có hai nút lớn — **📶 Cùng Wi-Fi** và **🌍 Khác mạng / ở xa (4G)** — gửi khác mạng dùng ngay relay Cloudflare Workers miễn phí mặc định của dự án (`airbridge-relay.trongnguyenn180229.workers.dev`, mã hóa đầu-cuối, file vào khu cách ly chờ chủ PC duyệt; giới hạn gói miễn phí — phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng; vẫn tự host relay riêng được trong Cài đặt). Vòng A–H sau phát hành (giữ nguyên số phiên bản, commit local) bổ sung: xem trước video/audio/PDF (A), tải nhiều file dạng ZIP (B), hàng đợi gửi song song tối đa 3 file (C), thẻ cài PWA + đổi tên thiết bị/lần hoạt động cuối (D), đo tốc độ LAN trong chẩn đoán (E), tự đồng bộ clipboard opt-in mặc định tắt (F), giữ màn hình sáng khi truyền + tự khởi động cùng Windows mặc định tắt + kiểm tra bản mới trong app + link tải khách hết hạn + cài Phím tắt 1 chạm (H). Kiểm thử tự động xanh trên Linux (**Vitest 320/320**, **smoke HTTP thật 63/63**); **quét QR 4G bằng iPhone thật, cài trên Dell/Windows thật, Wake Lock/clipboard trên máy thật vẫn chưa đo** (không khẳng định 100%).
+> **Phiên bản & trạng thái nói thẳng:** Bản **v1.4.0 đã phát hành ngày 24/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) kèm `AirBridge.Setup.1.4.0.exe` (99.192.917 byte) và `AirBridge-Portable-1.4.0.exe` (88.084.614 byte). Màn hình chính desktop có hai nút lớn — **📶 Cùng Wi-Fi** và **🌍 Khác mạng / ở xa (4G)** — gửi khác mạng dùng ngay relay Cloudflare Workers miễn phí mặc định của dự án (`airbridge-relay.trongnguyenn180229.workers.dev`, mã hóa đầu-cuối, file vào khu cách ly chờ chủ PC duyệt; giới hạn gói miễn phí — phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng; vẫn tự host relay riêng được trong Cài đặt). Vòng A–H sau phát hành (giữ nguyên số phiên bản, commit local) bổ sung: xem trước video/audio/PDF (A), tải nhiều file dạng ZIP (B), hàng đợi gửi song song tối đa 3 file (C), thẻ cài PWA + đổi tên thiết bị/lần hoạt động cuối (D), đo tốc độ LAN trong chẩn đoán (E), tự đồng bộ clipboard opt-in mặc định tắt (F), giữ màn hình sáng khi truyền + tự khởi động cùng Windows mặc định tắt + kiểm tra bản mới trong app + link tải khách hết hạn + cài Phím tắt 1 chạm (H). Kiểm thử tự động xanh trên Linux (**Vitest 332/332**, **smoke HTTP thật 63/63**); **quét QR 4G bằng iPhone thật, cài trên Dell/Windows thật, Wake Lock/clipboard trên máy thật vẫn chưa đo** (không khẳng định 100%).
 
 AirBridge kết nối **iPhone không jailbreak** với **máy Windows** qua Wi-Fi nhà — không tài khoản
 đám mây, không cần server công khai. Quét mã QR ghép đôi một lần bằng Camera iPhone (hoặc mở nhanh
@@ -60,10 +60,11 @@ luồng không-cài-app (bảng đầy đủ: [So sánh](#so-sánh-khách-quan-c
   duyệt, QR hết hạn và thu hồi ngay được.
 - 🎛️ **Điều khiển PC từ trình duyệt iPhone** — touchpad, bàn phím, slide, loa, khóa máy, hẹn
   tắt/khởi động lại; mặc định TẮT, chỉ trong LAN, không bao giờ mở qua relay.
+- 🧾 **Biên nhận chống sửa lén + cập nhật streaming** — biên nhận xuất ra có vân tay SHA-256 kiểm tra lại được trong app (chống sửa lén, không phải chữ ký số); bản mới tải theo dòng với tiến độ thật, hủy được, băm kiểm chứng ngay khi tải.
 - 📱 **iPhone không cài gì** — Camera gốc → Safari PWA. Không jailbreak, không tài khoản mây.
 
 Giới hạn nói thẳng ở dưới: iPhone/Windows/4G thật **chưa đo** — kiểm thử tự động trên Linux
-xanh (**Vitest 320/320**, **smoke HTTP thật 63/63**).
+xanh (**Vitest 332/332**, **smoke HTTP thật 63/63**).
 
 ## Cài đặt (dễ hiểu cho người dùng thường)
 
@@ -87,7 +88,7 @@ xanh (**Vitest 320/320**, **smoke HTTP thật 63/63**).
 | Nền tảng | Cách cài / chạy | Trạng thái |
 |---|---|---|
 | Windows x64 (v1.4.0 đã phát hành 24/12/2026) | Tải [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99.192.917 byte) hoặc [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88.084.614 byte) | CI build trên `windows-latest`; chưa đo trên máy Dell/Windows thật |
-| Mọi PC (v1.4.0 từ mã nguồn) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (typecheck + lint + Vitest 320/320 + smoke 63/63 + Rust `cargo test` 26/26) |
+| Mọi PC (v1.4.0 từ mã nguồn) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (typecheck + lint + Vitest 332/332 + smoke 63/63 + Rust `cargo test` 26/26) |
 | iPhone | Không cần cài app: quét QR bằng Camera mở Safari (cùng Wi-Fi nhà), hoặc quét QR gửi từ xa qua relay WSS tự host | Chưa đo trên iPhone thật & mạng 4G thật |
 | Android (Chrome) | Cùng giao diện web như iPhone (API web chuẩn File/XHR/fetch, không cài app): quét QR bằng camera điện thoại mở Chrome cùng Wi-Fi; tên thiết bị mặc định tự nhận “Android” | **Chưa đo trên máy Android thật** — dùng chung đường code với iOS Safari, mới qua kiểm thử tự động; tính năng riêng iOS (Phím tắt/Back Tap, đổi HEIC) không áp dụng |
 
@@ -229,4 +230,4 @@ Tài liệu: [ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) 
 - **Có cần jailbreak hay tài khoản đám mây không?** Không. iPhone nguyên bản, không cần cài app, không cần tài khoản đám mây.
 - **Gửi khác mạng có dùng luôn được không?** Có — qua relay Cloudflare Workers miễn phí mặc định của dự án (mã hóa đầu-cuối, file vào khu cách ly chờ duyệt; giới hạn gói miễn phí: phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng). Muốn tự kiểm soát hoàn toàn thì tự chạy `scripts/relay.mjs` hoặc `crates/airbridge-relay` trên máy chủ riêng có HTTPS/WSS rồi trỏ Cài đặt vào đó.
 - **iPhone không kết nối được tới PC trong Wi-Fi nhà?** Kiểm tra cùng Wi-Fi nhà, tắt VPN, cho phép Windows Firewall cổng `8765` mạng *Private*.
-- **Đã test trên Dell Windows, iPhone và 4G thật chưa?** Chưa: hiện mới qua kiểm thử tự động trên Linux (Vitest 320/320, smoke 63/63, Rust relay `cargo test` 26/26, gồm truyền 10 MiB E2EE qua relay cục bộ và đo UI 390px Chromium headless), cần đo máy thật theo checklist [docs/DEMO.md](docs/DEMO.md).
+- **Đã test trên Dell Windows, iPhone và 4G thật chưa?** Chưa: hiện mới qua kiểm thử tự động trên Linux (Vitest 332/332, smoke 63/63, Rust relay `cargo test` 26/26, gồm truyền 10 MiB E2EE qua relay cục bộ và đo UI 390px Chromium headless), cần đo máy thật theo checklist [docs/DEMO.md](docs/DEMO.md).

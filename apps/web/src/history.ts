@@ -2,6 +2,8 @@
 // NGUYÊN TẮC RIÊNG TƯ: chỉ lưu metadata (tên file, hướng gửi/nhận, kích thước, thời gian, trạng thái);
 // KHÔNG BAO GIỜ lưu nội dung file, nội dung xem trước, clipboard hay token.
 
+import { sha256Hex } from './sha256.js';
+
 export const TRANSFER_HISTORY_KEY = 'airbridge_transfer_history';
 export const MAX_TRANSFER_HISTORY = 100;
 const MAX_FILENAME_LEN = 260;
@@ -226,9 +228,14 @@ export interface TransferHistorySummary {
   total: number;
   done: number;
   verified: number;
+  /** Chỉ cộng các mục ĐÃ XONG — hủy/lỗi không tính vào dung lượng đã truyền. */
   totalBytes: number;
   uploadedBytes: number;
   downloadedBytes: number;
+  cancelled: number;
+  errors: number;
+  /** Mọi mục kết thúc (xong+hủy+lỗi) — chỉ để đối chiếu, UI không gọi là đã truyền. */
+  attemptedBytes: number;
 }
 
 /** Tóm tắt lịch sử cho thẻ biên nhận — chỉ cộng số thật từ các mục đã lưu. */
@@ -242,10 +249,17 @@ export function summarizeTransferHistory(
     totalBytes: 0,
     uploadedBytes: 0,
     downloadedBytes: 0,
+    cancelled: 0,
+    errors: 0,
+    attemptedBytes: 0,
   };
   for (const e of entries) {
-    if (e.status === 'done') out.done += 1;
+    out.attemptedBytes += e.size;
     if (e.checksumStatus === 'verified' && e.sha256) out.verified += 1;
+    if (e.status === 'cancelled') out.cancelled += 1;
+    if (e.status === 'error') out.errors += 1;
+    if (e.status !== 'done') continue;
+    out.done += 1;
     out.totalBytes += e.size;
     if (e.direction === 'upload') out.uploadedBytes += e.size;
     else out.downloadedBytes += e.size;
@@ -259,6 +273,49 @@ export interface ReceiptExportOptions {
   exportedAt?: string;
 }
 
+function receiptEntries(
+  entries: readonly TransferHistoryEntry[],
+  includeSavedPath: boolean,
+): TransferHistoryEntry[] {
+  return sanitizeHistoryEntries(entries, MAX_TRANSFER_HISTORY).map((e) => {
+    // Thứ tự khóa cố định = dạng chuẩn (canonical) để vân tay ổn định.
+    const out: TransferHistoryEntry = {
+      id: e.id,
+      fileName: e.fileName,
+      direction: e.direction,
+      size: e.size,
+      at: e.at,
+      status: e.status,
+    };
+    if (e.checksumStatus) out.checksumStatus = e.checksumStatus;
+    if (e.savedOnPc) out.savedOnPc = true;
+    if (includeSavedPath && e.savedPath) out.savedPath = e.savedPath;
+    if (e.sha256) out.sha256 = e.sha256;
+    if (e.deviceName) out.deviceName = e.deviceName;
+    return out;
+  });
+}
+
+/**
+ * Vân tay biên nhận: SHA-256 trên dạng chuẩn của toàn bộ biên nhận.
+ * Đây là dấu chống sửa lén (tamper-evident), KHÔNG phải chữ ký số:
+ * ai sửa nội dung mà không tính lại vân tay sẽ bị phát hiện khi kiểm tra,
+ * nhưng vân tay tự nó không chứng minh ai đã xuất biên nhận.
+ */
+export function receiptFingerprint(
+  entries: readonly TransferHistoryEntry[],
+  exportedAt: string,
+  includeSavedPath = false,
+): string {
+  const canonical = JSON.stringify({
+    app: 'AirBridge',
+    schemaVersion: 1,
+    exportedAt,
+    entries: receiptEntries(entries, includeSavedPath),
+  });
+  return sha256Hex(new TextEncoder().encode(canonical));
+}
+
 /**
  * Biên nhận dạng văn bản để lưu/gửi kèm: tên file, hướng, dung lượng, thời gian,
  * thiết bị, trạng thái và SHA-256 đầy đủ. Không chứa nội dung file/token.
@@ -268,35 +325,93 @@ export function buildReceiptText(
   options: ReceiptExportOptions = {},
 ): string {
   const exportedAt = options.exportedAt ?? new Date().toISOString();
+  const clean = receiptEntries(entries, options.includeSavedPath === true);
   const lines: string[] = [
     'AirBridge — Biên nhận truyền file',
     `Xuất lúc: ${exportedAt}`,
-    `Số mục: ${entries.length}`,
+    `Số mục: ${clean.length}`,
+    `Vân tay biên nhận (SHA-256, chống sửa lén — không phải chữ ký số): ${receiptFingerprint(clean, exportedAt, options.includeSavedPath === true)}`,
     '',
   ];
-  for (const e of entries) {
+  for (const e of clean) {
     lines.push(`- ${e.fileName}`);
     lines.push(
       `  ${e.direction === 'upload' ? 'Gửi' : 'Nhận'} · ${e.size} byte · ${e.at} · ${e.status}` +
         (e.deviceName ? ` · ${e.deviceName}` : ''),
     );
     if (e.sha256) lines.push(`  SHA-256: ${e.sha256} (${e.checksumStatus ?? 'unverified'})`);
-    if (options.includeSavedPath && e.savedPath) lines.push(`  Đã lưu: ${e.savedPath}`);
+    if (e.savedPath) lines.push(`  Đã lưu: ${e.savedPath}`);
   }
   return lines.join('\n') + '\n';
 }
 
-/** Biên nhận JSON (schemaVersion 1) — cùng nguyên tắc bỏ savedPath mặc định. */
+/** Biên nhận JSON (schemaVersion 1 + fingerprint) — bỏ savedPath mặc định. */
 export function buildReceiptJson(
   entries: readonly TransferHistoryEntry[],
   options: ReceiptExportOptions = {},
 ): string {
   const exportedAt = options.exportedAt ?? new Date().toISOString();
-  const clean = sanitizeHistoryEntries(entries, MAX_TRANSFER_HISTORY).map((e) => {
-    if (options.includeSavedPath) return e;
-    const copy: TransferHistoryEntry = { ...e };
-    delete copy.savedPath;
-    return copy;
-  });
-  return JSON.stringify({ app: 'AirBridge', schemaVersion: 1, exportedAt, entries: clean }, null, 2);
+  const includeSavedPath = options.includeSavedPath === true;
+  const clean = receiptEntries(entries, includeSavedPath);
+  return JSON.stringify(
+    {
+      app: 'AirBridge',
+      schemaVersion: 1,
+      exportedAt,
+      fingerprint: receiptFingerprint(clean, exportedAt, includeSavedPath),
+      entries: clean,
+    },
+    null,
+    2,
+  );
+}
+
+export type ReceiptVerifyResult =
+  | { ok: true; entryCount: number; exportedAt: string; fingerprint: string }
+  | { ok: false; reason: 'invalid-json' | 'invalid-schema' | 'missing-fingerprint' | 'fingerprint-mismatch' };
+
+const RECEIPT_ENTRY_KEYS = new Set([
+  'id', 'fileName', 'direction', 'size', 'at', 'status',
+  'checksumStatus', 'savedOnPc', 'savedPath', 'sha256', 'deviceName',
+]);
+
+/**
+ * Kiểm tra biên nhận JSON đã xuất: đúng schema + vân tay khớp nội dung.
+ * Biên nhận cũ không có fingerprint -> missing-fingerprint (không kiểm được),
+ * không bao giờ báo "hợp lệ" cho thứ không kiểm chứng được.
+ */
+export function verifyReceiptJson(text: string): ReceiptVerifyResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: 'invalid-json' };
+  }
+  if (typeof parsed !== 'object' || parsed === null) return { ok: false, reason: 'invalid-schema' };
+  const rec = parsed as Record<string, unknown>;
+  if (
+    rec.app !== 'AirBridge' ||
+    rec.schemaVersion !== 1 ||
+    typeof rec.exportedAt !== 'string' ||
+    !rec.exportedAt.trim() ||
+    !Array.isArray(rec.entries) ||
+    rec.entries.length > MAX_TRANSFER_HISTORY
+  ) {
+    return { ok: false, reason: 'invalid-schema' };
+  }
+  // Chặt: mọi mục chỉ chứa trường allow-list, không trường lạ lén vào.
+  for (const item of rec.entries) {
+    if (typeof item !== 'object' || item === null) return { ok: false, reason: 'invalid-schema' };
+    for (const key of Object.keys(item as Record<string, unknown>)) {
+      if (!RECEIPT_ENTRY_KEYS.has(key)) return { ok: false, reason: 'invalid-schema' };
+    }
+  }
+  const fingerprint = normalizeSha256(rec.fingerprint);
+  if (!fingerprint) return { ok: false, reason: 'missing-fingerprint' };
+  const clean = sanitizeHistoryEntries(rec.entries, MAX_TRANSFER_HISTORY);
+  if (clean.length !== rec.entries.length) return { ok: false, reason: 'invalid-schema' };
+  const hasSavedPath = clean.some((e) => e.savedPath);
+  const expected = receiptFingerprint(clean, rec.exportedAt, hasSavedPath);
+  if (expected !== fingerprint) return { ok: false, reason: 'fingerprint-mismatch' };
+  return { ok: true, entryCount: clean.length, exportedAt: rec.exportedAt, fingerprint };
 }
