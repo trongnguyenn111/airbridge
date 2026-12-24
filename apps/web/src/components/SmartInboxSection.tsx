@@ -337,6 +337,10 @@ export default function SmartInboxSection({
     () => buildShootSessions(creatorPack, items),
     [creatorPack, items],
   );
+  const displayedShootSessions = useMemo(() => {
+    const timed = shootSessions.filter((session) => session.startAt);
+    return timed.length > 0 ? timed.slice(-3) : shootSessions;
+  }, [shootSessions]);
 
   function downloadSafeOffloadReceipt() {
     const blob = new Blob([buildSafeOffloadReceipt(safeOffload, formatBytes)], {
@@ -641,13 +645,13 @@ export default function SmartInboxSection({
                 {t('inbox.shootSessions', { count: shootSessions.filter((s) => s.startAt).length || shootSessions.length })}
               </p>
               <ul className="mt-2 grid gap-2 sm:grid-cols-3">
-                {(shootSessions.filter((s) => s.startAt).slice(-3).length > 0 ? shootSessions.filter((s) => s.startAt).slice(-3) : shootSessions).map((session) => (
+                {displayedShootSessions.map((session) => (
                   <li
                     key={session.id}
                     className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
                   >
                     <p className="break-all font-medium text-slate-50" title={session.coverTitle}>
-                      {session.coverTitle}
+                      {session.displayName}
                     </p>
                     <p className="mt-1">
                       {t('inbox.shootSessionSummary', {

@@ -41,6 +41,7 @@ describe("Buổi chụp", () => {
     expect(sessions[0]?.captions).toEqual(["Dump cuối tuần"]);
     expect(sessions[1]?.captions).toEqual([]);
     expect(sessions[0]?.coverTitle).toBe("IMG_0001.HEIC");
+    expect(sessions[0]?.displayName).toBe("Dump cuối tuần");
   });
 
   it("thời gian hỏng tách buổi riêng, kế hoạch ghi rõ không phải EXIF/iCloud", () => {

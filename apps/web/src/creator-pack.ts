@@ -48,6 +48,8 @@ export function buildCreatorPack(
 
   const captions: string[] = [];
   const links: string[] = [];
+  const seenCaptions = new Set<string>();
+  const seenLinks = new Set<string>();
   let omittedCaptions = 0;
   let omittedLinks = 0;
   const notes = items
@@ -55,11 +57,13 @@ export function buildCreatorPack(
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   for (const note of notes) {
     const text = cleanNote(note.text ?? (note.kind === 'text' ? note.title : ''));
-    if (text && !captions.includes(text)) {
+    if (text && !seenCaptions.has(text)) {
+      seenCaptions.add(text);
       if (captions.length < MAX_CAPTIONS) captions.push(text); else omittedCaptions += 1;
     }
     const url = cleanNote(note.url ?? (note.kind === 'link' ? note.title : ''));
-    if (/^https?:\/\//i.test(url) && !links.includes(url)) {
+    if (/^https?:\/\//i.test(url) && !seenLinks.has(url)) {
+      seenLinks.add(url);
       if (links.length < MAX_CAPTIONS) links.push(url); else omittedLinks += 1;
     }
   }

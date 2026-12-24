@@ -15,6 +15,7 @@ export interface ShootSession {
   totalBytes: number;
   captions: string[];
   coverTitle: string;
+  displayName: string;
 }
 
 export interface StorageGoalPlan {
@@ -57,7 +58,7 @@ export function buildShootSessions(
     if (Number.isNaN(at) || at > now + 24 * 60 * 60 * 1000) {
       unsorted ??= {
         id: 'session-unsorted', startAt: null, endAt: null, media: [], photos: 0,
-        videos: 0, totalBytes: 0, captions: [], coverTitle: item.title,
+        videos: 0, totalBytes: 0, captions: [], coverTitle: item.title, displayName: item.title,
       };
       addTo(unsorted, item);
       continue;
@@ -73,6 +74,7 @@ export function buildShootSessions(
         totalBytes: 0,
         captions: [],
         coverTitle: item.title,
+        displayName: item.title,
       };
       sessions.push(current);
     }
@@ -112,6 +114,18 @@ export function buildShootSessions(
     const { session } = candidate;
     if (!session.captions.includes(note.text) && session.captions.length < MAX_SESSION_CAPTIONS) {
       session.captions.push(note.text);
+    }
+  }
+  for (const session of sessions) {
+    const caption = session.captions[0]?.split('\n')[0]?.trim();
+    if (caption) {
+      session.displayName = caption.slice(0, 80);
+    } else if (session.startAt) {
+      const hour = new Date(session.startAt).getHours();
+      const part = hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối';
+      session.displayName = `Buổi ${part} · ${session.coverTitle}`;
+    } else {
+      session.displayName = `Chưa xếp · ${session.coverTitle}`;
     }
   }
   return sessions;
@@ -155,7 +169,7 @@ export function buildShootSessionPlan(
   sessions.forEach((session, index) => {
     lines.push(
       `BUỔI ${index + 1}${goal.selected.includes(session) ? ` ✓ chọn cho mục tiêu ${targetLabel}` : ''}: ${session.startAt ?? 'không rõ thời gian'} → ${session.endAt ?? 'không rõ thời gian'}`,
-      `${session.photos} ảnh · ${session.videos} video · ${formatBytes(session.totalBytes)} · Bìa gợi ý: ${session.coverTitle}`,
+      `${session.photos} ảnh · ${session.videos} video · ${formatBytes(session.totalBytes)} · Tên gợi ý: ${session.displayName} · Bìa: ${session.coverTitle}`,
     );
     if (session.captions.length > 0) {
       lines.push('Caption gần buổi:');
