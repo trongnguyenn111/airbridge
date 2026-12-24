@@ -30,6 +30,8 @@ import { buildSafeShareManifest, summarizePrivacyPreflight } from '../privacy-pr
 import { buildLocalRecapText, summarizeLocalRecap } from '../local-recap';
 import { buildDeadlineIcs, findDeadlines } from '../deadline-radar';
 import { buildStudyPackManifest, buildStudyPackSummaryText, summarizeStudyPack } from '../study-pack';
+import { buildExamWeekChecklist, buildExamWeekSummaryText, summarizeExamWeek } from '../exam-week';
+import { buildImportGuardReport, summarizeImportGuard } from '../import-guard';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -359,6 +361,11 @@ export default function SmartInboxSection({
     () => summarizeStudyPack(items, deadlines),
     [items, deadlines],
   );
+  const examWeek = useMemo(
+    () => summarizeExamWeek(studyPack, deadlines),
+    [studyPack, deadlines],
+  );
+  const importGuard = useMemo(() => summarizeImportGuard(items), [items]);
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
     const untimed = shootSessions.filter((session) => !session.startAt);
@@ -457,6 +464,16 @@ export default function SmartInboxSection({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'airbridge-study-pack.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadTextFile(filename: string, text: string) {
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -954,6 +971,63 @@ export default function SmartInboxSection({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {examWeek.entries.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-rose-400/35 bg-rose-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-rose-950">
+                {t('inbox.examTitle', {
+                  overdue: examWeek.overdueCount,
+                  upcoming: examWeek.upcomingCount,
+                })}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">{t('inbox.examBody')}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => downloadTextFile('airbridge-exam-week.txt', buildExamWeekChecklist(examWeek))} className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm">
+                {t('inbox.downloadExamChecklist')}
+              </button>
+              <button type="button" onClick={() => onCopyText(buildExamWeekSummaryText(examWeek))} className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm">
+                {t('inbox.copyExamSummary')}
+              </button>
+            </div>
+          </div>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-3">
+            {examWeek.entries.slice(0, 6).map((entry) => (
+              <li key={entry.deadline.id} className="min-w-0 rounded-xl border border-rose-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800">
+                {entry.state === 'overdue' ? '⚠️ ' : '⏰ '}{entry.subject} · {formatTime(entry.deadline.dueAt.toISOString())}
+                <span className="block truncate text-slate-600">{entry.deadline.title}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {importGuard.flagged.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-cyan-400/35 bg-cyan-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-cyan-950">
+                {t('inbox.importGuardTitle', { flagged: importGuard.flagged.length, total: importGuard.totalFiles })}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                {t('inbox.importGuardBody', {
+                  duplicate: importGuard.duplicateCount,
+                  mismatch: importGuard.mismatchCount,
+                  unverified: importGuard.unverifiedCount,
+                  dangerous: importGuard.dangerousCount,
+                  quarantined: importGuard.quarantinedCount,
+                  largeVideo: importGuard.largeVideoCount,
+                })}
+              </p>
+            </div>
+            <button type="button" onClick={() => downloadTextFile('airbridge-import-guard.txt', buildImportGuardReport(importGuard, formatBytes))} className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm">
+              {t('inbox.downloadImportGuard')}
+            </button>
+          </div>
         </div>
       )}
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildStudyPackManifest,
+  clearStudyClassificationCache,
+  studyClassificationCacheSize,
   buildStudyPackSummaryText,
   classifyStudySubjects,
   summarizeStudyPack,
@@ -32,6 +34,17 @@ describe("Study Pack", () => {
     for (const title of titles) {
       expect(classifyStudySubjects({ id: title, kind: "text", title })).toEqual([]);
     }
+  });
+
+  it("cache phân loại có trần và đổi nội dung cùng id không dùng kết quả cũ", () => {
+    clearStudyClassificationCache();
+    expect(classifyStudySubjects({ id: "same", kind: "text", title: "Bài tập Toán" })).toEqual(["Toán"]);
+    expect(classifyStudySubjects({ id: "same", kind: "text", title: "Ôn Tiếng Anh" })).toEqual(["Tiếng Anh"]);
+    for (let i = 0; i < 9000; i += 1) {
+      classifyStudySubjects({ id: `x-${i}`, kind: "text", title: `Bài tập Toán ${i}` });
+    }
+    expect(studyClassificationCacheSize()).toBeLessThanOrEqual(8192);
+    clearStudyClassificationCache();
   });
 
   it("gắn deadline đúng môn và manifest không chứa đường dẫn PC", () => {

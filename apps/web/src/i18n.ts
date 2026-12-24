@@ -655,6 +655,29 @@ const RAW = {
   ],
   'inbox.downloadStudyPack': ['Tải gói học tập', 'Download study pack', '下载学习包'],
   'inbox.copyStudySummary': ['Chép tóm tắt học tập', 'Copy study summary', '复制学习摘要'],
+  'inbox.examTitle': [
+    'Mùa thi ({overdue} quá hạn · {upcoming} sắp tới trong 14 ngày)',
+    'Exam week ({overdue} overdue · {upcoming} upcoming in 14 days)',
+    '考试周（逾期 {overdue} · 14 天内 {upcoming}）',
+  ],
+  'inbox.examBody': [
+    'Chỉ từ hạn ghi rõ trong ghi chú, xếp theo môn khi tiêu đề đủ rõ. Không ẩn mục, không tự thêm lịch.',
+    'Only from explicit note deadlines, grouped by subject when clear. Nothing is hidden and no calendar is written.',
+    '仅来自笔记中明确的期限，科目明确时才分组。不隐藏项目，也不写入日历。',
+  ],
+  'inbox.downloadExamChecklist': ['Tải checklist mùa thi', 'Download exam checklist', '下载考试清单'],
+  'inbox.copyExamSummary': ['Chép tóm tắt mùa thi', 'Copy exam summary', '复制考试摘要'],
+  'inbox.importGuardTitle': [
+    'Import Guard ({flagged} file cần xem lại / {total} file)',
+    'Import Guard ({flagged} files to review / {total} files)',
+    'Import Guard（需查看 {flagged} / {total} 个文件）',
+  ],
+  'inbox.importGuardBody': [
+    'Trùng {duplicate} · SHA không khớp {mismatch} · chưa xác minh {unverified} · nguy hiểm {dangerous} · cách ly {quarantined} · video lớn {largeVideo}. Chỉ báo cáo, không tự mở/xoá.',
+    'Duplicates {duplicate} · SHA mismatch {mismatch} · unverified {unverified} · dangerous {dangerous} · quarantined {quarantined} · large videos {largeVideo}. Report only; nothing is opened or deleted.',
+    '重复 {duplicate} · SHA 不符 {mismatch} · 未验证 {unverified} · 危险 {dangerous} · 隔离 {quarantined} · 大视频 {largeVideo}。仅报告，不打开/删除。',
+  ],
+  'inbox.downloadImportGuard': ['Tải báo cáo Import Guard', 'Download Import Guard report', '下载 Import Guard 报告'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;
