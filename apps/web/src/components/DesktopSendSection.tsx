@@ -13,7 +13,7 @@ import { useWakeLock } from './useWakeLock';
 interface DesktopSendSectionProps {
   devices: Device[];
   compact?: boolean;
-  onSent?: (fileName: string, size: number) => void;
+  onSent?: (fileName: string, size: number, receipt?: { sha256?: string; deviceName?: string }) => void;
   className?: string;
   /** File thả ở bất kỳ đâu trong cửa sổ desktop (DesktopApp gom rồi chuyển vào đây). */
   droppedFiles?: { files: File[]; nonce: number } | null;
@@ -44,23 +44,38 @@ export default function DesktopSendSection({
 }: DesktopSendSectionProps) {
   const { t } = useI18n();
   const toast = useToast();
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  // v1.5: chọn nhiều thiết bị cùng lúc. null = tất cả; Set rỗng không cho gửi.
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState<ReadonlySet<string> | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [jobs, setJobs] = useState<OutboundJob[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const seqRef = useRef(0);
 
   useWakeLock(jobs.some((j) => j.state === 'sending'));
-  const effectiveTargetId =
-    devices.length === 1
-      ? (devices[0]?.id ?? devices[0]?.deviceId ?? '')
-      : selectedDeviceId;
+  const deviceIdOf = (d: Device) => d.id ?? d.deviceId ?? '';
+  const effectiveTargetIds: string[] | undefined =
+    selectedDeviceIds === null
+      ? undefined
+      : devices.map(deviceIdOf).filter((id) => id && selectedDeviceIds.has(id));
+  const effectiveTargetLabel =
+    selectedDeviceIds === null
+      ? devices.length === 1
+        ? (devices[0]?.deviceName ?? devices[0]?.name ?? 'iPhone')
+        : `Tất cả ${devices.length} thiết bị đã ghép`
+      : devices
+          .filter((d) => selectedDeviceIds.has(deviceIdOf(d)))
+          .map((d) => d.deviceName ?? d.name ?? 'iPhone')
+          .join(', ') || 'Chưa chọn thiết bị nào';
 
   async function handleSendFiles(list: FileList | File[]) {
     const files = [...list];
     if (files.length === 0) return;
     if (devices.length === 0) {
       toast('Chưa có iPhone nào kết nối. Hãy ghép đôi iPhone trước rồi gửi file.', 'error');
+      return;
+    }
+    if (effectiveTargetIds !== undefined && effectiveTargetIds.length === 0) {
+      toast('Chưa chọn thiết bị nhận nào — chạm chọn ít nhất một iPhone hoặc bấm Tất cả.', 'error');
       return;
     }
 
@@ -75,18 +90,24 @@ export default function DesktopSendSection({
       try {
         const res = await sendFileFromDesktop(
           file,
-          effectiveTargetId || undefined,
+          effectiveTargetIds,
           (m) => {
             setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, pct: m.pct } : x)));
           },
         );
+        const totalTargets = res.targets?.length ?? 0;
         const note =
-          res.onlineTargets > 0
-            ? `Đã báo sang ${res.targetDeviceName} — chạm “Tải ngay” trên iPhone`
-            : `Đã đưa vào Hộp thư cho ${res.targetDeviceName} — mở AirBridge trên iPhone để tải`;
+          totalTargets > 1
+            ? `Đã gửi tới ${res.onlineTargets}/${totalTargets} thiết bị đang mở app (${res.targetDeviceName}); máy chưa mở sẽ thấy trong Hộp thư`
+            : res.onlineTargets > 0
+              ? `Đã báo sang ${res.targetDeviceName} — chạm “Tải ngay” trên iPhone`
+              : `Đã đưa vào Hộp thư cho ${res.targetDeviceName} — mở AirBridge trên iPhone để tải`;
         setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, pct: 100, state: 'done', note } : x)));
-        onSent?.(file.name, file.size);
-        toast(`📤 Đã lưu trên PC: ${file.name} — ${res.onlineTargets > 0 ? `đã báo sang ${res.targetDeviceName}` : `${res.targetDeviceName} chưa trực tuyến, mở AirBridge để tải`}`, 'ok');
+        onSent?.(file.name, file.size, {
+          sha256: res.files[0]?.sha256,
+          deviceName: res.targetDeviceName,
+        });
+        toast(`📤 Đã lưu trên PC: ${file.name} — ${note}`, 'ok');
       } catch (err) {
         const msg = toVietnameseError(err, 'Không gửi được file sang iPhone');
         setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, state: 'error', note: msg } : x)));
@@ -136,23 +157,47 @@ export default function DesktopSendSection({
           </p>
         </div>
         {devices.length > 1 && (
-          <select
-            aria-label="Chọn iPhone nhận file"
-            className="field !w-auto text-sm"
-            value={selectedDeviceId}
-            onChange={(e) => setSelectedDeviceId(e.target.value)}
-          >
-            <option value="" className="bg-slate-900">Tất cả thiết bị ({devices.length})</option>
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Chọn thiết bị nhận file">
+            <button
+              type="button"
+              aria-pressed={selectedDeviceIds === null}
+              onClick={() => setSelectedDeviceIds(null)}
+              className={`min-h-[44px] rounded-full border px-3 text-sm font-medium ${
+                selectedDeviceIds === null
+                  ? 'border-cyan-400/60 bg-cyan-400/20 text-slate-50'
+                  : 'border-white/15 bg-white/[0.04] text-slate-200'
+              }`}
+            >
+              Tất cả ({devices.length})
+            </button>
             {devices.map((d) => {
-              const id = d.id ?? d.deviceId ?? '';
+              const id = deviceIdOf(d);
               const name = d.deviceName ?? d.name ?? 'iPhone';
+              const active = selectedDeviceIds !== null && selectedDeviceIds.has(id);
               return (
-                <option key={id} value={id} className="bg-slate-900">
-                  {name} {d.online ? '(Đang nối)' : '(Chưa mở app)'}
-                </option>
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    setSelectedDeviceIds((prev) => {
+                      const next = new Set(prev ?? []);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                  className={`min-h-[44px] rounded-full border px-3 text-sm font-medium ${
+                    active
+                      ? 'border-cyan-400/60 bg-cyan-400/20 text-slate-50'
+                      : 'border-white/15 bg-white/[0.04] text-slate-200'
+                  }`}
+                >
+                  {active ? '✓ ' : ''}{name} {d.online ? '(Đang nối)' : '(Chưa mở app)'}
+                </button>
               );
             })}
-          </select>
+          </div>
         )}
       </div>
 
@@ -189,14 +234,7 @@ export default function DesktopSendSection({
               Kéo thả file vào đây hoặc bấm để chọn
             </p>
             <p className="mt-1 text-sm text-slate-300">
-              Gửi tới:{' '}
-              <strong>
-                {devices.length === 1
-                  ? (devices[0]?.deviceName ?? devices[0]?.name ?? 'iPhone')
-                  : effectiveTargetId
-                    ? (devices.find((d) => (d.id ?? d.deviceId) === effectiveTargetId)?.name ?? 'iPhone đã chọn')
-                    : `Tất cả ${devices.length} thiết bị đã ghép`}
-              </strong>
+              Gửi tới: <strong>{effectiveTargetLabel}</strong>
             </p>
           </div>
           <input

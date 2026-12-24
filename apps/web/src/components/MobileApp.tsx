@@ -195,7 +195,7 @@ export default function MobileApp() {
       size: number,
       txStatus: TransferStatus,
       checksumStatus?: TransferChecksumStatus,
-      opts?: { savedOnPc?: boolean; savedPath?: string; file?: File },
+      opts?: { savedOnPc?: boolean; savedPath?: string; file?: File; sha256?: string; deviceName?: string },
     ) => {
       const next = appendTransferHistory({
         fileName,
@@ -205,6 +205,8 @@ export default function MobileApp() {
         ...(checksumStatus ? { checksumStatus } : {}),
         ...(opts?.savedOnPc ? { savedOnPc: true } : {}),
         ...(opts?.savedPath ? { savedPath: opts.savedPath } : {}),
+        ...(opts?.sha256 ? { sha256: opts.sha256 } : {}),
+        ...(opts?.deviceName ? { deviceName: opts.deviceName } : {}),
       });
       setTransferHistory(next);
       const entryId = next[0]?.id;
@@ -647,6 +649,8 @@ export default function MobileApp() {
             savedOnPc: result.savedOnPc,
             savedPath: result.savedPath,
             file,
+            sha256: result.sha256,
+            deviceName: 'Máy tính',
           });
         } catch (err) {
           if (err instanceof TransferCancelledError) {
@@ -837,7 +841,13 @@ export default function MobileApp() {
     try {
       const { files: savedFiles, savedOnPc, savedPath } = await uploadCamera(file);
       const convError = savedFiles.find((f) => f.conversionError);
-      recordTransfer(file.name, 'upload', file.size, 'done', undefined, { savedOnPc, savedPath, file });
+      recordTransfer(file.name, 'upload', file.size, 'done', savedFiles[0]?.checksumStatus, {
+        savedOnPc,
+        savedPath,
+        file,
+        sha256: savedFiles[0]?.sha256,
+        deviceName: 'Máy tính',
+      });
       toast(
         !savedOnPc
           ? '📸 Đã gửi ảnh — chưa có xác nhận đã lưu trên PC'
@@ -1081,7 +1091,10 @@ export default function MobileApp() {
           statusNote: checksumStatus === 'verified' ? '✅ Đã kiểm tra file nguyên vẹn' : undefined,
         },
       }));
-      recordTransfer(f.name, 'download', f.size, 'done', checksumStatus);
+      recordTransfer(f.name, 'download', f.size, 'done', checksumStatus, {
+        sha256: f.sha256,
+        deviceName: 'Máy tính',
+      });
       toast(
         resumedCount > 0
           ? `Đã tải xong ${f.name} (tự tải tiếp thành công${checksumStatus === 'verified' ? ' · file nguyên vẹn' : ''})`

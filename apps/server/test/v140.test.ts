@@ -174,7 +174,7 @@ describe("1) mDNS / DNS-SD thuần Node — sanitize, codec & chống malformed 
           name: "airbridge-mypc._airbridge._tcp.local",
           ttl: 120,
           cacheFlush: true,
-          entries: ["txtvers=1", "version=1.4.0", "port=8765", "path=/"],
+          entries: ["txtvers=1", "version=1.5.0", "port=8765", "path=/"],
         },
         {
           type: DNS_TYPE.A,
@@ -204,7 +204,7 @@ describe("1) mDNS / DNS-SD thuần Node — sanitize, codec & chống malformed 
     expect(parsed?.answers[2]).toMatchObject({
       type: DNS_TYPE.TXT,
       cacheFlush: true,
-      entries: ["txtvers=1", "version=1.4.0", "port=8765", "path=/"],
+      entries: ["txtvers=1", "version=1.5.0", "port=8765", "path=/"],
     });
     expect(parsed?.answers[3]).toMatchObject({
       type: DNS_TYPE.A,
@@ -316,7 +316,7 @@ describe("2) mDNS Responder — transport giả, trả lời A/PTR/SRV/TXT, tắ
     const responder = new MdnsResponder({
       port: 8765,
       hostname: "May Tinh Nha.local",
-      version: "1.4.0",
+      version: "1.5.0",
       getIp: () => "192.168.1.55",
       announceDelayMs: 0,
       membershipInterfaces: [],
@@ -383,7 +383,7 @@ describe("2) mDNS Responder — transport giả, trả lời A/PTR/SRV/TXT, tắ
       DNS_TYPE.SRV,
     ]);
     const txtAdd = ptrReply?.additionals.find((r) => r.type === DNS_TYPE.TXT);
-    expect(txtAdd?.entries).toContain("version=1.4.0");
+    expect(txtAdd?.entries).toContain("version=1.5.0");
     expect(txtAdd?.entries).toContain("port=8765");
 
     // 3. Query meta-service _services._dns-sd._udp.local -> trả PTR trỏ _airbridge._tcp.local

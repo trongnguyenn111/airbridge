@@ -25,7 +25,16 @@ import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } fr
 import DesktopSendSection from './DesktopSendSection';
 import DiagnosticsSection from './DiagnosticsSection';
 import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
-import { evaluateRelease, RELEASES_API_URL, type UpdateCheckResult } from '../update-check';
+import {
+  evaluateReleaseV15,
+  isAutoUpdateCheckEnabled,
+  markUpdateChecked,
+  RELEASES_API_URL,
+  setAutoUpdateCheckEnabled,
+  shouldAutoCheckForUpdate,
+  type UpdateCheckResultV15,
+} from '../update-check';
+import { hashBlobIncremental } from '../sha256';
 import FilePreviewModal from './FilePreviewModal';
 import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection, {
@@ -98,8 +107,15 @@ export default function DesktopApp() {
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
   const clipboardAutoSync = useClipboardAutoSync(clipItems[0]?.text);
   const [updateChecking, setUpdateChecking] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResultV15 | null>(null);
   const [updateError, setUpdateError] = useState('');
+  const [updateAutoCheck, setUpdateAutoCheck] = useState<boolean>(() =>
+    isAutoUpdateCheckEnabled(typeof localStorage !== 'undefined' ? localStorage : null),
+  );
+  const [updateDownloadState, setUpdateDownloadState] = useState<
+    'idle' | 'downloading' | 'verified' | 'mismatch' | 'failed'
+  >('idle');
+  const autoUpdateCheckedRef = useRef(false);
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState('');
@@ -611,23 +627,72 @@ export default function DesktopApp() {
     }
   }
 
-  async function handleCheckForUpdate() {
+  async function handleCheckForUpdate(silent = false) {
     setUpdateChecking(true);
-    setUpdateError('');
-    setUpdateResult(null);
+    if (!silent) {
+      setUpdateError('');
+      setUpdateResult(null);
+    }
     try {
       const res = await fetch(RELEASES_API_URL, {
         headers: { accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) throw new Error(String(res.status));
-      const result = evaluateRelease(settingsInfo?.version ?? '1.4.0', await res.json());
+      const result = evaluateReleaseV15(settingsInfo?.version ?? '1.5.0', await res.json());
       if (!result) throw new Error('bad payload');
+      markUpdateChecked(typeof localStorage !== 'undefined' ? localStorage : null, Date.now());
       setUpdateResult(result);
+      if (silent && result.hasUpdate) {
+        toast(`Đã có AirBridge v${result.latest} — vào Cài đặt để tải bản mới`, 'info');
+      }
     } catch {
-      setUpdateError(t('update.error'));
+      if (!silent) setUpdateError(t('update.error'));
     } finally {
       setUpdateChecking(false);
+    }
+  }
+
+  // v1.5: tự kiểm tra bản mới khi mở app — chỉ khi người dùng đã bật (opt-in,
+  // mặc định tắt), tối đa 1 lần/ngày, không chặn khởi động, lỗi thì im lặng.
+  useEffect(() => {
+    if (autoUpdateCheckedRef.current || !settingsInfo?.version) return;
+    autoUpdateCheckedRef.current = true;
+    const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+    if (shouldAutoCheckForUpdate(storage, Date.now())) {
+      void handleCheckForUpdate(true);
+    }
+  }, [settingsInfo?.version]);
+
+  // Tải Setup .exe ngay trong app + kiểm chứng SHA-256 theo digest GitHub API.
+  // KHÔNG tự chạy installer (app chưa ký số): khớp digest thì lưu file để
+  // người dùng tự mở; lệch digest thì không lưu file.
+  async function handleDownloadUpdate() {
+    const asset = updateResult?.setupAsset;
+    if (!asset) return;
+    setUpdateDownloadState('downloading');
+    try {
+      const res = await fetch(asset.url, { signal: AbortSignal.timeout(600_000) });
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      if (asset.size > 0 && blob.size !== asset.size) throw new Error('size mismatch');
+      const digest = await hashBlobIncremental(blob);
+      if (digest !== asset.sha256) {
+        setUpdateDownloadState('mismatch');
+        toast('File tải về KHÔNG khớp SHA-256 của GitHub — đã hủy, không lưu file', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = asset.name;
+      a.click();
+      URL.revokeObjectURL(url);
+      setUpdateDownloadState('verified');
+      toast(`Đã tải ${asset.name} và khớp SHA-256 — mở file để cài bản mới`, 'ok');
+    } catch {
+      setUpdateDownloadState('failed');
+      toast('Chưa tải được bản mới trong app — hãy mở trang tải về của GitHub', 'error');
     }
   }
 
@@ -863,6 +928,8 @@ export default function DesktopApp() {
                 size: msg.file?.size ?? 0,
                 status: 'done',
                 checksumStatus: msg.file?.checksumStatus,
+                sha256: msg.file?.sha256,
+                deviceName: msg.from,
               }),
             );
           }
@@ -897,7 +964,7 @@ export default function DesktopApp() {
           toast(`📸 Ảnh mới chụp: ${name} từ ${msg.from ?? 'iPhone'}`, 'ok');
           if (name) notifyReceive('camera', name, msg.from);
           if (name) {
-            setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done' }));
+            setTransferHistory(appendTransferHistory({ fileName: name, direction: 'download', size: msg.file?.size ?? 0, status: 'done', sha256: msg.file?.sha256, checksumStatus: msg.file?.checksumStatus, deviceName: msg.from }));
           }
           void loadInbox();
         } else if (msg.type === 'pairing') {
@@ -1205,7 +1272,7 @@ export default function DesktopApp() {
           onDroppedConsumed={() => setDroppedFiles(null)}
           openPickerNonce={openPickerNonce}
           onOpenPickerConsumed={() => setOpenPickerNonce(0)}
-          onSent={(fileName, size) => {
+          onSent={(fileName, size, receipt) => {
             setTransferHistory(
               appendTransferHistory({
                 fileName,
@@ -1213,6 +1280,8 @@ export default function DesktopApp() {
                 size,
                 status: 'done',
                 checksumStatus: 'verified',
+                sha256: receipt?.sha256,
+                deviceName: receipt?.deviceName,
               }),
             );
           }}
@@ -1868,7 +1937,7 @@ export default function DesktopApp() {
             onDroppedConsumed={() => setDroppedFiles(null)}
             openPickerNonce={openPickerNonce}
             onOpenPickerConsumed={() => setOpenPickerNonce(0)}
-            onSent={(fileName, size) => {
+            onSent={(fileName, size, receipt) => {
               setTransferHistory(
                 appendTransferHistory({
                   fileName,
@@ -1876,6 +1945,8 @@ export default function DesktopApp() {
                   size,
                   status: 'done',
                   checksumStatus: 'verified',
+                  sha256: receipt?.sha256,
+                  deviceName: receipt?.deviceName,
                 }),
               );
               void loadInbox();
@@ -2133,6 +2204,48 @@ export default function DesktopApp() {
                     )}
                     {updateError && <span role="alert" className="text-sm text-amber-100">{updateError}</span>}
                   </div>
+                  <label className="mt-3 flex min-h-[44px] items-center justify-between gap-4">
+                    <span className="text-sm text-slate-200">
+                      Tự kiểm tra bản mới khi mở app (tối đa 1 lần/ngày, mặc định tắt)
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="h-6 w-6 shrink-0 accent-sky-500"
+                      checked={updateAutoCheck}
+                      onChange={(e) => {
+                        setUpdateAutoCheck(e.target.checked);
+                        setAutoUpdateCheckEnabled(
+                          typeof localStorage !== 'undefined' ? localStorage : null,
+                          e.target.checked,
+                        );
+                      }}
+                    />
+                  </label>
+                  {updateResult?.hasUpdate && updateResult.setupAsset && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        className="btn-primary min-h-[44px] text-sm"
+                        disabled={updateDownloadState === 'downloading'}
+                        onClick={() => void handleDownloadUpdate()}
+                      >
+                        {updateDownloadState === 'downloading'
+                          ? 'Đang tải + kiểm chứng SHA-256…'
+                          : `Tải ${updateResult.setupAsset.name} trong app`}
+                      </button>
+                      <span className="text-xs text-slate-300">
+                        App tải về và đối chiếu SHA-256 với GitHub rồi mới lưu file; không tự chạy
+                        cài đặt (bản chưa ký số, Windows có thể hiện SmartScreen). Digest chỉ chống
+                        lỗi truyền tải, không xác thực nhà phát hành.
+                      </span>
+                      {updateDownloadState === 'verified' && (
+                        <span role="status" className="text-sm text-emerald-200">✓ Đã khớp SHA-256</span>
+                      )}
+                      {updateDownloadState === 'mismatch' && (
+                        <span role="alert" className="text-sm text-rose-200">⚠️ Lệch SHA-256 — đã hủy file</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

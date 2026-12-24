@@ -3,6 +3,14 @@
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Mốc nào chưa đo
 trên Windows/iPhone thật đều ghi rõ.
 
+## [1.5.0] — Local 24/12/2026, CHƯA phát hành (chờ duyệt push)
+
+### Added
+- **Gửi nhiều thiết bị cùng lúc**: desktop chọn nhiều iPhone bằng chip (hoặc Tất cả), `POST /api/desktop/send` nhận `targetDeviceIds` (CSV, tối đa 32, khử trùng; rỗng/lệch header-query = 400, ID lạ = 404 từ chối toàn bộ, không gửi một phần). File lưu 1 lần, mỗi đích 1 InboxItem riêng (fan-out, đọc/xoá độc lập, xoá 1 đích giữ file dùng chung), WS chỉ báo đúng đích; biên nhận trả `targets[]` kèm online từng máy. Riêng tư đích danh: thiết bị chỉ thấy/tải/xoá/ZIP mục gửi cho mình hoặc mục chung — mục đích danh máy khác bị ẩn và tải trực tiếp trả 404.
+- **Lịch sử/biên nhận SHA**: lịch sử lưu thêm SHA-256 + tên thiết bị phía bên kia, thẻ tóm tắt (xong/nguyên vẹn/tổng dung lượng gửi-nhận), SHA rút gọn + nút chép, xuất biên nhận `.txt` (BOM UTF-8) / `.json` (schemaVersion 1) — mặc định bỏ đường dẫn trên PC, không chứa nội dung file/token.
+- **Tự cập nhật trong app (mức làm được thật)**: tuỳ chọn tự kiểm tra bản mới khi mở app (opt-in, mặc định tắt, tối đa 1 lần/ngày, lỗi im lặng); có bản mới thì tải `AirBridge.Setup.<version>.exe` ngay trong app và đối chiếu SHA-256 với `digest` của GitHub Releases API (URL allowlist chặt đúng repo/tag/asset, thiếu digest thì không mời tải, lệch digest hủy file). App **không tự chạy installer** (chưa ký số — SmartScreen vẫn có thể hiện; digest chỉ chống lỗi truyền tải, không xác thực nhà phát hành).
+- Kiểm chứng: Vitest **326/326** (thêm 6 test v1.5), smoke HTTP thật **63/63**, typecheck + lint xanh. **Chưa đo Windows/iPhone thật, chưa push, chưa phát hành .exe v1.5.0.**
+
 ## [1.4.0] — Đã phát hành 24/12/2026 (+ vòng A–H sau phát hành, giữ nguyên số phiên bản)
 
 > **Trạng thái:** **v1.4.0 đã phát hành ngày 24/12/2026** trên GitHub Releases kèm `AirBridge.Setup.1.4.0.exe` (**99.161.371 byte**) và `AirBridge-Portable-1.4.0.exe` (**88.068.372 byte**). Màn hình chính desktop có hai nút lớn **📶 Cùng Wi-Fi** / **🌍 Khác mạng / ở xa (4G)**; gửi khác mạng dùng ngay **relay Cloudflare Workers miễn phí mặc định** của dự án (`airbridge-relay.trongnguyenn180229.workers.dev`, không cần mã đăng ký, mã hóa đầu-cuối, file vào khu cách ly chờ duyệt; giới hạn gói miễn phí: phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng) và vẫn tự host relay riêng được trong Cài đặt.

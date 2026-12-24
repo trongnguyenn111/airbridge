@@ -253,6 +253,9 @@ export interface TransferItem {
   quarantined?: boolean;
   targetDeviceId?: string;
   targetDeviceName?: string;
+  /** v1.5: mọi thiết bị đích khi gửi nhiều máy cùng lúc (trường đơn chỉ điền khi đúng 1 đích). */
+  targetDeviceIds?: string[];
+  targetDeviceNames?: string[];
   isDuplicate?: boolean;
   duplicateOf?: string;
   dangerous?: boolean;
@@ -770,7 +773,7 @@ export interface ApiResponse<T = unknown> {
 }
 
 export const AIRBRIDGE_PORT = 8765;
-export const AIRBRIDGE_VERSION = "1.4.0";
+export const AIRBRIDGE_VERSION = "1.5.0";
 
 /**
  * Danh sách cho phép xem trước nội tuyến (inline) an toàn (Vòng A):

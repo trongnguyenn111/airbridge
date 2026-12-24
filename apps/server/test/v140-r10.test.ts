@@ -25,7 +25,7 @@ afterEach(async () => {
 
 function facts(patch: Partial<DiagnosticsFacts> = {}): DiagnosticsFacts {
   return {
-    version: "1.4.0",
+    version: "1.5.0",
     platform: "win32",
     port: 8765,
     httpsPort: 8766,

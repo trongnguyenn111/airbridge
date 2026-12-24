@@ -1429,6 +1429,15 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return null;
   }
 
+  /** v1.5: mục gửi đích danh chỉ đích đó (hoặc desktop) mới xem/tải/xoá được. */
+  function canAccessInboxItem(
+    caller: { device: StoredDevice | null; isDesktop: boolean },
+    item: InboxItem,
+  ): boolean {
+    if (caller.isDesktop || !item.targetDeviceId) return true;
+    return caller.device?.id === item.targetDeviceId;
+  }
+
   async function findExistingDuplicateName(
     rootDir: string,
     sha256: string,
@@ -1505,6 +1514,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     guestSessionId?: string;
     targetDeviceId?: string;
     targetDeviceName?: string;
+    /** v1.5: gửi nhiều thiết bị cùng lúc — mỗi đích 1 InboxItem riêng (fan-out). */
+    targetDevices?: { id: string; name: string }[];
     req?: FastifyRequest;
   }): Promise<{ files: TransferItem[]; inboxItems: InboxItem[] }> {
     const stat = await fsp.stat(params.dest);
@@ -1532,23 +1543,36 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       checksumStatus: params.checksumStatus,
       ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
       ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
+      ...(params.targetDevices && params.targetDevices.length > 0
+        ? {
+            targetDeviceIds: params.targetDevices.map((d) => d.id),
+            targetDeviceNames: params.targetDevices.map((d) => d.name),
+          }
+        : {}),
       ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
       ...(classification.dangerous ? { dangerous: true, warning: classification.warning } : {}),
     };
 
-    const emitFileEvent = (fileItem: TransferItem, inboxItem: InboxItem, isCam: boolean): void => {
+    const emitFileEvent = (
+      fileItem: TransferItem,
+      inboxItem: InboxItem,
+      isCam: boolean,
+      targetOverride?: { id: string; name: string },
+    ): void => {
       if (params.source === "desktop") {
+        const targetId = targetOverride?.id ?? params.targetDeviceId;
+        const targetName = targetOverride?.name ?? params.targetDeviceName;
         const evt: WsEvent = {
           type: "send-to-device",
           file: fileItem,
           inboxItem,
-          ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
-          ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
+          ...(targetId ? { targetDeviceId: targetId } : {}),
+          ...(targetName ? { targetDeviceName: targetName } : {}),
           from: params.from,
         };
-        if (params.targetDeviceId) {
-          broadcastToDevice(params.targetDeviceId, evt);
-          broadcastToDevice(params.targetDeviceId, { type: "inbox", item: inboxItem });
+        if (targetId) {
+          broadcastToDevice(targetId, evt);
+          broadcastToDevice(targetId, { type: "inbox", item: inboxItem });
           broadcastToDesktop({ type: "inbox", item: inboxItem });
         } else {
           broadcast(evt, "__desktop__");
@@ -1720,32 +1744,42 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         const opened = await adapter.openFile(params.dest);
         autoOpened = opened.ok;
       }
-      const inboxItem: InboxItem = {
-        id: fileInboxId,
-        kind: "file",
-        title: baseName,
-        at: baseTransfer.mtime,
-        from: params.from,
-        source: params.source,
-        category: classification.category,
-        categoryLabel: classification.categoryLabel,
-        relativePath: relPath,
-        size: stat.size,
-        ...(params.mime ? { mime: params.mime } : {}),
-        sha256: params.sha256,
-        ...(params.expectedSha256 ? { expectedSha256: params.expectedSha256 } : {}),
-        checksumStatus: params.checksumStatus,
-        ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
-        ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
-        ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
-        ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
-        ...(classification.dangerous ? { dangerous: true, warning: classification.warning } : {}),
-        ...(autoOpened ? { autoOpened: true } : {}),
-      };
+      // v1.5 fan-out: gửi nhiều đích thì mỗi đích 1 InboxItem riêng (đọc/xoá độc lập,
+      // client cũ vẫn hiểu trường đơn targetDeviceId). Không đích = 1 item broadcast như cũ.
+      const fanoutTargets =
+        params.targetDevices && params.targetDevices.length > 0 ? params.targetDevices : [undefined];
       saved.push(baseTransfer);
-      inbox.add(inboxItem);
-      createdInbox.push(inboxItem);
-      emitFileEvent(baseTransfer, inboxItem, params.source === "camera");
+      for (const target of fanoutTargets) {
+        const inboxItem: InboxItem = {
+          id: target === fanoutTargets[0] ? fileInboxId : crypto.randomUUID(),
+          kind: "file",
+          title: baseName,
+          at: baseTransfer.mtime,
+          from: params.from,
+          source: params.source,
+          category: classification.category,
+          categoryLabel: classification.categoryLabel,
+          relativePath: relPath,
+          size: stat.size,
+          ...(params.mime ? { mime: params.mime } : {}),
+          sha256: params.sha256,
+          ...(params.expectedSha256 ? { expectedSha256: params.expectedSha256 } : {}),
+          checksumStatus: params.checksumStatus,
+          ...(params.guestSessionId ? { guestSessionId: params.guestSessionId } : {}),
+          ...(target
+            ? { targetDeviceId: target.id, targetDeviceName: target.name }
+            : {
+                ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
+                ...(params.targetDeviceName ? { targetDeviceName: params.targetDeviceName } : {}),
+              }),
+          ...(duplicateOf ? { isDuplicate: true, duplicateOf } : {}),
+          ...(classification.dangerous ? { dangerous: true, warning: classification.warning } : {}),
+          ...(autoOpened ? { autoOpened: true } : {}),
+        };
+        inbox.add(inboxItem);
+        createdInbox.push(inboxItem);
+        emitFileEvent(baseTransfer, inboxItem, params.source === "camera", target);
+      }
     }
 
     await saveInbox();
@@ -3142,7 +3176,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.get<{
     Querystring: { filter?: string; q?: string; from?: string; to?: string; ext?: string };
   }>("/api/inbox", async (req, reply) => {
-    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
     const rawFrom = typeof req.query?.from === "string" ? req.query.from.trim() : "";
     const rawTo = typeof req.query?.to === "string" ? req.query.to.trim() : "";
     const rawExt = typeof req.query?.ext === "string" ? req.query.ext.trim() : "";
@@ -3160,13 +3195,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (rawExt && !ext) {
       return reply.code(400).send({ ok: false, error: "Đuôi file lọc không hợp lệ (vd pdf hoặc .pdf)" });
     }
-    const items = inbox.query({
+    const queried = inbox.query({
       ...(typeof req.query?.filter === "string" ? { filter: req.query.filter } : {}),
       ...(typeof req.query?.q === "string" ? { q: req.query.q } : {}),
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
       ...(ext ? { ext } : {}),
     });
+    // v1.5 riêng tư đích danh: thiết bị chỉ thấy mục gửi cho mình hoặc mục chung
+    // (không targetDeviceId); mục gửi đích danh máy khác bị ẩn. Desktop thấy tất cả.
+    const items = caller.device
+      ? queried.filter((it) => !it.targetDeviceId || it.targetDeviceId === caller.device!.id)
+      : queried;
     return {
       ok: true,
       data: {
@@ -3360,9 +3400,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     method: ["GET", "HEAD"],
     url: "/api/inbox/:id/download",
     handler: async (req, reply) => {
-      if (!requireAuthOrLocalhost(req, reply)) return reply;
+      const caller = requireAuthOrLocalhost(req, reply);
+      if (!caller) return reply;
       const item = inbox.get(req.params.id);
-      if (!item) return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
+      if (!item || !canAccessInboxItem(caller, item))
+        return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
       const relPath = item.kind === "file" ? item.relativePath : item.savedFilePath;
       if (!relPath) {
         return reply.code(404).send({ ok: false, error: "Mục này không có file để tải" });
@@ -3489,7 +3531,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.post<{ Body: { ids?: unknown; confirm?: unknown } }>(
     "/api/inbox/bulk-delete",
     async (req, reply) => {
-      if (!requireAuthOrLocalhost(req, reply)) return reply;
+      const caller = requireAuthOrLocalhost(req, reply);
+      if (!caller) return reply;
       const body = req.body ?? {};
       if (body.confirm !== true) {
         return reply.code(400).send({
@@ -3519,7 +3562,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       const notes: { id: string; reason: string }[] = [];
       for (const id of ids) {
         const item = inbox.get(id);
-        if (!item) {
+        if (!item || !canAccessInboxItem(caller, item)) {
           skipped.push({ id, reason: "not-found" });
           continue;
         }
@@ -3588,7 +3631,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   // - Dùng lại đúng kiểm tra traversal/symlink/realpath của resolveSafeRelativeFile.
   // - Stream phương thức STORE thuần Node + CRC32, khử trùng tên file trong ZIP.
   app.post<{ Body: { ids?: unknown } }>("/api/inbox/zip", async (req, reply) => {
-    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const caller = requireAuthOrLocalhost(req, reply);
+    if (!caller) return reply;
     const body = req.body ?? {};
     if (!Array.isArray(body.ids) || body.ids.length === 0) {
       return reply.code(400).send({ ok: false, error: "Chưa chọn mục nào để tải ZIP" });
@@ -3611,7 +3655,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
     for (const id of ids) {
       const item = inbox.get(id);
-      if (!item) {
+      if (!item || !canAccessInboxItem(caller, item)) {
         skipped.push({ id, reason: "not-found" });
         continue;
       }
@@ -5855,21 +5899,64 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   // ---- Gửi file từ PC sang iPhone đã ghép (kéo-thả cửa sổ Desktop / Electron / Explorer) ----
-  app.post<{ Querystring: { targetDeviceId?: string } }>("/api/desktop/send", async (req, reply) => {
+  app.post<{
+    Querystring: { targetDeviceId?: string; targetDeviceIds?: string };
+  }>("/api/desktop/send", async (req, reply) => {
     if (!isLocalhost(req)) {
       return reply.code(403).send({ ok: false, error: "Chỉ gửi file từ máy chủ PC" });
     }
-    const rawTarget =
-      (typeof req.headers["x-target-device-id"] === "string"
+    // v1.5 gửi nhiều thiết bị cùng lúc. Ngữ nghĩa chặt (không rơi về broadcast khi sai):
+    // - Không gửi đích nào = tất cả thiết bị đã ghép (hành vi cũ).
+    // - targetDeviceIds (CSV, header X-Target-Device-Ids hoặc query) = tập đích cụ thể;
+    //   rỗng/toàn dấu phẩy = 400; header và query khác nhau = 400; trùng ID tự khử;
+    //   tối đa 32 đích; ID không tồn tại = từ chối toàn bộ (404), không gửi một phần.
+    // - targetDeviceId đơn (client cũ) vẫn chạy như tập 1 đích.
+    const parseIdList = (raw: string): string[] =>
+      [...new Set(raw.split(",").map((x) => x.trim()).filter(Boolean))];
+    const headerIds =
+      typeof req.headers["x-target-device-ids"] === "string"
+        ? parseIdList(req.headers["x-target-device-ids"])
+        : null;
+    const queryIds =
+      typeof req.query?.targetDeviceIds === "string" ? parseIdList(req.query.targetDeviceIds) : null;
+    const headerSingle =
+      typeof req.headers["x-target-device-id"] === "string"
         ? req.headers["x-target-device-id"].trim()
-        : "") || (typeof req.query?.targetDeviceId === "string" ? req.query.targetDeviceId.trim() : "");
-    let targetDevice: StoredDevice | undefined;
-    if (rawTarget) {
-      targetDevice = devices.find((d) => d.id === rawTarget);
-      if (!targetDevice) {
+        : "";
+    const querySingle =
+      typeof req.query?.targetDeviceId === "string" ? req.query.targetDeviceId.trim() : "";
+    const singleIds = parseIdList([headerSingle, querySingle].filter(Boolean).join(","));
+    if (headerSingle && querySingle && headerSingle !== querySingle) {
+      return reply.code(400).send({ ok: false, error: "Thiết bị đích ở header và query không khớp" });
+    }
+    if (
+      headerIds !== null &&
+      queryIds !== null &&
+      (headerIds.length !== queryIds.length || headerIds.some((id, i) => id !== queryIds[i]))
+    ) {
+      return reply.code(400).send({ ok: false, error: "Danh sách thiết bị đích ở header và query không khớp" });
+    }
+    const explicitList = headerIds ?? queryIds;
+    if (explicitList !== null && explicitList.length === 0) {
+      return reply.code(400).send({ ok: false, error: "Danh sách thiết bị đích rỗng" });
+    }
+    if (explicitList !== null && singleIds.length > 0 && explicitList.join(",") !== singleIds.join(",")) {
+      return reply.code(400).send({ ok: false, error: "Thiết bị đích đơn và danh sách đích không khớp" });
+    }
+    const requestedIds = explicitList ?? singleIds;
+    if (requestedIds.length > 32) {
+      return reply.code(400).send({ ok: false, error: "Tối đa 32 thiết bị đích mỗi lần gửi" });
+    }
+    // Snapshot tập đích trước khi ghi file: thiết bị bị xoá giữa chừng chỉ là no-op WS.
+    const targetDevices: StoredDevice[] = [];
+    for (const id of requestedIds) {
+      const found = devices.find((d) => d.id === id);
+      if (!found) {
         return reply.code(404).send({ ok: false, error: "Không tìm thấy thiết bị iPhone đã chọn" });
       }
+      targetDevices.push(found);
     }
+    const targetDevice = targetDevices.length === 1 ? targetDevices[0] : undefined;
 
     const uploadRootDir = downloadDir;
     const uploadSettings = { ...settings };
@@ -5927,8 +6014,13 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         from: "Máy tính",
         source: "desktop",
         allowAutoOpen: false,
-        ...(targetDevice
-          ? { targetDeviceId: targetDevice.id, targetDeviceName: targetDevice.name }
+        ...(targetDevices.length > 0
+          ? {
+              targetDevices: targetDevices.map((d) => ({ id: d.id, name: d.name })),
+              ...(targetDevice
+                ? { targetDeviceId: targetDevice.id, targetDeviceName: targetDevice.name }
+                : {}),
+            }
           : {}),
         req,
       });
@@ -5938,18 +6030,25 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (saved.length === 0) {
       return reply.code(400).send({ ok: false, error: "Chưa chọn file nào để gửi sang iPhone" });
     }
+    const effectiveTargets = targetDevices.length > 0 ? targetDevices : devices;
+    const targets = effectiveTargets.map((d) => ({
+      id: d.id,
+      name: d.name,
+      online: (sockets.get(d.id)?.size ?? 0) > 0,
+    }));
     return {
       ok: true,
       data: {
         files: saved,
         receipt: savedReceipt(saved),
         targetDeviceId: targetDevice?.id ?? null,
-        targetDeviceName: targetDevice?.name ?? "Tất cả thiết bị đã ghép",
-        onlineTargets: targetDevice
-          ? (sockets.get(targetDevice.id)?.size ?? 0) > 0
-            ? 1
-            : 0
-          : devices.filter((d) => (sockets.get(d.id)?.size ?? 0) > 0).length,
+        targetDeviceIds: targets.map((t) => t.id),
+        targetDeviceName:
+          targetDevices.length === 0
+            ? "Tất cả thiết bị đã ghép"
+            : targetDevices.map((d) => d.name).join(", "),
+        targets,
+        onlineTargets: targets.filter((t) => t.online).length,
       },
     };
   });

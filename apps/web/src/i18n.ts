@@ -434,9 +434,9 @@ const RAW = {
   ],
   'update.title': ['🔄 Kiểm tra bản mới', '🔄 Check for updates', '🔄 检查更新'],
   'update.hint': [
-    'Chỉ kiểm tra khi bạn bấm (gọi GitHub Releases). Có bản mới thì mở trang tải về — AirBridge không tự cài đặt.',
-    'Only checks when you tap (calls GitHub Releases). If a newer version exists, opens the download page — AirBridge never installs by itself.',
-    '仅在您点击时检查（调用 GitHub Releases）。有新版时打开下载页面——AirBridge 不会自动安装。',
+    'Mặc định chỉ kiểm tra khi bạn bấm (gọi GitHub Releases); có thể bật tự kiểm tra 1 lần/ngày ở dưới. Có bản mới, app tải Setup và đối chiếu SHA-256 rồi bạn tự mở file cài — AirBridge không tự chạy cài đặt.',
+    'By default only checks when you tap (calls GitHub Releases); optional auto-check once a day below. When a newer version exists, the app downloads Setup and verifies its SHA-256, then you open the installer yourself — AirBridge never runs it.',
+    '默认仅在您点击时检查（调用 GitHub Releases）；可在下方开启每天自动检查一次。有新版时，应用会下载 Setup 并核对 SHA-256，然后由您自行打开安装——AirBridge 不会自动运行安装程序。',
   ],
   'update.checking': ['Đang kiểm tra…', 'Checking…', '正在检查…'],
   'update.latest': ['Bạn đang dùng bản mới nhất (v{version}).', 'You are on the latest version (v{version}).', '您已使用最新版本（v{version}）。'],

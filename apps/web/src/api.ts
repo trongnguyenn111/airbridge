@@ -217,6 +217,8 @@ export interface FileItem {
   quarantined?: boolean;
   targetDeviceId?: string;
   targetDeviceName?: string;
+  targetDeviceIds?: string[];
+  targetDeviceNames?: string[];
   isDuplicate?: boolean;
   duplicateOf?: string;
   dangerous?: boolean;
@@ -942,12 +944,21 @@ export function createFolderBatch(input: {
 }
 
 /** Gửi file từ máy tính chủ (/desktop hoặc Electron) sang iPhone đã ghép. */
+export interface DesktopSendResult {
+  files: FileItem[];
+  targetDeviceName: string;
+  onlineTargets: number;
+  /** v1.5: biên nhận từng đích — online=false nghĩa là file đã vào Hộp thư của máy đó, chưa báo trực tiếp. */
+  targets?: { id: string; name: string; online: boolean }[];
+  targetDeviceIds?: string[];
+}
+
 export async function sendFileFromDesktop(
   file: File,
-  targetDeviceId?: string,
+  targetDeviceId?: string | string[],
   onProgress?: (metrics: TransferMetrics) => void,
   signal?: AbortSignal,
-): Promise<{ files: FileItem[]; targetDeviceName: string; onlineTargets: number }> {
+): Promise<DesktopSendResult> {
   if (signal?.aborted) throw new TransferCancelledError('Đã hủy gửi file');
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -957,9 +968,12 @@ export async function sendFileFromDesktop(
     signal?.addEventListener('abort', onAbort, { once: true });
     const cleanup = () => signal?.removeEventListener('abort', onAbort);
 
-    const qs = targetDeviceId ? `?targetDeviceId=${encodeURIComponent(targetDeviceId)}` : '';
+    const targetIds = (Array.isArray(targetDeviceId) ? targetDeviceId : targetDeviceId ? [targetDeviceId] : [])
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const qs = targetIds.length > 0 ? `?targetDeviceIds=${encodeURIComponent(targetIds.join(','))}` : '';
     xhr.open('POST', `/api/desktop/send${qs}`);
-    if (targetDeviceId) xhr.setRequestHeader('X-Target-Device-Id', targetDeviceId);
+    if (targetIds.length > 0) xhr.setRequestHeader('X-Target-Device-Ids', targetIds.join(','));
     onProgress?.(meter.update(0, file.size));
     xhr.upload.onprogress = (e) => {
       const now = Date.now();
@@ -975,13 +989,9 @@ export async function sendFileFromDesktop(
     };
     xhr.onload = () => {
       cleanup();
-      let body: Envelope<{ files: FileItem[]; targetDeviceName: string; onlineTargets: number }> | null = null;
+      let body: Envelope<DesktopSendResult> | null = null;
       try {
-        body = JSON.parse(xhr.responseText) as Envelope<{
-          files: FileItem[];
-          targetDeviceName: string;
-          onlineTargets: number;
-        }>;
+        body = JSON.parse(xhr.responseText) as Envelope<DesktopSendResult>;
       } catch {
         /* không phải JSON */
       }

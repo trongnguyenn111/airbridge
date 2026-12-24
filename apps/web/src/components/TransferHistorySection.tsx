@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from './I18nProvider';
 import { formatBytes, formatTime } from '../api';
-import { MAX_TRANSFER_HISTORY, type TransferHistoryEntry } from '../history';
+import {
+  buildReceiptJson,
+  buildReceiptText,
+  MAX_TRANSFER_HISTORY,
+  shortSha256,
+  summarizeTransferHistory,
+  type TransferHistoryEntry,
+} from '../history';
 
 interface TransferHistorySectionProps {
   entries: TransferHistoryEntry[];
@@ -29,6 +36,33 @@ export default function TransferHistorySection({
   const { t } = useI18n();
   const [open, setOpen] = useState(!collapsible);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [copiedShaId, setCopiedShaId] = useState<string | null>(null);
+  const summary = summarizeTransferHistory(entries);
+
+  function exportReceipt(kind: 'txt' | 'json') {
+    const content = kind === 'txt' ? buildReceiptText(entries) : buildReceiptJson(entries);
+    // .txt thêm BOM UTF-8 để Notepad/Excel Windows đọc đúng tiếng Việt.
+    const blob = new Blob([kind === 'txt' ? '\uFEFF' + content : content], {
+      type: kind === 'txt' ? 'text/plain;charset=utf-8' : 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `airbridge-bien-nhan.${kind}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function copySha(item: TransferHistoryEntry) {
+    if (!item.sha256) return;
+    try {
+      await navigator.clipboard.writeText(item.sha256);
+      setCopiedShaId(item.id);
+      setTimeout(() => setCopiedShaId((v) => (v === item.id ? null : v)), 2000);
+    } catch {
+      /* clipboard bị chặn — SHA rút gọn vẫn hiện để đối chiếu */
+    }
+  }
 
   useEffect(() => {
     if (!confirmClear) return;
@@ -44,6 +78,25 @@ export default function TransferHistorySection({
         </p>
       ) : (
         <>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-200">
+            <span className="rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-1">
+              {summary.done}/{summary.total} xong · {summary.verified} nguyên vẹn SHA-256
+            </span>
+            <span className="rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-1">
+              Tổng {formatBytes(summary.totalBytes)} (gửi {formatBytes(summary.uploadedBytes)} · nhận{' '}
+              {formatBytes(summary.downloadedBytes)})
+            </span>
+            <button type="button" onClick={() => exportReceipt('txt')} className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-xs">
+              Xuất biên nhận .txt
+            </button>
+            <button type="button" onClick={() => exportReceipt('json')} className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-xs">
+              .json
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs text-slate-400">
+            Biên nhận xuất ra gồm tên file, thời gian, thiết bị và SHA-256 — không kèm đường dẫn trên PC,
+            không kèm nội dung file. Chỉ gửi cho người bạn tin cậy.
+          </p>
           <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
             {entries.map((item) => {
               const dirBadge =
@@ -83,8 +136,22 @@ export default function TransferHistorySection({
                     </div>
                     <p className="mt-1 text-xs text-slate-300">
                       {formatBytes(item.size)} · {formatTime(item.at)}
+                      {item.deviceName ? ` · ${item.deviceName}` : ''}
                       {item.savedOnPc && item.savedPath ? ` · ${item.savedPath}` : ''}
                     </p>
+                    {item.sha256 && (
+                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                        <span className="font-mono">SHA-256 {shortSha256(item.sha256)}</span>
+                        <button
+                          type="button"
+                          onClick={() => void copySha(item)}
+                          className="min-h-[44px] rounded-lg border border-white/15 px-2 text-xs text-slate-200"
+                          aria-label={`Sao chép SHA-256 của ${item.fileName}`}
+                        >
+                          {copiedShaId === item.id ? 'Đã chép ✓' : 'Chép SHA'}
+                        </button>
+                      </p>
+                    )}
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                     {onResend && item.direction === 'upload' && resendableIds?.has(item.id) && (
@@ -111,9 +178,9 @@ export default function TransferHistorySection({
             })}
           </ul>
           <p className="mt-3 text-xs text-slate-400">
-            Chỉ lưu tên file, thời gian và trạng thái đã lưu trên PC (tối đa {MAX_TRANSFER_HISTORY} mục) —
-            không lưu nội dung file. Nút Gửi lại chỉ hiện khi file còn trong phiên mở trang này;
-            tải lại trang thì chọn lại file để gửi.
+            Chỉ lưu tên file, thời gian, thiết bị, SHA-256 và trạng thái đã lưu trên PC (tối đa{' '}
+            {MAX_TRANSFER_HISTORY} mục) — không lưu nội dung file. Nút Gửi lại chỉ hiện khi file còn
+            trong phiên mở trang này; tải lại trang thì chọn lại file để gửi.
           </p>
         </>
       )}

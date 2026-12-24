@@ -22,6 +22,10 @@ export interface TransferHistoryEntry {
   savedOnPc?: boolean;
   /** Đường dẫn tương đối trên PC do server báo (metadata, không phải nội dung file). */
   savedPath?: string;
+  /** v1.5: SHA-256 hex (64 ký tự) server/client đã tính — biên nhận nguyên vẹn. */
+  sha256?: string;
+  /** v1.5: thiết bị phía bên kia (gửi tới / nhận từ), chỉ tên hiển thị. */
+  deviceName?: string;
 }
 
 export interface NewTransferHistoryInput {
@@ -32,6 +36,8 @@ export interface NewTransferHistoryInput {
   checksumStatus?: TransferChecksumStatus;
   savedOnPc?: boolean;
   savedPath?: string;
+  sha256?: string;
+  deviceName?: string;
   at?: string;
   id?: string;
 }
@@ -58,6 +64,22 @@ function normalizeFileName(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return 'file';
   return trimmed.length > MAX_FILENAME_LEN ? trimmed.slice(0, MAX_FILENAME_LEN) : trimmed;
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+/** Chỉ nhận đúng SHA-256 hex 64 ký tự (thường hoá chữ thường); sai dạng thì bỏ. */
+export function normalizeSha256(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim().toLowerCase();
+  return SHA256_HEX_RE.test(v) ? v : undefined;
+}
+
+/** SHA rút gọn cho UI: 8 ký tự đầu … 8 ký tự cuối. */
+export function shortSha256(sha256: string): string {
+  const v = normalizeSha256(sha256);
+  if (!v) return '';
+  return `${v.slice(0, 8)}…${v.slice(-8)}`;
 }
 
 function normalizeSize(raw: number): number {
@@ -106,6 +128,12 @@ export function sanitizeHistoryEntries(
       ...(typeof rec.savedPath === 'string' && rec.savedPath.trim()
         ? { savedPath: rec.savedPath.slice(0, 500) }
         : {}),
+      ...(normalizeSha256(rec.sha256) !== undefined
+        ? { sha256: normalizeSha256(rec.sha256) as string }
+        : {}),
+      ...(typeof rec.deviceName === 'string' && rec.deviceName.trim()
+        ? { deviceName: rec.deviceName.trim().slice(0, 64) }
+        : {}),
     });
   }
   return out;
@@ -129,6 +157,10 @@ export function prependHistoryEntry(
     ...(isValidChecksumStatus(input.checksumStatus) ? { checksumStatus: input.checksumStatus } : {}),
     ...(input.savedOnPc === true ? { savedOnPc: true } : {}),
     ...(input.savedPath?.trim() ? { savedPath: input.savedPath.slice(0, 500) } : {}),
+    ...(normalizeSha256(input.sha256) !== undefined
+      ? { sha256: normalizeSha256(input.sha256) as string }
+      : {}),
+    ...(input.deviceName?.trim() ? { deviceName: input.deviceName.trim().slice(0, 64) } : {}),
   };
   return [entry, ...existing].slice(0, cap);
 }
@@ -188,4 +220,83 @@ export function clearTransferHistory(storage?: StorageLike | null): void {
   } catch {
     /* trình duyệt chặn storage */
   }
+}
+
+export interface TransferHistorySummary {
+  total: number;
+  done: number;
+  verified: number;
+  totalBytes: number;
+  uploadedBytes: number;
+  downloadedBytes: number;
+}
+
+/** Tóm tắt lịch sử cho thẻ biên nhận — chỉ cộng số thật từ các mục đã lưu. */
+export function summarizeTransferHistory(
+  entries: readonly TransferHistoryEntry[],
+): TransferHistorySummary {
+  const out: TransferHistorySummary = {
+    total: entries.length,
+    done: 0,
+    verified: 0,
+    totalBytes: 0,
+    uploadedBytes: 0,
+    downloadedBytes: 0,
+  };
+  for (const e of entries) {
+    if (e.status === 'done') out.done += 1;
+    if (e.checksumStatus === 'verified' && e.sha256) out.verified += 1;
+    out.totalBytes += e.size;
+    if (e.direction === 'upload') out.uploadedBytes += e.size;
+    else out.downloadedBytes += e.size;
+  }
+  return out;
+}
+
+export interface ReceiptExportOptions {
+  /** Mặc định BỎ savedPath khi xuất (đường dẫn trên PC là thông tin riêng). */
+  includeSavedPath?: boolean;
+  exportedAt?: string;
+}
+
+/**
+ * Biên nhận dạng văn bản để lưu/gửi kèm: tên file, hướng, dung lượng, thời gian,
+ * thiết bị, trạng thái và SHA-256 đầy đủ. Không chứa nội dung file/token.
+ */
+export function buildReceiptText(
+  entries: readonly TransferHistoryEntry[],
+  options: ReceiptExportOptions = {},
+): string {
+  const exportedAt = options.exportedAt ?? new Date().toISOString();
+  const lines: string[] = [
+    'AirBridge — Biên nhận truyền file',
+    `Xuất lúc: ${exportedAt}`,
+    `Số mục: ${entries.length}`,
+    '',
+  ];
+  for (const e of entries) {
+    lines.push(`- ${e.fileName}`);
+    lines.push(
+      `  ${e.direction === 'upload' ? 'Gửi' : 'Nhận'} · ${e.size} byte · ${e.at} · ${e.status}` +
+        (e.deviceName ? ` · ${e.deviceName}` : ''),
+    );
+    if (e.sha256) lines.push(`  SHA-256: ${e.sha256} (${e.checksumStatus ?? 'unverified'})`);
+    if (options.includeSavedPath && e.savedPath) lines.push(`  Đã lưu: ${e.savedPath}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** Biên nhận JSON (schemaVersion 1) — cùng nguyên tắc bỏ savedPath mặc định. */
+export function buildReceiptJson(
+  entries: readonly TransferHistoryEntry[],
+  options: ReceiptExportOptions = {},
+): string {
+  const exportedAt = options.exportedAt ?? new Date().toISOString();
+  const clean = sanitizeHistoryEntries(entries, MAX_TRANSFER_HISTORY).map((e) => {
+    if (options.includeSavedPath) return e;
+    const copy: TransferHistoryEntry = { ...e };
+    delete copy.savedPath;
+    return copy;
+  });
+  return JSON.stringify({ app: 'AirBridge', schemaVersion: 1, exportedAt, entries: clean }, null, 2);
 }
