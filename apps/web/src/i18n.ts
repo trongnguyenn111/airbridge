@@ -776,6 +776,12 @@ const RAW = {
   ],
   'inbox.selectLargest': ['Chọn các file này để rà soát', 'Select these for review', '选择这些文件查看'],
   'inbox.weeklyRecapImage': ['Tải ảnh tổng kết tuần', 'Download weekly recap image', '下载每周总结图片'],
+  'inbox.survivalTitle': ['Bộ cứu hộ offline', 'Offline survival kit', '离线救援包'],
+  'inbox.downloadSurvival': ['Tải bộ cứu hộ .txt', 'Download survival kit .txt', '下载救援包 .txt'],
+  'inbox.consentTitle': ['Checklist đồng ý & riêng tư', 'Consent & privacy checklist', '同意与隐私清单'],
+  'inbox.downloadConsent': ['Tải checklist đồng ý', 'Download consent checklist', '下载同意清单'],
+  'inbox.deviceStoryTitle': ['Câu chuyện thiết bị ({count} nguồn)', 'Device story ({count} sources)', '设备故事（{count} 个来源）'],
+  'inbox.downloadDeviceStory': ['Tải câu chuyện thiết bị', 'Download device story', '下载设备故事'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',

@@ -38,6 +38,7 @@ import { summarizeCaptionBank } from '../caption-bank';
 import { buildGuestRecapManifest, buildGuestThankYouText, buildRenamePlan, buildRenamePlanText, buildTransferDiaryCsv, summarizeGuestRecap, summarizeTransferDiary } from '../guest-recap';
 import { classifyStudySubjects } from '../study-pack';
 import { buildNoteChecklistMarkdown, summarizeLinkVault, summarizeNoteChecklist, summarizePhotoDiet } from '../link-vault';
+import { buildConsentChecklist, buildDeviceStoryText, buildOfflineSurvivalKit, CONSENT_CHECKS, summarizeDeviceStory } from '../survival-kit';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -335,6 +336,7 @@ export default function SmartInboxSection({
   const [confirmOriginalCaption, setConfirmOriginalCaption] = useState<string | null>(null);
   const [burstCompareGroupId, setBurstCompareGroupId] = useState<string | null>(null);
   const [burstPreviewErrors, setBurstPreviewErrors] = useState<ReadonlySet<string>>(new Set());
+  const [consentChecked, setConsentChecked] = useState<boolean[]>([]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
@@ -390,6 +392,7 @@ export default function SmartInboxSection({
   const linkVault = useMemo(() => summarizeLinkVault(items), [items]);
   const noteChecklist = useMemo(() => summarizeNoteChecklist(items), [items]);
   const photoDiet = useMemo(() => summarizePhotoDiet(items), [items]);
+  const deviceStory = useMemo(() => summarizeDeviceStory(items), [items]);
   const renamePlan = useMemo(
     () => buildRenamePlan(items, (item) => classifyStudySubjects({ id: item.id, kind: item.kind, title: item.title })[0] ?? item.category ?? 'airbridge'),
     [items],
@@ -939,7 +942,7 @@ export default function SmartInboxSection({
                     key={group.id}
                     className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800"
                   >
-                    <p className="break-all font-medium text-slate-50" title={group.keeper.title}>
+                    <p className="break-all font-medium text-slate-900" title={group.keeper.title}>
                       {t('inbox.burstKeeper', {
                         name: group.keeper.title,
                         count: group.review.length,
@@ -972,7 +975,7 @@ export default function SmartInboxSection({
                     key={session.id}
                     className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800"
                   >
-                    <p className="break-all font-medium text-slate-50" title={session.coverTitle}>
+                    <p className="break-all font-medium text-slate-900" title={session.coverTitle}>
                       {session.displayName}
                     </p>
                     <p className="mt-1">
@@ -994,7 +997,7 @@ export default function SmartInboxSection({
                     )}
                     {session.captions[0] && (
                       <>
-                        <p className="mt-1 break-words text-slate-300">{session.captions[0]}</p>
+                        <p className="mt-1 break-words text-slate-600">{session.captions[0]}</p>
                         <button
                           type="button"
                           onClick={() => onCopyText(session.captions.join('\n\n'))}
@@ -1334,6 +1337,34 @@ export default function SmartInboxSection({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="mt-4 grid gap-3 lg:grid-cols-3">
+          <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-3.5">
+            <p className="font-semibold text-emerald-950">{t('inbox.survivalTitle')}</p>
+            <button type="button" onClick={() => downloadTextFile('airbridge-offline-survival-kit.txt', buildOfflineSurvivalKit({ items: items.length, verifiedBytes: storageForecast.verifiedBytes }, formatBytes))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadSurvival')}</button>
+          </div>
+          <div className="rounded-2xl border border-amber-400/35 bg-amber-500/[0.08] px-4 py-3.5">
+            <p className="font-semibold text-amber-950">{t('inbox.consentTitle')}</p>
+            <div className="mt-2 space-y-1">
+              {CONSENT_CHECKS.slice(0, 3).map((check, index) => (
+                <label key={check} className="flex min-h-[44px] items-center gap-2 text-xs text-slate-700">
+                  <input type="checkbox" checked={Boolean(consentChecked[index])} onChange={() => setConsentChecked((prev) => { const next = [...prev]; next[index] = !next[index]; return next; })} className="h-5 w-5 accent-amber-600" />
+                  {check}
+                </label>
+              ))}
+            </div>
+            <button type="button" onClick={() => downloadTextFile('airbridge-consent-checklist.txt', buildConsentChecklist(consentChecked))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadConsent')}</button>
+          </div>
+          <div className="rounded-2xl border border-indigo-400/35 bg-indigo-500/[0.08] px-4 py-3.5">
+            <p className="font-semibold text-indigo-950">{t('inbox.deviceStoryTitle', { count: deviceStory.length })}</p>
+            <ul className="mt-2 space-y-1 text-xs text-slate-700">
+              {deviceStory.slice(0, 4).map((row) => <li key={row.label} className="truncate">{row.label}: {row.count} file · {formatBytes(row.verifiedBytes)} · {row.lastSeenDay}</li>)}
+            </ul>
+            <button type="button" onClick={() => downloadTextFile('airbridge-device-story.txt', buildDeviceStoryText(deviceStory, formatBytes))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadDeviceStory')}</button>
+          </div>
         </div>
       )}
 

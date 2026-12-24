@@ -46,7 +46,6 @@ import RemoteRelaySection, {
   type RemoteRelayActionResult,
   type RemoteRelayConfigPayload,
 } from './RemoteRelaySection';
-import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
 import { LanguageToggle, useI18n } from './I18nProvider';
 import { CheckIcon, GlobeIcon, WifiIcon } from './icons';
@@ -57,6 +56,7 @@ import QuickStartCard from './QuickStartCard';
 
 const DiagnosticsSection = lazy(() => import('./DiagnosticsSection'));
 const GuestAccessSection = lazy(() => import('./GuestAccessSection'));
+const SmartInboxSection = lazy(() => import('./SmartInboxSection'));
 
 type DesktopTab = 'inbox' | 'guest' | 'clip' | 'settings';
 type ConnectionMode = 'lan' | 'remote';
@@ -1929,6 +1929,7 @@ export default function DesktopApp() {
       {/* Tab 1: Hộp thư PC + Gửi file PC → iPhone */}
       {activeTab === 'inbox' && (
         <div className="mt-5 space-y-5">
+          <Suspense fallback={<p role="status" className="text-sm text-slate-300">{t('common.loading')}</p>}>
           <SmartInboxSection
             mode="desktop"
             items={inboxItems}
@@ -1947,6 +1948,7 @@ export default function DesktopApp() {
             onBulkDownloadZip={handleBulkDownloadZip}
             onPreviewFile={(f) => setPreviewFile(f)}
           />
+          </Suspense>
 
           <DesktopSendSection
             devices={devices ?? []}
