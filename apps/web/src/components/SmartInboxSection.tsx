@@ -42,6 +42,7 @@ import { buildConsentChecklist, buildDeviceStoryText, buildOfflineSurvivalKit, C
 import { matchesInboxPreset, parseInboxPreset, parseInboxSortMode, sortInboxItems, type InboxPreset, type InboxSortMode } from '../inbox-view';
 import { buildGuestSenderText, buildPrintPackHtml, summarizeGuestSenders, summarizeWeeklyGoal } from '../focus-pack';
 import { buildBackupBuddyChecklist, summarizeFileTypeDiet, summarizeMemoryLane, summarizeTransferWindow } from '../memory-lane';
+import { buildReleaseNotesDraft, buildScreenshotChecklist, summarizeInboxHealth } from '../inbox-health';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -415,6 +416,8 @@ export default function SmartInboxSection({
   const memoryLane = useMemo(() => summarizeMemoryLane(items), [items]);
   const fileTypeDiet = useMemo(() => summarizeFileTypeDiet(items), [items]);
   const transferWindow = useMemo(() => summarizeTransferWindow(items), [items]);
+  const inboxHealth = useMemo(() => summarizeInboxHealth(items), [items]);
+  const [downloadNotice, setDownloadNotice] = useState('');
   const renamePlan = useMemo(
     () => buildRenamePlan(items, (item) => classifyStudySubjects({ id: item.id, kind: item.kind, title: item.title })[0] ?? item.category ?? 'airbridge'),
     [items],
@@ -557,12 +560,14 @@ export default function SmartInboxSection({
   }
 
   function downloadTextFile(filename: string, text: string) {
+    setDownloadNotice('');
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
+    setDownloadNotice(filename);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
@@ -783,6 +788,7 @@ export default function SmartInboxSection({
 
   return (
     <section ref={sectionRef} onKeyDown={handleInboxKeyDown} className={`glass rounded-[2rem] p-4 sm:p-6 ${className}`.trim()}>
+      <p role="status" aria-live="polite" className="sr-only">{downloadNotice ? `Đã tải ${downloadNotice}` : ''}</p>
       {showShortcuts && (
         <div role="dialog" aria-modal="true" aria-label={t('inbox.shortcutsTitle')} className="mb-4 rounded-2xl border border-sky-400/35 bg-sky-500/[0.08] px-4 py-3.5">
           <p className="font-semibold text-sky-950">{t('inbox.shortcutsTitle')}</p>
@@ -1417,6 +1423,22 @@ export default function SmartInboxSection({
               </select>
               <button type="button" onClick={() => downloadTextFile('airbridge-print-pack.html', buildPrintPackHtml(items))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadPrintPack')}</button>
               <button type="button" onClick={() => downloadTextFile('airbridge-guest-senders.txt', buildGuestSenderText(guestSenders))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadGuestSenders')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-slate-400/35 bg-slate-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
+            <div className="min-w-0">
+              <p className="font-semibold text-slate-950">{t('inbox.healthTitle')}</p>
+              <p className="mt-1 text-sm text-slate-700">{t('inbox.healthBody', { verified: inboxHealth.verified, total: inboxHealth.total, percent: inboxHealth.verifiedPercent ?? 0, dupes: inboxHealth.duplicates, review: inboxHealth.needsReview, score: inboxHealth.score ?? 0 })}</p>
+              <p className="mt-1 break-words text-xs text-slate-600">{inboxHealth.formula}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => downloadTextFile('airbridge-v150-release-notes-draft.txt', buildReleaseNotesDraft(inboxHealth))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadReleaseDraft')}</button>
+              <button type="button" onClick={() => downloadTextFile('airbridge-screenshot-checklist.txt', buildScreenshotChecklist())} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadScreenshotChecklist')}</button>
             </div>
           </div>
         </div>
