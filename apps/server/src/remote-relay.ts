@@ -260,7 +260,18 @@ export class RemoteRelayManager {
     const keyPair = await generateP256KeyPair();
     const label = (params.label ?? "").trim().slice(0, 48) || "Gửi từ xa";
 
-    const ws = new MinimalWsClient(params.relayUrl, {
+    // ?room= lets stateless-edge relays (Cloudflare Durable Objects) route to
+    // the room object before the REGISTER frame; self-hosted relays ignore it.
+    const relayConnectUrl = (() => {
+      try {
+        const u = new URL(params.relayUrl);
+        u.searchParams.set("room", room);
+        return u.toString();
+      } catch {
+        return params.relayUrl;
+      }
+    })();
+    const ws = new MinimalWsClient(relayConnectUrl, {
       maxMessageBytes: 512 * 1024,
       connectTimeoutMs: 10_000,
       ...(this.opts.tlsRejectUnauthorized === false ? { rejectUnauthorized: false } : {}),

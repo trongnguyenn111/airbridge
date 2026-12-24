@@ -1,0 +1,13 @@
+name = "airbridge-relay"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Workers Free plan: Durable Objects require the SQLite storage backend.
+[[durable_objects.bindings]]
+name = "RELAY_ROOM"
+class_name = "RelayRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]

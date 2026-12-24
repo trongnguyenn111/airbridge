@@ -22,4 +22,10 @@ export default tseslint.config(
     files: ["docs/**/*.js"],
     languageOptions: { globals: globals.browser },
   },
+  {
+    files: ["relay-cloudflare/**/*.js"],
+    languageOptions: {
+      globals: { ...globals.browser, WebSocketPair: "readonly" },
+    },
+  },
 );

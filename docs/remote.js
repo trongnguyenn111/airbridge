@@ -476,7 +476,15 @@ export class RemoteSenderClient {
     c.getRandomValues(phoneNonce);
 
     this._emitStatus("connecting", "Đang kết nối tới máy chủ relay tự host…");
-    const ws = new this.WebSocketCtor(this.qr.relayUrl);
+    // ?room= routes edge relays (Cloudflare Durable Objects) to the room
+    // object before JOIN; self-hosted relays ignore the query.
+    let relayConnectUrl = this.qr.relayUrl;
+    try {
+      const u = new URL(this.qr.relayUrl);
+      u.searchParams.set("room", this.qr.room);
+      relayConnectUrl = u.toString();
+    } catch { /* keep original */ }
+    const ws = new this.WebSocketCtor(relayConnectUrl);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
