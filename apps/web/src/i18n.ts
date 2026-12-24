@@ -678,6 +678,43 @@ const RAW = {
     '重复 {duplicate} · SHA 不符 {mismatch} · 未验证 {unverified} · 危险 {dangerous} · 隔离 {quarantined} · 大视频 {largeVideo}。仅报告，不打开/删除。',
   ],
   'inbox.downloadImportGuard': ['Tải báo cáo Import Guard', 'Download Import Guard report', '下载 Import Guard 报告'],
+  'inbox.selectDuplicateCopies': [
+    'Chọn {count} bản sao trùng ({size} trên PC)',
+    'Select {count} duplicate copies ({size} on PC)',
+    '选择 {count} 个重复副本（PC 上 {size}）',
+  ],
+  'inbox.duplicateRescueNote': [
+    'Giữ bản verified cũ nhất; chỉ chọn sẵn để rà soát, xoá vẫn qua xác nhận hàng loạt. Dung lượng là trên PC, không phải iPhone trống thêm.',
+    'Keeps the oldest verified original; only preselects for review, deletion still uses bulk confirmation. Bytes are on PC, not iPhone free space.',
+    '保留最早的已验证原件；仅预选供查看，删除仍需批量确认。容量是 PC 上的，不是 iPhone 可用空间。',
+  ],
+  'inbox.storageForecastTitle': [
+    'Dự báo dung lượng PC ({size} verified · {span} ngày quan sát)',
+    'PC storage forecast ({size} verified · {span} observed days)',
+    'PC 容量预测（已验证 {size} · 观察 {span} 天）',
+  ],
+  'inbox.storageForecastBody': [
+    'Ước lượng từ file verified đã nhận trên PC, không phải dung lượng trống iPhone và không phải lời hứa.',
+    'Estimated from verified files received on PC, not iPhone free space and not a promise.',
+    '根据 PC 上已接收的已验证文件估算，不是 iPhone 可用空间，也不是承诺。',
+  ],
+  'inbox.storageForecastInsufficient': [
+    'Chưa đủ lịch sử (cần ít nhất 2 ngày có file verified) nên chưa ước lượng ngày đạt mục tiêu.',
+    'Not enough history (need verified files on at least 2 days), so no target-date estimate yet.',
+    '历史不足（至少需要 2 天有已验证文件），暂不估算达标日期。',
+  ],
+  'inbox.storageGoalReached': ['{goal} GiB: đã đạt', '{goal} GiB: reached', '{goal} GiB：已达到'],
+  'inbox.storageGoalDays': [
+    '{goal} GiB: khoảng {min}–{max} ngày',
+    '{goal} GiB: about {min}–{max} days',
+    '{goal} GiB：约 {min}–{max} 天',
+  ],
+  'inbox.shortcutsTitle': ['Phím tắt Hộp thư', 'Inbox shortcuts', '收件箱快捷键'],
+  'inbox.shortcutsBody': [
+    'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
+    'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
+    'j/k：下一/上一卡片 · x：选择/取消当前卡片 · /：搜索 · ?：帮助 · Esc：关闭',
+  ],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

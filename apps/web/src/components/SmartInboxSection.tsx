@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useI18n } from './I18nProvider';
 import {
   downloadUrl,
@@ -32,6 +32,8 @@ import { buildDeadlineIcs, findDeadlines } from '../deadline-radar';
 import { buildStudyPackManifest, buildStudyPackSummaryText, summarizeStudyPack } from '../study-pack';
 import { buildExamWeekChecklist, buildExamWeekSummaryText, summarizeExamWeek } from '../exam-week';
 import { buildImportGuardReport, summarizeImportGuard } from '../import-guard';
+import { summarizeDuplicateRescue } from '../duplicate-rescue';
+import { summarizeStorageForecast } from '../storage-forecast';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -325,6 +327,9 @@ export default function SmartInboxSection({
   const [deleteError, setDeleteError] = useState('');
   const [visibleCount, setVisibleCount] = useState(60);
   const [storageGoalGiB, setStorageGoalGiB] = useState(5);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
   const selectBusy = bulkDeleting || zipDownloading;
 
@@ -366,6 +371,8 @@ export default function SmartInboxSection({
     [studyPack, deadlines],
   );
   const importGuard = useMemo(() => summarizeImportGuard(items), [items]);
+  const duplicateRescue = useMemo(() => summarizeDuplicateRescue(items), [items]);
+  const storageForecast = useMemo(() => summarizeStorageForecast(items), [items]);
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
     const untimed = shootSessions.filter((session) => !session.startAt);
@@ -643,8 +650,61 @@ export default function SmartInboxSection({
     }
   }
 
+  function handleInboxKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const target = event.target as HTMLElement;
+    const typing =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      target.isContentEditable;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape' && showShortcuts) {
+      event.preventDefault();
+      setShowShortcuts(false);
+      return;
+    }
+    if (typing || showShortcuts) return;
+    if (event.key === '/') {
+      event.preventDefault();
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (event.key === '?') {
+      event.preventDefault();
+      setShowShortcuts(true);
+      return;
+    }
+    const cards = [...(sectionRef.current?.querySelectorAll<HTMLElement>('[data-inbox-card]') ?? [])];
+    const currentIndex = cards.findIndex((card) => card === document.activeElement);
+    if (event.key === 'j' || event.key === 'k') {
+      if (cards.length === 0) return;
+      event.preventDefault();
+      const nextIndex =
+        currentIndex < 0
+          ? 0
+          : Math.min(cards.length - 1, Math.max(0, currentIndex + (event.key === 'j' ? 1 : -1)));
+      cards[nextIndex]?.focus();
+      return;
+    }
+    if (event.key === 'x' && currentIndex >= 0 && canMultiSelect) {
+      const id = cards[currentIndex]?.dataset.inboxCard;
+      const item = items.find((entry) => entry.id === id);
+      if (!item || !isBulkDeletableInboxItem(item)) return;
+      event.preventDefault();
+      setSelectMode(true);
+      toggleSelected(item.id);
+    }
+  }
+
   return (
-    <section className={`glass rounded-[2rem] p-4 sm:p-6 ${className}`.trim()}>
+    <section ref={sectionRef} onKeyDown={handleInboxKeyDown} className={`glass rounded-[2rem] p-4 sm:p-6 ${className}`.trim()}>
+      {showShortcuts && (
+        <div role="dialog" aria-modal="true" aria-label={t('inbox.shortcutsTitle')} className="mb-4 rounded-2xl border border-sky-400/35 bg-sky-500/[0.08] px-4 py-3.5">
+          <p className="font-semibold text-sky-950">{t('inbox.shortcutsTitle')}</p>
+          <p className="mt-1 text-sm text-slate-700">{t('inbox.shortcutsBody')}</p>
+          <button type="button" autoFocus onClick={() => setShowShortcuts(false)} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3.5 text-sm">Esc</button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-slate-50 sm:text-xl">
@@ -1031,10 +1091,52 @@ export default function SmartInboxSection({
         </div>
       )}
 
+      {duplicateRescue.copyCount > 0 && canMultiSelect && (
+        <div className="mt-4 rounded-2xl border border-amber-400/35 bg-amber-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap">
+            <p className="min-w-0 flex-1 text-xs leading-relaxed text-slate-700">{t('inbox.duplicateRescueNote')}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode(true);
+                setConfirmBulkDelete(false);
+                setSelectedIds((prev) => new Set([...prev, ...duplicateRescue.copyIds]));
+              }}
+              className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+            >
+              {t('inbox.selectDuplicateCopies', { count: duplicateRescue.copyCount, size: formatBytes(duplicateRescue.copyBytes) })}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {storageForecast.verifiedBytes > 0 && (
+        <div className="mt-4 rounded-2xl border border-violet-400/35 bg-violet-500/[0.08] px-4 py-3.5">
+          <p className="font-semibold text-violet-950">
+            {t('inbox.storageForecastTitle', { size: formatBytes(storageForecast.verifiedBytes), span: storageForecast.spanDays })}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-700">{t('inbox.storageForecastBody')}</p>
+          {storageForecast.sufficient ? (
+            <ul className="mt-3 grid gap-2 sm:grid-cols-4">
+              {storageForecast.goals.map((goal) => (
+                <li key={goal.goalGiB} className="rounded-xl border border-violet-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800">
+                  {goal.reached
+                    ? t('inbox.storageGoalReached', { goal: goal.goalGiB })
+                    : t('inbox.storageGoalDays', { goal: goal.goalGiB, min: goal.minDays ?? 0, max: goal.maxDays ?? 0 })}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-xs text-slate-700">{t('inbox.storageForecastInsufficient')}</p>
+          )}
+        </div>
+      )}
+
       {items.length > 0 && (
         <>
           <div className="relative mt-4">
             <input
+              ref={searchInputRef}
               type="search"
               aria-label="Tìm trong Hộp thư PC"
               className="field !py-2.5 !pr-12 text-sm"
@@ -1411,6 +1513,9 @@ export default function SmartInboxSection({
           return (
             <li
               key={item.id}
+              data-inbox-card={item.id}
+              tabIndex={0}
+              aria-label={item.title}
               draggable={dragOut}
               title={dragOut ? t('inbox.dragOutHint') : undefined}
               onDragStart={dragOut && fileRef ? (e) => {
