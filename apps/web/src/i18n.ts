@@ -808,6 +808,11 @@ const RAW = {
   'inbox.healthBody': ['{verified}/{total} verified ({percent}%) · {dupes} trùng · {review} cần rà soát · điểm phụ {score}/100', '{verified}/{total} verified ({percent}%) · {dupes} duplicates · {review} needs review · secondary score {score}/100', '{verified}/{total} 已验证（{percent}%）· {dupes} 重复 · {review} 需检查 · 辅助分 {score}/100'],
   'inbox.downloadReleaseDraft': ['Tải nháp release notes', 'Download release notes draft', '下载发布说明草稿'],
   'inbox.downloadScreenshotChecklist': ['Tải checklist screenshot/máy thật', 'Download screenshot/real-device checklist', '下载截图/真机清单'],
+  'inbox.presetPinned': ['Đã ghim', 'Pinned', '已固定'],
+  'inbox.pinItem': ['Ghim mục này', 'Pin this item', '固定此项'],
+  'inbox.unpinItem': ['Bỏ ghim mục này', 'Unpin this item', '取消固定'],
+  'inbox.saveView': ['Lưu view hiện tại', 'Save current view', '保存当前视图'],
+  'inbox.savedViews': ['View đã lưu (chỉ trong trình duyệt này)', 'Saved views (this browser only)', '已保存视图（仅此浏览器）'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',

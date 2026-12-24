@@ -1,7 +1,7 @@
 // Sắp xếp + preset lọc Hộp thư (chỉ phía trình duyệt, không đổi thứ tự server).
 
 export type InboxSortMode = 'newest' | 'oldest' | 'largest' | 'name';
-export type InboxPreset = 'none' | 'verified' | 'large' | 'guest' | 'needs-review';
+export type InboxPreset = 'none' | 'verified' | 'large' | 'guest' | 'needs-review' | 'pinned';
 
 export interface InboxViewItem {
   id: string;
@@ -25,12 +25,17 @@ export function parseInboxSortMode(value: string | null): InboxSortMode {
 }
 
 export function parseInboxPreset(value: string | null): InboxPreset {
-  return value === 'verified' || value === 'large' || value === 'guest' || value === 'needs-review'
+  return value === 'verified' || value === 'large' || value === 'guest' || value === 'needs-review' || value === 'pinned'
     ? value
     : 'none';
 }
 
-export function matchesInboxPreset(item: InboxViewItem, preset: InboxPreset): boolean {
+export function matchesInboxPreset(
+  item: InboxViewItem,
+  preset: InboxPreset,
+  pinnedIds?: ReadonlySet<string>,
+): boolean {
+  if (preset === 'pinned') return Boolean(pinnedIds?.has(item.id));
   switch (preset) {
     case 'verified':
       return item.checksumStatus === 'verified';

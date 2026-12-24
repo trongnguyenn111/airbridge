@@ -43,6 +43,7 @@ import { matchesInboxPreset, parseInboxPreset, parseInboxSortMode, sortInboxItem
 import { buildGuestSenderText, buildPrintPackHtml, summarizeGuestSenders, summarizeWeeklyGoal } from '../focus-pack';
 import { buildBackupBuddyChecklist, summarizeFileTypeDiet, summarizeMemoryLane, summarizeTransferWindow } from '../memory-lane';
 import { buildReleaseNotesDraft, buildScreenshotChecklist, summarizeInboxHealth } from '../inbox-health';
+import { buildLocalStoreExport, parsePinnedIds, parseSavedViews, togglePinnedId, upsertSavedView, type SavedView } from '../inbox-local-store';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -418,6 +419,13 @@ export default function SmartInboxSection({
   const transferWindow = useMemo(() => summarizeTransferWindow(items), [items]);
   const inboxHealth = useMemo(() => summarizeInboxHealth(items), [items]);
   const [downloadNotice, setDownloadNotice] = useState('');
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try { return parsePinnedIds(localStorage.getItem('airbridge:inbox-pinned-v1')); } catch { return []; }
+  });
+  const [savedViews, setSavedViews] = useState<SavedView[]>(() => {
+    try { return parseSavedViews(localStorage.getItem('airbridge:inbox-views-v1')); } catch { return []; }
+  });
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const renamePlan = useMemo(
     () => buildRenamePlan(items, (item) => classifyStudySubjects({ id: item.id, kind: item.kind, title: item.title })[0] ?? item.category ?? 'airbridge'),
     [items],
@@ -584,14 +592,14 @@ export default function SmartInboxSection({
         items.filter(
           (item) =>
             matchesFilter(item, filter) &&
-            matchesInboxPreset(item, preset) &&
+            matchesInboxPreset(item, preset, pinnedSet) &&
             matchesInboxSearchTokens(searchTokens, searchIndex.get(item.id) ?? '') &&
             matchesInboxDateRange(item, dateFrom, dateTo) &&
             matchesInboxExtension(item, extFilter),
         ),
         sortMode,
       ),
-    [items, filter, preset, sortMode, searchTokens, dateFrom, dateTo, extFilter, searchIndex],
+    [items, filter, preset, pinnedSet, sortMode, searchTokens, dateFrom, dateTo, extFilter, searchIndex],
   );
   const visibleItems = useMemo(() => filteredItems.slice(0, visibleCount), [filteredItems, visibleCount]);
   useEffect(() => { setVisibleCount(60); }, [filter, preset, sortMode, query, dateFrom, dateTo, extFilter]);
@@ -774,6 +782,22 @@ export default function SmartInboxSection({
           ? 0
           : Math.min(cards.length - 1, Math.max(0, currentIndex + (event.key === 'j' ? 1 : -1)));
       cards[nextIndex]?.focus();
+      return;
+    }
+    if (event.key === 'g') {
+      event.preventDefault();
+      setShowIntelligence((value) => !value);
+      return;
+    }
+    if (event.key === 'p' && currentIndex >= 0) {
+      const id = cards[currentIndex]?.dataset.inboxCard;
+      if (!id) return;
+      event.preventDefault();
+      setPinnedIds((prev) => {
+        const next = togglePinnedId(prev, id);
+        try { localStorage.setItem('airbridge:inbox-pinned-v1', JSON.stringify(next.ids)); } catch { /* ignore */ }
+        return next.ids;
+      });
       return;
     }
     if (event.key === 'x' && currentIndex >= 0 && canMultiSelect) {
@@ -1563,6 +1587,7 @@ export default function SmartInboxSection({
               ['large', t('inbox.presetLarge')],
               ['guest', t('inbox.presetGuest')],
               ['needs-review', t('inbox.presetReview')],
+              ['pinned', t('inbox.presetPinned')],
             ] as const).map(([id, label]) => (
               <button
                 key={id}
@@ -1608,6 +1633,52 @@ export default function SmartInboxSection({
             >
               {compactCards ? t('inbox.densityComfortable') : t('inbox.densityCompact')}
             </button>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const name = window.prompt(t('inbox.savedViews'));
+                if (!name?.trim()) return;
+                const result = upsertSavedView(savedViews, { v: 1, name: name.trim(), filter, preset, sortMode, query });
+                if (result.refused) return;
+                setSavedViews(result.views);
+                try { localStorage.setItem('airbridge:inbox-views-v1', JSON.stringify(result.views)); } catch { /* ignore */ }
+              }}
+              className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs"
+            >
+              {t('inbox.saveView')}
+            </button>
+            {savedViews.map((view) => (
+              <span key={view.name} className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilter(view.filter as typeof filter);
+                    setPreset(view.preset);
+                    setSortMode(view.sortMode);
+                    setQuery(view.query);
+                  }}
+                  className="min-h-[44px] rounded-2xl border border-white/15 bg-white/[0.06] px-3 py-2 text-sm text-slate-200"
+                >
+                  {view.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Xóa view ${view.name}`}
+                  onClick={() => {
+                    const next = savedViews.filter((entry) => entry.name !== view.name);
+                    setSavedViews(next);
+                    try { localStorage.setItem('airbridge:inbox-views-v1', JSON.stringify(next)); } catch { /* ignore */ }
+                  }}
+                  className="min-h-[44px] min-w-[44px] rounded-xl text-slate-300"
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+            <button type="button" onClick={() => downloadTextFile('airbridge-inbox-local-store.txt', buildLocalStoreExport(pinnedIds.length, savedViews))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">Export local</button>
           </div>
 
           {showExtraFilters && (
@@ -1974,9 +2045,24 @@ export default function SmartInboxSection({
                   {(() => { const ItemIcon = itemIcon(item); return <ItemIcon className="h-6 w-6" />; })()}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="break-words text-base font-semibold leading-snug text-slate-50">
-                    {item.title}
-                  </p>
+                  <div className="flex items-start gap-2">
+                    <p className="min-w-0 flex-1 break-words text-base font-semibold leading-snug text-slate-50">
+                      {item.title}
+                    </p>
+                    <button
+                      type="button"
+                      aria-pressed={pinnedSet.has(item.id)}
+                      aria-label={pinnedSet.has(item.id) ? t('inbox.unpinItem') : t('inbox.pinItem')}
+                      onClick={() => setPinnedIds((prev) => {
+                        const next = togglePinnedId(prev, item.id);
+                        try { localStorage.setItem('airbridge:inbox-pinned-v1', JSON.stringify(next.ids)); } catch { /* ignore */ }
+                        return next.ids;
+                      })}
+                      className="min-h-[44px] min-w-[44px] shrink-0 rounded-xl text-lg text-amber-500"
+                    >
+                      {pinnedSet.has(item.id) ? '★' : '☆'}
+                    </button>
+                  </div>
                   {item.kind === 'text' && item.text && item.text !== item.title && (
                     <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
                       {item.text}
