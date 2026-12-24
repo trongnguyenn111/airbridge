@@ -28,6 +28,7 @@ import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } fr
 import { aggregateTransfer, runParallelQueue, type QueueWorkerResult } from '../upload-queue';
 import DiagnosticsSection from './DiagnosticsSection';
 import InstallCard from './InstallCard';
+import QuickStartCard from './QuickStartCard';
 import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
 import { useWakeLock } from './useWakeLock';
 import ShortcutSetupCard from './ShortcutSetupCard';
@@ -1403,6 +1404,8 @@ export default function MobileApp() {
       </header>
 
       <InstallCard />
+
+      <QuickStartCard variant="mobile" />
 
       {paired && confirmUnpair && (
         <div role="alert" className="mt-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 p-4 text-sm text-amber-100">

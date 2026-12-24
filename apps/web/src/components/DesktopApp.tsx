@@ -42,6 +42,7 @@ import { CheckIcon, GlobeIcon, WifiIcon } from './icons';
 import ThemeToggle from './ThemeToggle';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
+import QuickStartCard from './QuickStartCard';
 
 type DesktopTab = 'inbox' | 'guest' | 'clip' | 'settings';
 type ConnectionMode = 'lan' | 'remote';
@@ -1251,6 +1252,8 @@ export default function DesktopApp() {
           <a href="/" className="btn-soft text-sm">{t('desktop.phoneVersion')}</a>
         </div>
       </header>
+
+      <QuickStartCard variant="desktop" />
 
       {(wsStatus.state === 'reconnecting' || wsStatus.state === 'offline') && (
         <div

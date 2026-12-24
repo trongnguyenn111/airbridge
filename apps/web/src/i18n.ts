@@ -131,6 +131,38 @@ const RAW = {
     'Pick one option below, then follow the 3 steps — no app to install on iPhone.',
     '选择下面的方式，然后按 3 步操作——iPhone 无需安装应用。',
   ],
+  'quickstart.title': ['Bắt đầu nhanh trong 3 bước', 'Quick start in 3 steps', '3 步快速开始'],
+  'quickstart.dismiss': ['Đóng hướng dẫn', 'Dismiss guide', '关闭引导'],
+  'quickstart.desktopStep1': [
+    'Chọn Cùng Wi-Fi nếu iPhone cùng mạng, hoặc Khác mạng / ở xa (4G) nếu ở xa.',
+    'Choose Same Wi-Fi if the iPhone is on this network, or Other network / remote (4G) if it is away.',
+    'iPhone 在同一网络时选择同一 Wi-Fi，远程时选择跨网络 / 远程（4G）。',
+  ],
+  'quickstart.desktopStep2': [
+    'Dùng camera iPhone quét mã QR hiện ra, hoặc nhập mã PIN.',
+    'Scan the QR code with the iPhone camera, or enter the PIN.',
+    '用 iPhone 相机扫描二维码，或输入 PIN 码。',
+  ],
+  'quickstart.desktopStep3': [
+    'File gửi tới hiện ngay trong Hộp thư để xem trước và tải về.',
+    'Incoming files appear right in the Inbox to preview and download.',
+    '收到的文件会立即显示在收件箱中，可预览和下载。',
+  ],
+  'quickstart.mobileStep1': [
+    'Nhập mã PIN hiện trên máy tính, hoặc quét mã QR.',
+    'Enter the PIN shown on the computer, or scan the QR code.',
+    '输入电脑上显示的 PIN 码，或扫描二维码。',
+  ],
+  'quickstart.mobileStep2': [
+    'Chọn file hoặc ảnh, rồi bấm Gửi.',
+    'Pick a file or photo, then tap Send.',
+    '选择文件或照片，然后点发送。',
+  ],
+  'quickstart.mobileStep3': [
+    'Theo dõi tiến trình gửi và biên nhận Đã lưu trên PC.',
+    'Track sending progress and the Saved on PC receipt.',
+    '查看发送进度和已保存到电脑的回执。',
+  ],
   'inbox.emptyTitle': ['Hộp thư đang trống', 'Your inbox is empty', '收件箱是空的'],
   'inbox.emptyStep1': ['Kết nối iPhone bằng QR hoặc PIN ở trên.', 'Connect iPhone with the QR code or PIN above.', '使用上方二维码或 PIN 连接 iPhone。'],
   'inbox.emptyStep2': ['Chọn file hoặc ảnh trên iPhone rồi bấm Gửi.', 'Pick a file or photo on iPhone, then tap Send.', '在 iPhone 上选择文件或照片，然后点发送。'],

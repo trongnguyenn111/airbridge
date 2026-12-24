@@ -100,3 +100,49 @@ describe("ui màn hình chính + hộp thư + tab điện thoại", () => {
     expect(inbox).toContain("itemTypeLabel");
   });
 });
+
+describe('QuickStartCard v1.4.0', () => {
+  const card = () => read('components/QuickStartCard.tsx');
+  const desktop = () => read('components/DesktopApp.tsx');
+  const mobile = () => read('components/MobileApp.tsx');
+  const css = () => read('index.css');
+
+  it('dùng đúng storage key airbridge.quickstart.dismissed.v1', () => {
+    expect(card()).toContain('airbridge.quickstart.dismissed.v1');
+  });
+
+  it('có aria-labelledby cho section quickstart-card', () => {
+    expect(card()).toContain('aria-labelledby');
+  });
+
+  it('có đủ các bước cho cả variant desktop và mobile', () => {
+    const src = card();
+    expect(src).toContain('desktop');
+    expect(src).toContain('mobile');
+    expect(src).toMatch(/quickstart\.[A-Za-z0-9_.-]+/);
+  });
+
+  it('DesktopApp gắn QuickStartCard variant desktop', () => {
+    expect(desktop()).toMatch(/<QuickStartCard\s+[^>]*variant="desktop"[^>]*\/>/);
+  });
+
+  it('MobileApp gắn QuickStartCard variant mobile', () => {
+    expect(mobile()).toMatch(/<QuickStartCard\s+[^>]*variant="mobile"[^>]*\/>/);
+  });
+
+  it('translate quickstart.title có giá trị ở vi, en, zh-CN và vi khác en', () => {
+    const vi = translate('vi', 'quickstart.title');
+    const en = translate('en', 'quickstart.title');
+    const zh = translate('zh-CN', 'quickstart.title');
+    expect(vi.trim().length).toBeGreaterThan(0);
+    expect(en.trim().length).toBeGreaterThan(0);
+    expect(zh.trim().length).toBeGreaterThan(0);
+    expect(vi).not.toBe(en);
+  });
+
+  it('index.css có .quickstart-step và override light theme', () => {
+    const src = css();
+    expect(src).toContain('.quickstart-step');
+    expect(src).toContain('html[data-theme="light"] .quickstart-step');
+  });
+});
