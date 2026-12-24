@@ -42,10 +42,17 @@ export function inboxSearchHaystack(item: InboxFilterItem): string {
   ].join('\n'));
 }
 
-export function matchesInboxSearch(item: InboxFilterItem, query: string, haystack = inboxSearchHaystack(item)): boolean {
-  const tokens = foldVietnamese(query).split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
+/** Tách từ khoá một lần cho cả danh sách, tránh fold/split lại ở từng mục. */
+export function tokenizeInboxSearch(query: string): string[] {
+  return foldVietnamese(query).split(/\s+/).filter(Boolean);
+}
+
+export function matchesInboxSearchTokens(tokens: readonly string[], haystack: string): boolean {
   return tokens.every((token) => haystack.includes(token));
+}
+
+export function matchesInboxSearch(item: InboxFilterItem, query: string, haystack = inboxSearchHaystack(item)): boolean {
+  return matchesInboxSearchTokens(tokenizeInboxSearch(query), haystack);
 }
 
 /** Ngày cục bộ YYYY-MM-DD của mục theo giờ thiết bị đang xem; null nếu hỏng. */

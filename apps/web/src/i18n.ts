@@ -577,6 +577,7 @@ const RAW = {
     '截图：{shots} · 大视频：{videos} · 重复副本不重复计算：{dupes}。请先检查电脑副本再删除；AirBridge 不会自动删除 iPhone 文件。',
   ],
   'inbox.offloadReceipt': ['Tải biên nhận an toàn', 'Download safety receipt', '下载安全回执'],
+  'inbox.creatorPack': ['Tải gói đăng bài', 'Download creator pack', '下载发布素材包'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

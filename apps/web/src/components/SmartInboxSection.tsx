@@ -17,11 +17,13 @@ import {
   listInboxExtensions,
   matchesInboxDateRange,
   matchesInboxExtension,
-  matchesInboxSearch,
+  matchesInboxSearchTokens,
+  tokenizeInboxSearch,
   summarizeInboxSelection,
 } from '../inbox-filter';
 import { getPreviewKind } from '../preview';
 import { buildSafeOffloadReceipt, summarizeSafeOffload } from '../safe-offload';
+import { buildCreatorPack, buildCreatorPackManifest } from '../creator-pack';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -338,22 +340,36 @@ export default function SmartInboxSection({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function downloadCreatorPack() {
+    const pack = buildCreatorPack(items);
+    const blob = new Blob([buildCreatorPackManifest(pack, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-creator-pack.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   const extensions = useMemo(() => listInboxExtensions(items), [items]);
 
   const searchIndex = useMemo(
     () => new Map(items.map((item) => [item.id, inboxSearchHaystack(item)])),
     [items],
   );
+  const searchTokens = useMemo(() => tokenizeInboxSearch(query), [query]);
   const filteredItems = useMemo(
     () =>
       items.filter(
         (item) =>
           matchesFilter(item, filter) &&
-          matchesInboxSearch(item, query, searchIndex.get(item.id)) &&
+          matchesInboxSearchTokens(searchTokens, searchIndex.get(item.id) ?? '') &&
           matchesInboxDateRange(item, dateFrom, dateTo) &&
           matchesInboxExtension(item, extFilter),
       ),
-    [items, filter, query, dateFrom, dateTo, extFilter, searchIndex],
+    [items, filter, searchTokens, dateFrom, dateTo, extFilter, searchIndex],
   );
   const visibleItems = useMemo(() => filteredItems.slice(0, visibleCount), [filteredItems, visibleCount]);
   useEffect(() => { setVisibleCount(60); }, [filter, query, dateFrom, dateTo, extFilter]);
@@ -550,13 +566,22 @@ export default function SmartInboxSection({
                 })}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={downloadSafeOffloadReceipt}
-              className="btn-soft min-h-[44px] shrink-0 !rounded-xl !px-3.5 text-sm"
-            >
-              {t('inbox.offloadReceipt')}
-            </button>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={downloadCreatorPack}
+                className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+              >
+                {t('inbox.creatorPack')}
+              </button>
+              <button
+                type="button"
+                onClick={downloadSafeOffloadReceipt}
+                className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+              >
+                {t('inbox.offloadReceipt')}
+              </button>
+            </div>
           </div>
         </div>
       )}
