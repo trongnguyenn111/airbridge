@@ -14,6 +14,9 @@
 [![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
 [![release](https://img.shields.io/github/v/release/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
 [![CI](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml/badge.svg)](https://github.com/trongnguyenn111/airbridge/actions/workflows/ci.yml)
+[![downloads](https://img.shields.io/github/downloads/trongnguyenn111/airbridge/total?style=flat)](https://github.com/trongnguyenn111/airbridge/releases)
+[![platform](https://img.shields.io/badge/platform-Windows%20%2B%20iPhone%20Safari-blue?style=flat)](#)
+[![tests](https://img.shields.io/badge/tests-Vitest%20320%20%2B%20smoke%2063-brightgreen?style=flat)](#)
 
 <img src="docs/demo/desktop-inbox-v130.png" width="860" alt="AirBridge v1.3.0 desktop interface: QR pairing, paired devices with PC remote toggle, Smart PC Inbox">
 
@@ -21,7 +24,7 @@
 
 </div>
 
-> **Version & honest status:** **v1.4.0 was released on Dec 24, 2026** on [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) with `AirBridge.Setup.1.4.0.exe` (99,161,371 bytes) and `AirBridge-Portable-1.4.0.exe` (88,068,372 bytes). The desktop home screen has two big buttons — **📶 Same Wi-Fi** and **🌍 Other network / remote (4G)** — and cross-network sending works out of the box through the project's free default Cloudflare Workers relay (`airbridge-relay.trongnguyenn180229.workers.dev`, end-to-end encrypted, files land in quarantine for owner approval; free-tier limits apply — session cap 560 MiB, 2 h max, 60 s idle; you can still self-host your own relay in Settings). Rounds A–H after the release (same version number, local commits) add inline video/audio/PDF preview (A), multi-select ZIP download (B), parallel upload queue up to 3 files (C), PWA install card + device rename/last-seen (D), LAN speed test in diagnostics (E), opt-in clipboard auto-sync, off by default (F), and wake lock while transferring + Windows autostart (off by default) + in-app update check + expiring guest download links + one-tap Shortcuts setup (H). Automated checks pass on Linux (**Vitest 302/302**, **real-HTTP smoke 63/63**); **real iPhone 4G QR scan, real Dell/Windows install, and real-device Wake Lock/clipboard behavior are not yet measured** (not claiming 100%).
+> **Version & honest status:** **v1.4.0 was released on Dec 24, 2026** on [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) with `AirBridge.Setup.1.4.0.exe` (99,192,917 bytes) and `AirBridge-Portable-1.4.0.exe` (88,084,614 bytes). The desktop home screen has two big buttons — **📶 Same Wi-Fi** and **🌍 Other network / remote (4G)** — and cross-network sending works out of the box through the project's free default Cloudflare Workers relay (`airbridge-relay.trongnguyenn180229.workers.dev`, end-to-end encrypted, files land in quarantine for owner approval; free-tier limits apply — session cap 560 MiB, 2 h max, 60 s idle; you can still self-host your own relay in Settings). Rounds A–H after the release (same version number, local commits) add inline video/audio/PDF preview (A), multi-select ZIP download (B), parallel upload queue up to 3 files (C), PWA install card + device rename/last-seen (D), LAN speed test in diagnostics (E), opt-in clipboard auto-sync, off by default (F), and wake lock while transferring + Windows autostart (off by default) + in-app update check + expiring guest download links + one-tap Shortcuts setup (H). Automated checks pass on Linux (**Vitest 320/320**, **real-HTTP smoke 63/63**); **real iPhone 4G QR scan, real Dell/Windows install, and real-device Wake Lock/clipboard behavior are not yet measured** (not claiming 100%).
 
 AirBridge connects a **non-jailbroken iPhone** to a **Windows PC** over your home Wi-Fi — no cloud
 account, no public relay required. Pair once by scanning a QR code with your iPhone Camera (or open
@@ -31,11 +34,40 @@ Guest QR so friends can drop files without installing an app, sync text/links, a
 photos to JPG, and (only when you turn it on) control your PC mouse, keyboard, slides, volume, lock
 screen, or scheduled shutdown/restart. Need to send files from outside your home network? v1.4.0 adds an opt-in **Remote Send** mode over the project's free default Cloudflare Workers relay (or your own self-hosted relay) with end-to-end encryption (P-256 ECDH + AES-256-GCM); files land in quarantine for owner approval.
 
+## Why AirBridge — what the alternatives don't combine
+
+LocalSend, PairDrop and KDE Connect are good tools; AirBridge exists for the specific
+**non-jailbroken iPhone ↔ Windows PC** job and combines things none of them combine in one
+no-install flow (full table: [Comparison](#comparison-verifiable-facts-only)):
+
+- 🌍 **Cross-network, end-to-end encrypted, works out of the box** — send from 4G/5G or another
+  Wi-Fi through the project's free default Cloudflare Workers relay (or self-host your own);
+  P-256 ECDH + AES-256-GCM, the relay only ever sees ciphertext, files land in quarantine for
+  owner approval. LocalSend/KDE Connect are LAN-only; PairDrop cross-network goes through
+  signaling/TURN rooms without an owner-approval quarantine.
+- 🔁 **Resumable + verified transfers** — chunked uploads/downloads resume after a Wi-Fi drop
+  and every file is SHA-256-verified, with a **“Saved on PC”** receipt only after the bytes are
+  really on disk. Interrupted sends in the alternatives start over.
+- 🧭 **Fastest-route advisor** — AirBridge measures and tells you whether Same Wi-Fi or the
+  remote relay is the faster path for this send, instead of leaving you to guess.
+- 📥 **Smart PC Inbox + drag-out** — incoming files are auto-classified (6 categories),
+  HEIC→JPG, duplicates labeled, executables flagged, link/phone/OTP cards extracted; drag a
+  file straight out of the Inbox into Explorer or another app.
+- 🎟️ **Isolated Guest QR** — friends drop files with no app and no pairing; the guest scope
+  cannot see your files/Inbox/clipboard/controls (`403` everywhere else), files wait for your
+  approval, the QR expires and can be revoked instantly.
+- 🎛️ **PC remote control from the iPhone browser** — touchpad, keyboard, slides, volume, lock,
+  scheduled shutdown/restart; off by default, LAN-only, never exposed over the relay.
+- 📱 **Zero install on the iPhone** — stock Camera → Safari PWA. No jailbreak, no cloud account.
+
+Honest limits stay stated below: real iPhone/Windows/4G hardware is **not yet measured** —
+automated checks on Linux pass (**Vitest 320/320**, **real-HTTP smoke 63/63**).
+
 ## Install (Simple Everyday Guide)
 
 ### 1. On Windows PC (recommended — v1.4.0 released Dec 24, 2026)
-- **Installer (easiest):** Download [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99,161,371 bytes) and run it like any normal Windows app.
-- **Portable (no install):** Download [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88,068,372 bytes) and double-click to run immediately.
+- **Installer (easiest):** Download [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99,192,917 bytes) and run it like any normal Windows app.
+- **Portable (no install):** Download [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88,084,614 bytes) and double-click to run immediately.
 - Open AirBridge — the desktop page (`http://localhost:8765/desktop`) opens and shows the **QR code** right away.
 
 ### 2. On iPhone (NO app install needed)
@@ -52,8 +84,8 @@ screen, or scheduled shutdown/restart. Need to send files from outside your home
 
 | Platform | How to run | Status |
 |---|---|---|
-| Windows x64 (released v1.4.0, Dec 24, 2026) | [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99,161,371 bytes) or [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88,068,372 bytes) | Built by CI on `windows-latest`; not yet verified on a real Dell/Windows machine |
-| Any PC (v1.4.0 source) | Node.js ≥ 20 + pnpm 10, then the commands below | Verified on Linux (typecheck + lint + Vitest 302/302 + smoke 63/63 + Rust `cargo test` 26/26) |
+| Windows x64 (released v1.4.0, Dec 24, 2026) | [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99,192,917 bytes) or [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88,084,614 bytes) | Built by CI on `windows-latest`; not yet verified on a real Dell/Windows machine |
+| Any PC (v1.4.0 source) | Node.js ≥ 20 + pnpm 10, then the commands below | Verified on Linux (typecheck + lint + Vitest 320/320 + smoke 63/63 + Rust `cargo test` 26/26) |
 | iPhone | No app install: scan QR with Camera to open Safari (same home Wi-Fi), or scan Remote QR with a self-hosted WSS relay | Not yet verified on a real iPhone / real 4G |
 | Android (Chrome) | Same web UI as iPhone (standard File/XHR/fetch APIs, no app install): scan QR with the phone camera to open Chrome on the same Wi-Fi; default device name auto-detects as “Android” | **Not yet measured on a real Android device** — code paths are shared with iOS Safari and covered by automated tests only; iOS-only extras (Shortcuts/Back Tap, HEIC conversion) do not apply |
 
@@ -89,8 +121,8 @@ pnpm start
 3. **Approve or delete on PC:** By default, guest files wait in a holding area — click **Approve into Inbox** to accept or **Reject & delete** (two-step confirm) to erase them. Turn off/revoke the QR anytime with one confirmation.
 
 ### 🌍 Remote Send over E2EE Relay (v1.4.0)
-1. **Run your own relay:** On any VPS with TLS (`wss://`), run `RELAY_REGISTER_TOKEN=<secret> node scripts/relay.mjs` (Node ≥ 20) or the optional zero-crate pure-std Rust binary [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) (~561 KiB Linux binary, ~4.6–8.1 MiB peak RSS) behind Caddy/Nginx/Cloudflare.
-2. **Set up & create QR on PC:** On `/desktop`, click **🌍 Other network / remote (4G)** right below the header, save your `wss://` relay URL + token (one-time setup) to auto-enable and generate a 10-minute QR code (next time takes one tap).
+1. **Nothing to set up (default relay):** cross-network sending works out of the box through the project's free default Cloudflare Workers relay (E2EE; free-tier limits: session cap 560 MiB, 2 h max, 60 s idle). Optional: self-host your own relay on any VPS with TLS (`wss://`) — run `RELAY_REGISTER_TOKEN=<secret> node scripts/relay.mjs` (Node ≥ 20) or the optional zero-crate pure-std Rust binary [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) (~561 KiB Linux binary, ~4.6–8.1 MiB peak RSS) behind Caddy/Nginx/Cloudflare.
+2. **Create QR on PC:** On `/desktop`, click **🌍 Other network / remote (4G)** right below the header, then **Create Remote QR (10 min)** (with a self-hosted relay, save your `wss://` URL + token once in Settings first).
 3. **Scan on iPhone & approve on PC:** Camera opens the independent trusted GitHub Pages sender (`docs/remote.html`), wipes the `#fragment` secret from the address bar, performs P-256 ECDH + AES-256-GCM encryption, and streams 256 KiB chunks through your relay. The relay never sees plaintext and never serves JS. Approve or delete the verified file from quarantine on your PC.
 
 <div align="center">
@@ -146,12 +178,16 @@ pnpm start
 | Guest QR upload (no pairing) | Yes (default 10m expiry, isolated scope, approval holding queue) | No dedicated guest link (LAN discovery) | Yes (browser room/pairing link) | No (requires pairing) |
 | Smart PC Inbox / processing | Yes (6 categories, optional folders, HEIC→JPG, duplicate & integrity check, executable warning, text/link cards) | Receive folder / quick save | Browser download | Receive folder, clipboard, links |
 | PC Remote Control | Yes (LAN only, off by default; never exposed over relay; Windows code unverified on real HW) | No | No | Yes (native plugins) |
+| Resumable after network drop + SHA-256 verified receipt | Yes (chunked resume, “Saved on PC” receipt) | No (restart the send) | No (WebRTC restart) | No |
+| Fastest-route advisor (LAN vs relay) | Yes (measured recommendation) | — (LAN only) | — | — (LAN only) |
+| Drag files out of the inbox into other apps | Yes (drag-out Inbox) | — | — (browser download) | — |
+| HEIC→JPG auto-convert on receive | Yes | No | No | No |
 | License | MIT (bundles LGPL-3.0 `libheif-js` via `heic-convert`, see [NOTICE.md](NOTICE.md)) | MIT | GPL-3.0 | GPL-2.0 / GPL-3.0 |
 
 ## Windows Firewall & `.exe`
 
 - **Windows Firewall:** allow inbound TCP `8765` on the *Private* profile only — run [`scripts/allow-firewall.ps1`](scripts/allow-firewall.ps1) as Administrator, or accept the Windows prompt on first run.
-- **Windows `.exe`:** **v1.4.0** (Dec 24, 2026) is published on [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) with `AirBridge.Setup.1.4.0.exe` (99,161,371 bytes) and `AirBridge-Portable-1.4.0.exe` (88,068,372 bytes). Rounds A–H after the release are local commits under the same v1.4.0 version number (not yet in a new `.exe`).
+- **Windows `.exe`:** **v1.4.0** (Dec 24, 2026) is published on [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) with `AirBridge.Setup.1.4.0.exe` (99,192,917 bytes) and `AirBridge-Portable-1.4.0.exe` (88,084,614 bytes). Rounds A–H after the release are local commits under the same v1.4.0 version number (not yet in a new `.exe`).
 
 > ⚠️ **Honest limits:** Real Dell/Windows hardware (`.exe`, real `shutdown.exe`, mDNS UDP 5353/Firewall, remote input, Explorer context menu, PowerShell clipboard), real iPhone Safari/PWA flows (`.local` resolution, touch, Shortcuts, local HTTPS CA trust, `docs/remote.html`), and real 4G/CGNAT transfers over a public self-hosted WSS relay are **not yet verified on real hardware**. See [CHANGELOG.md](CHANGELOG.md), [PROGRESS.md](PROGRESS.md), [docs/remote-access-design.md](docs/remote-access-design.md), [VERDICT.md](VERDICT.md), and [docs/DEMO.md](docs/DEMO.md).
 
@@ -180,7 +216,7 @@ pnpm monorepo, strict TypeScript throughout:
 ```bash
 pnpm typecheck   # tsc strict, all packages
 pnpm lint        # eslint
-pnpm test        # builds shared+server+web, Vitest (257) + real-HTTP smoke (63)
+pnpm test        # builds shared+server+web, Vitest (320) + real-HTTP smoke (63)
 pnpm build       # shared + server + web + desktop
 ```
 
@@ -189,6 +225,6 @@ Docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) · [PRO
 ## FAQ
 
 - **Do I need a jailbreak or cloud account?** No. Stock iPhone, home Wi-Fi only, no cloud account.
-- **Does cross-network sending have a free public server?** No. You self-host `scripts/relay.mjs` or `crates/airbridge-relay` on your own VPS/domain with HTTPS/WSS (or use a personal VPN like WireGuard/Tailscale).
+- **Does cross-network sending work out of the box?** Yes — through the project's free default Cloudflare Workers relay (E2EE, quarantine approval; free-tier limits: session cap 560 MiB, 2 h max, 60 s idle). Prefer full control? Self-host `scripts/relay.mjs` or `crates/airbridge-relay` on your own VPS/domain with HTTPS/WSS and point Settings at it.
 - **iPhone can't connect to PC on home Wi-Fi?** Make sure both are on the same home Wi-Fi, turn off VPN, and allow Windows Firewall TCP `8765` on the *Private* profile.
-- **Is it 100% tested on real hardware?** Not yet: automated checks pass on Linux (Vitest 302/302, smoke 63/63, Rust relay `cargo test` 26/26, including 10 MiB local E2EE relay transfer & 390px headless Chromium), while real Dell Windows / real iPhone / real 4G testing is still pending — see [docs/DEMO.md](docs/DEMO.md).
+- **Is it 100% tested on real hardware?** Not yet: automated checks pass on Linux (Vitest 320/320, smoke 63/63, Rust relay `cargo test` 26/26, including 10 MiB local E2EE relay transfer & 390px headless Chromium), while real Dell Windows / real iPhone / real 4G testing is still pending — see [docs/DEMO.md](docs/DEMO.md).
