@@ -1,6 +1,7 @@
 // Cài đặt AirBridge, lưu atomic tại data/settings.json (không commit data/).
 import path from "node:path";
 import {
+  DEFAULT_REMOTE_RELAY_URL,
   DEFAULT_REMOTE_SENDER_URL,
   SETTINGS_EXPORT_KIND,
   SETTINGS_EXPORT_VERSION,
@@ -91,8 +92,8 @@ export const DEFAULT_SETTINGS: AirBridgeSettings = {
   guestMaxFiles: 10, // tối đa 10 file mỗi phiên khách
   httpsEnabled: false, // mặc định TẮT: HTTPS cục bộ cần tự tin cậy CA trên iPhone
   mdnsEnabled: true, // mặc định BẬT: quảng bá <ten-may>.local qua mDNS trong Wi-Fi nhà (tắt được trong Cài đặt nâng cao)
-  remoteRelayEnabled: false, // mặc định TẮT: gửi file khác mạng cần relay tự host
-  remoteRelayUrl: "",
+  remoteRelayEnabled: false, // mặc định TẮT: chủ máy bấm Khác mạng mới bật phiên relay
+  remoteRelayUrl: DEFAULT_REMOTE_RELAY_URL, // relay công khai miễn phí của dự án, đổi được trong Cài đặt
   remoteRelaySenderUrl: DEFAULT_REMOTE_SENDER_URL,
   desktopNotifications: true, // mặc định BẬT: báo khi nhận file xong, tắt được trong Cài đặt/Tray
   globalShortcutEnabled: true, // mặc định BẬT: Ctrl+Alt+A mở cửa sổ kéo-thả (Electron), tắt được nếu trùng phím app khác
@@ -182,7 +183,8 @@ export function normalizeSettings(raw: unknown): AirBridgeSettings {
   }
   if (typeof obj.remoteRelayUrl === "string") {
     const checked = validateRemoteRelayUrl(obj.remoteRelayUrl);
-    if (checked.ok) next.remoteRelayUrl = checked.url;
+    // Rỗng (cài đặt cũ chưa cấu hình) → relay mặc định của dự án.
+    if (checked.ok) next.remoteRelayUrl = checked.url || DEFAULT_REMOTE_RELAY_URL;
   }
   if (typeof obj.remoteRelaySenderUrl === "string") {
     const checked = validateRemoteSenderUrl(obj.remoteRelaySenderUrl);

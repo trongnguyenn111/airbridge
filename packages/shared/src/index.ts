@@ -425,6 +425,11 @@ export interface RemoteRelayStatus {
 export const DEFAULT_REMOTE_SENDER_URL =
   "https://trongnguyenn111.github.io/airbridge/remote.html";
 
+// Relay công khai miễn phí của dự án (Cloudflare Workers Free, zero-knowledge:
+// chỉ chuyển ciphertext E2EE). Người dùng đổi được trong Cài đặt → Khác mạng.
+export const DEFAULT_REMOTE_RELAY_URL =
+  "wss://airbridge-relay.trongnguyen180229.workers.dev/ws";
+
 export interface GuestLimits {
   maxFileBytes: number;
   maxTotalBytes: number;
