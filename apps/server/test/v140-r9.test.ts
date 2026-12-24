@@ -70,6 +70,7 @@ describe("r9 nhập cấu hình: kiểm chứng + ép tắt nhạy cảm", () =>
         inboxAutoOpenFiles: true,
         guestAutoAccept: true,
         remoteRelayEnabled: true,
+        desktopAutostart: true,
         remoteRelayUrl: "wss://relay.example.com/ws",
       }),
     );
