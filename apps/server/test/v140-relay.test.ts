@@ -1321,7 +1321,7 @@ describe("3) Integration test cục bộ — Relay + PC Server + docs/remote.js 
     );
     await abandonedPhone.connectAndHandshake();
     // Tại 380ms (> idleTimeoutMs=250ms): vẫn sống nhờ PING
-    await new Promise((r) => setTimeout(r, 2200));
+    await new Promise((r) => setTimeout(r, 380));
     expect(abandonedPhone.closed).toBe(false);
     // Quá maxIdleKeepaliveMs (550ms) + idleTimeoutMs (250ms): bị đóng sạch bởi bảo vệ idle!
     const abandonedClosed = await waitForCondition(async () => {
