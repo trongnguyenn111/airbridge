@@ -85,6 +85,8 @@ export default function DesktopApp() {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [devicesError, setDevicesError] = useState('');
   const [confirmRevokeDeviceId, setConfirmRevokeDeviceId] = useState<string | null>(null);
+  const [renamingDeviceId, setRenamingDeviceId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [now, setNow] = useState(Date.now());
   const [transferHistory, setTransferHistory] = useState<TransferHistoryEntry[]>(() => loadTransferHistory());
   const [clipText, setClipText] = useState('');
@@ -1086,6 +1088,18 @@ export default function DesktopApp() {
     } catch (e) { toast(toVietnameseError(e, 'Thu hồi thất bại'), 'error'); }
   }
 
+  async function renameDevice(device: Device) {
+    const id = device.id ?? device.deviceId;
+    const name = renameDraft.trim();
+    if (!id || !name) return;
+    try {
+      await api.renameDevice(id, name);
+      toast(`Đã đổi tên thiết bị thành ${name}`, 'ok');
+      setRenamingDeviceId(null);
+      void loadDevices();
+    } catch (e) { toast(toVietnameseError(e, 'Đổi tên thất bại'), 'error'); }
+  }
+
   const filteredClipItems = useMemo(
     () => clipItems.filter((item) => matchesClipSearch(item, clipQuery)),
     [clipItems, clipQuery],
@@ -1622,7 +1636,7 @@ export default function DesktopApp() {
                             )}
                           </span>
                           <span className="mt-0.5 block text-xs text-slate-300">
-                            {d.lastSeenAt ? `Hoạt động ${formatTime(d.lastSeenAt)}` : d.createdAt ? `Ghép lúc ${formatTime(d.createdAt)}` : ''}
+                            {d.lastSeenAt ? t('device.lastSeen', { time: formatTime(d.lastSeenAt) }) : d.createdAt ? `Ghép lúc ${formatTime(d.createdAt)}` : ''}
                           </span>
                         </span>
                       </div>
@@ -1637,15 +1651,48 @@ export default function DesktopApp() {
                           </button>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          className="btn-ghost shrink-0 !px-3 text-sm text-rose-200 hover:!bg-rose-500/15"
-                          onClick={() => setConfirmRevokeDeviceId(id)}
-                        >
-                          Ngắt ghép
-                        </button>
+                        <div className="flex shrink-0 gap-2">
+                          <button
+                            type="button"
+                            className="btn-ghost min-h-[44px] !px-3 text-sm"
+                            onClick={() => {
+                              setRenamingDeviceId(id);
+                              setRenameDraft(d.deviceName ?? d.name ?? '');
+                            }}
+                          >
+                            {t('device.rename')}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost min-h-[44px] !px-3 text-sm text-rose-200 hover:!bg-rose-500/15"
+                            onClick={() => setConfirmRevokeDeviceId(id)}
+                          >
+                            Ngắt ghép
+                          </button>
+                        </div>
                       )}
                     </div>
+                    {renamingDeviceId === id && (
+                      <form
+                        className="mt-3 flex flex-wrap gap-2"
+                        onSubmit={(e) => { e.preventDefault(); void renameDevice(d); }}
+                      >
+                        <input
+                          aria-label={t('device.renameLabel')}
+                          className="field min-h-[44px] min-w-0 flex-1 text-sm"
+                          value={renameDraft}
+                          maxLength={64}
+                          autoFocus
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                        />
+                        <button type="submit" className="btn-primary min-h-[44px] !px-4 text-sm" disabled={!renameDraft.trim()}>
+                          {t('device.renameSave')}
+                        </button>
+                        <button type="button" className="btn-ghost min-h-[44px] !px-3 text-sm" onClick={() => setRenamingDeviceId(null)}>
+                          {t('common.cancel')}
+                        </button>
+                      </form>
+                    )}
                   </li>
                 );
               })}

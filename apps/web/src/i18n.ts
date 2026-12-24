@@ -316,6 +316,23 @@ const RAW = {
     'iPhone 发送的文本会自动进入 Windows 剪贴板（按 Ctrl+V 粘贴）。如需发回 iPhone，在下方输入后发送。',
   ],
 
+  'install.title': ['Cài AirBridge lên màn hình chính', 'Add AirBridge to your Home Screen', '将 AirBridge 添加到主屏幕'],
+  'install.androidHint': [
+    'Cài như một ứng dụng để mở nhanh, không cần tìm lại địa chỉ mỗi lần.',
+    'Install it like an app for quick access, no need to find the address again.',
+    '像应用一样安装，快速打开，无需每次重新查找地址。',
+  ],
+  'install.iosSteps': [
+    'Trong Safari: chạm nút Chia sẻ ⬆️ ở thanh dưới, rồi chọn “Thêm vào Màn hình chính”.',
+    'In Safari: tap the Share button ⬆️ in the bottom bar, then choose “Add to Home Screen”.',
+    '在 Safari 中：点按底部工具栏的分享按钮 ⬆️，然后选择“添加到主屏幕”。',
+  ],
+  'install.button': ['📲 Cài ngay', '📲 Install now', '📲 立即安装'],
+  'install.dismiss': ['Ẩn gợi ý cài đặt', 'Dismiss install suggestion', '隐藏安装提示'],
+  'device.rename': ['✏️ Đổi tên', '✏️ Rename', '✏️ 重命名'],
+  'device.renameSave': ['Lưu tên', 'Save name', '保存名称'],
+  'device.renameLabel': ['Tên thiết bị mới', 'New device name', '新设备名称'],
+  'device.lastSeen': ['Hoạt động {time}', 'Last seen {time}', '最近活动 {time}'],
   'queue.aggregate': [
     'Đang gửi {count} file cùng lúc · tổng tốc độ {speed} · còn khoảng {eta}',
     'Sending {count} files at once · total {speed} · about {eta} left',

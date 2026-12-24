@@ -172,7 +172,9 @@ export interface InboxBulkDeleteResult {
 
 export interface Status {
   paired: boolean;
+  deviceId?: string;
   deviceName?: string;
+  lastSeenAt?: string;
   serverName?: string;
   lanUrl?: string;
   localUrl?: string;
@@ -604,6 +606,11 @@ export const api = {
   },
   revokeDevice: (id: string) =>
     request<unknown>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  renameDevice: (id: string, name: string) =>
+    request<Device>(`/api/devices/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
   settings: () => request<SettingsInfo>('/api/settings'),
   updateSettings: (patch: Partial<AirBridgeSettings>) =>
     request<SettingsInfo>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),

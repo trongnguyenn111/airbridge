@@ -27,6 +27,7 @@ import { formatEta, formatSpeed, matchesClipSearch, sentVsSavedLabel } from '../
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import { aggregateTransfer, runParallelQueue, type QueueWorkerResult } from '../upload-queue';
 import DiagnosticsSection from './DiagnosticsSection';
+import InstallCard from './InstallCard';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
 import SmartInboxSection from './SmartInboxSection';
@@ -1390,6 +1391,8 @@ export default function MobileApp() {
         <ThemeToggle className="basis-full" />
         <LanguageToggle className="basis-full" />
       </header>
+
+      <InstallCard />
 
       {paired && confirmUnpair && (
         <div role="alert" className="mt-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 p-4 text-sm text-amber-100">

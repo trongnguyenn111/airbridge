@@ -1321,7 +1321,15 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         d.tokenHash.length === hash.length &&
         crypto.timingSafeEqual(Buffer.from(d.tokenHash), Buffer.from(hash)),
     );
-    if (device) device.lastSeenAt = new Date().toISOString();
+    if (device) {
+      const now = Date.now();
+      const prev = Date.parse(device.lastSeenAt);
+      device.lastSeenAt = new Date(now).toISOString();
+      // Ghi đĩa tối đa 1 lần/phút/thiết bị để last-seen còn đúng sau khởi động lại.
+      if (!Number.isFinite(prev) || now - prev > 60_000) {
+        void saveDevices().catch(() => {});
+      }
+    }
     return device ?? null;
   }
 
@@ -2002,7 +2010,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ok: true,
       data: {
         paired: true,
+        deviceId: device.id,
         deviceName: device.name,
+        lastSeenAt: device.lastSeenAt,
         serverName: os.hostname(),
         downloadDir,
         version: AIRBRIDGE_VERSION,
@@ -2039,6 +2049,39 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     sockets.delete(req.params.id);
     return { ok: true, data: { revoked: req.params.id } };
   });
+
+  // Đổi tên thiết bị đã ghép (Round D): máy chủ localhost hoặc chính thiết bị đó.
+  // Thiết bị khác / khách QR / chưa ghép đôi đều bị từ chối.
+  app.patch<{ Params: { id: string }; Body: { name?: unknown } }>(
+    "/api/devices/:id",
+    async (req, reply) => {
+      const target = devices.find((d) => d.id === req.params.id);
+      const caller = authDevice(req);
+      const allowed = isLocalhost(req) && !req.headers.authorization
+        ? true
+        : caller !== null && caller.id === req.params.id;
+      if (!allowed) {
+        return reply
+          .code(caller || req.headers.authorization ? 403 : 401)
+          .send({ ok: false, error: "Chỉ máy chủ hoặc chính thiết bị mới đổi được tên" });
+      }
+      if (!target) return reply.code(404).send({ ok: false, error: "Không thấy thiết bị" });
+      const raw = req.body?.name;
+      if (typeof raw !== "string") {
+        return reply.code(400).send({ ok: false, error: "Tên thiết bị không hợp lệ" });
+      }
+      const name = raw.trim();
+      if (name.length < 1 || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) {
+        return reply
+          .code(400)
+          .send({ ok: false, error: "Tên thiết bị phải từ 1 đến 64 ký tự, không chứa ký tự điều khiển" });
+      }
+      target.name = name;
+      await saveDevices();
+      broadcast({ type: "pairing", device: publicDevice(target) });
+      return { ok: true, data: publicDevice(target) };
+    },
+  );
 
   interface UploadOutcome {
     files: TransferItem[];

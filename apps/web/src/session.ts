@@ -82,7 +82,13 @@ function resolveSessionStorage(storage?: SessionStorageLike | null): SessionStor
   }
 }
 
-export function loadSavedMobileTab(storage?: SessionStorageLike | null): MobileTab {
+export function loadSavedMobileTab(storage?: SessionStorageLike | null, search?: string): MobileTab {
+  // Shortcut PWA (manifest) mở /?tab=clip — ưu tiên tham số này hơn tab đã lưu.
+  const query = search ?? (globalThis as { location?: { search?: string } }).location?.search ?? '';
+  const fromUrl = new URLSearchParams(query).get('tab');
+  if (fromUrl && (VALID_MOBILE_TABS as readonly string[]).includes(fromUrl)) {
+    return fromUrl as MobileTab;
+  }
   const store = resolveSessionStorage(storage);
   if (!store) return 'send';
   try {
