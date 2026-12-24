@@ -593,6 +593,51 @@ const RAW = {
   'inbox.copySessionCaption': ['Chép caption buổi này', 'Copy this session caption', '复制本场文案'],
   'inbox.downloadSessionZip': ['Tải ZIP buổi này', 'Download this session ZIP', '下载本场 ZIP'],
   'inbox.shootPlan': ['Tải kế hoạch buổi chụp', 'Download shoot-session plan', '下载拍摄场次计划'],
+  'inbox.burstTitle': [
+    'Rà soát ảnh chụp liên tục ({groups} cụm · {count} ảnh ứng viên · {size})',
+    'Review burst photos ({groups} groups · {count} candidates · {size})',
+    '检查连拍照片（{groups} 组 · {count} 张候选 · {size}）',
+  ],
+  'inbox.burstBody': [
+    'Gợi ý từ tên file tuần tự, dung lượng và thời gian nhận gần nhau — AirBridge không xem nội dung ảnh, không khẳng định ảnh giống nhau. Mở từng ảnh trước khi xoá.',
+    'Suggested from sequential filenames, similar sizes and close received times — AirBridge does not inspect image contents or claim photos are duplicates. Open each photo before deleting.',
+    '仅根据连续文件名、相近大小和接收时间推测——AirBridge 不查看图片内容，也不声称照片重复。删除前请逐张打开检查。',
+  ],
+  'inbox.burstKeeper': [
+    'Gợi ý xem/giữ trước: {name} · rà soát {count} ảnh ({size})',
+    'Suggested keeper to review first: {name} · review {count} photos ({size})',
+    '建议先查看/保留：{name} · 检查 {count} 张（{size}）',
+  ],
+  'inbox.burstPlan': ['Tải kế hoạch rà soát ảnh liên tục', 'Download burst-review plan', '下载连拍检查计划'],
+  'inbox.privacyTitle': [
+    'Kiểm tra riêng tư trước khi chia sẻ: {count} dấu hiệu nhạy cảm',
+    'Privacy check before sharing: {count} sensitive signals',
+    '分享前隐私检查：{count} 个敏感信号',
+  ],
+  'inbox.privacyBody': [
+    'Caption/tên file/link có thể chứa email, SĐT, mã xác thực, dãy số dài hoặc token trong link. Bản chia sẻ an toàn ẩn các giá trị tìm thấy, bỏ đường dẫn PC và query/fragment; vẫn phải kiểm tra nội dung ảnh/video và EXIF/GPS.',
+    'Captions, filenames or links may contain email, phone, verification codes, long numbers or link tokens. The safe-share version hides found values and removes PC paths and query/fragments; still check image/video contents and EXIF/GPS.',
+    '文案、文件名或链接可能包含邮箱、电话、验证码、长数字或链接令牌。安全分享版会隐藏已发现的值并移除电脑路径与查询/片段；仍需检查图片/视频内容和 EXIF/GPS。',
+  ],
+  'inbox.safeSharePack': ['Tải gói chia sẻ an toàn', 'Download safe-share pack', '下载安全分享包'],
+  'inbox.localRecap': [
+    'Tổng kết local: {sessions} buổi · {photos} ảnh · {videos} video · {size}',
+    'Local recap: {sessions} sessions · {photos} photos · {videos} videos · {size}',
+    '本地总结：{sessions} 场 · {photos} 张照片 · {videos} 个视频 · {size}',
+  ],
+  'inbox.downloadLocalRecap': ['Tải tổng kết local', 'Download local recap', '下载本地总结'],
+  'inbox.deadlineTitle': [
+    'Radar hạn việc ({count} hạn từ ghi chú)',
+    'Deadline radar ({count} deadlines from notes)',
+    '截止日期雷达（笔记中有 {count} 个期限）',
+  ],
+  'inbox.deadlineBody': [
+    'Chỉ nhận ngày/giờ ghi rõ trong ghi chú chữ; kiểm tra lại trước khi thêm vào lịch. AirBridge không tự thêm lịch.',
+    'Only explicit dates/times in text notes are detected; check them before adding to your calendar. AirBridge does not add calendar events automatically.',
+    '仅识别文字笔记中明确写出的日期/时间；加入日历前请核对。AirBridge 不会自动添加日历事件。',
+  ],
+  'inbox.deadlineOverdue': ['Đã quá hạn', 'Overdue', '已逾期'],
+  'inbox.downloadDeadlineIcs': ['Tải lịch .ics', 'Download .ics calendar', '下载 .ics 日历'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

@@ -25,6 +25,10 @@ import { getPreviewKind } from '../preview';
 import { buildSafeOffloadReceipt, summarizeSafeOffload } from '../safe-offload';
 import { buildCreatorPack, buildCreatorPackManifest } from '../creator-pack';
 import { buildShootSessionPlan, buildShootSessions } from '../shoot-sessions';
+import { buildBurstRescuePlan, summarizeBurstRescue } from '../burst-rescue';
+import { buildSafeShareManifest, summarizePrivacyPreflight } from '../privacy-preflight';
+import { buildLocalRecapText, summarizeLocalRecap } from '../local-recap';
+import { buildDeadlineIcs, findDeadlines } from '../deadline-radar';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -337,6 +341,19 @@ export default function SmartInboxSection({
     () => buildShootSessions(creatorPack, items),
     [creatorPack, items],
   );
+  const burstRescue = useMemo(
+    () => summarizeBurstRescue(creatorPack.media),
+    [creatorPack],
+  );
+  const privacyPreflight = useMemo(
+    () => summarizePrivacyPreflight(creatorPack),
+    [creatorPack],
+  );
+  const localRecap = useMemo(
+    () => summarizeLocalRecap(creatorPack, shootSessions, burstRescue, privacyPreflight),
+    [creatorPack, shootSessions, burstRescue, privacyPreflight],
+  );
+  const deadlines = useMemo(() => findDeadlines(items), [items]);
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
     const untimed = shootSessions.filter((session) => !session.startAt);
@@ -375,6 +392,54 @@ export default function SmartInboxSection({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'airbridge-shoot-sessions.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadBurstRescuePlan() {
+    const blob = new Blob([buildBurstRescuePlan(burstRescue, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-burst-rescue.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadSafeSharePack() {
+    const blob = new Blob([buildSafeShareManifest(creatorPack, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-safe-share-pack.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadLocalRecap() {
+    const blob = new Blob([buildLocalRecapText(localRecap, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-local-recap.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadDeadlineIcs() {
+    const blob = new Blob([buildDeadlineIcs(deadlines)], {
+      type: 'text/calendar;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-deadlines.ics';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -663,6 +728,82 @@ export default function SmartInboxSection({
               </button>
             </div>
           </div>
+          <div className="mt-3 flex flex-col items-start justify-between gap-3 border-t sm:flex-row sm:flex-wrap border-emerald-300/20 pt-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-emerald-50">
+                {t('inbox.privacyTitle', { count: privacyPreflight.total })}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                {t('inbox.privacyBody')}
+              </p>
+              <p className="mt-1 text-xs font-medium text-slate-200">
+                {t('inbox.localRecap', {
+                  sessions: localRecap.sessions,
+                  photos: localRecap.photos,
+                  videos: localRecap.videos,
+                  size: formatBytes(localRecap.mediaBytes),
+                })}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={downloadSafeSharePack}
+              className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+            >
+              {t('inbox.safeSharePack')}
+            </button>
+            <button
+              type="button"
+              onClick={downloadLocalRecap}
+              className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+            >
+              {t('inbox.downloadLocalRecap')}
+            </button>
+          </div>
+          {burstRescue.groupCount > 0 && (
+            <div className="mt-3 border-t border-emerald-300/20 pt-3">
+              <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-emerald-50">
+                    {t('inbox.burstTitle', {
+                      groups: burstRescue.groupCount,
+                      count: burstRescue.reviewCount,
+                      size: formatBytes(burstRescue.reviewBytes),
+                    })}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                    {t('inbox.burstBody')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={downloadBurstRescuePlan}
+                  className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+                >
+                  {t('inbox.burstPlan')}
+                </button>
+              </div>
+              <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+                {burstRescue.groups.slice(0, 3).map((group) => (
+                  <li
+                    key={group.id}
+                    className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
+                  >
+                    <p className="break-all font-medium text-slate-50" title={group.keeper.title}>
+                      {t('inbox.burstKeeper', {
+                        name: group.keeper.title,
+                        count: group.review.length,
+                        size: formatBytes(group.reviewBytes),
+                      })}
+                    </p>
+                    <p className="mt-1 break-all text-slate-300">
+                      {group.review.map((item) => item.title).join(' · ')}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {shootSessions.length > 0 && (
             <div className="mt-3 border-t border-emerald-300/20 pt-3">
               <p className="text-sm font-semibold text-emerald-50">
@@ -711,6 +852,42 @@ export default function SmartInboxSection({
               </ul>
             </div>
           )}
+        </div>
+      )}
+
+      {deadlines.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-amber-400/35 bg-amber-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-amber-50">
+                {t('inbox.deadlineTitle', { count: deadlines.length })}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                {t('inbox.deadlineBody')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={downloadDeadlineIcs}
+              className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+            >
+              {t('inbox.downloadDeadlineIcs')}
+            </button>
+          </div>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-3">
+            {deadlines.slice(0, 6).map((entry) => (
+              <li
+                key={entry.id}
+                className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
+              >
+                <p className="break-words font-medium text-slate-50">{entry.title}</p>
+                <p className="mt-1">
+                  {formatTime(entry.dueAt.getTime())}
+                  {entry.overdue ? ` · ${t('inbox.deadlineOverdue')}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
