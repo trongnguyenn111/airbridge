@@ -3,7 +3,13 @@
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Mốc nào chưa đo
 trên Windows/iPhone thật đều ghi rõ.
 
-## [1.4.0] — Chưa phát hành (Unreleased)
+## [1.4.1] — 2026-12-24
+
+- **Sửa lỗi đóng gói `.exe` đen thui:** bản v1.4.0 thiếu toàn bộ `node_modules` của server trong gói (electron-builder loại bỏ thư mục gốc `node_modules`, symlink pnpm không được copy) nên server chết ngay khi mở app. Nay deploy được hiện thực hóa thành file thật, CI smoke khởi động server đóng gói + verify `win-unpacked` chặn phát hành nếu rớt `node_modules`.
+- Cửa sổ desktop hiện trang chờ "Đang khởi động AirBridge…", chờ server sẵn sàng, retry load, lỗi thì hiện trang lỗi kèm đường dẫn log — không bao giờ đen thui im lặng.
+- Kiểm chứng: Vitest 260/260, smoke 63/63. Chưa đo `.exe` v1.4.1 trên Windows/iPhone thật tại thời điểm phát hành.
+
+## [1.4.0] — 2026-12-24 (đã phát hành, lỗi đóng gói — dùng v1.4.1)
 
 > **Trạng thái:** Đã commit trên `master` (`770d78c`, CI xanh) nhưng **chưa gắn tag, chưa phát hành — đang chờ duyệt** (bản `.exe` đã phát hành chính thức trên GitHub Releases là **v1.3.0** ngày 23/12/2026).
 > Kiểm thử tự động chạy trên Linux (**Vitest 257/257**, **smoke HTTP thật 63/63**, **Rust relay `cargo test` 26/26**, **0 dependency mới**);
