@@ -8,7 +8,7 @@
 
 [English](README.md) | **Tiếng Việt** | [中文](README.zh-CN.md)
 
-[Trang web ghép nối](https://trongnguyenn111.github.io/airbridge/) · [Tải bản .exe (v1.3.0)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) · [Trang gửi từ xa](https://trongnguyenn111.github.io/airbridge/remote.html) · [Hướng dẫn Phím tắt](shortcuts/README.md) · [Kiến trúc](ARCHITECTURE.md) · [Thiết kế Khác mạng](docs/remote-access-design.md) · [Kịch bản demo](docs/DEMO.md) · [Kịch bản TikTok](docs/TIKTOK.md) · [Bảo mật](SECURITY.md)
+[Trang web ghép nối](https://trongnguyenn111.github.io/airbridge/) · [Tải bản .exe (v1.4.0)](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) · [Trang gửi từ xa](https://trongnguyenn111.github.io/airbridge/remote.html) · [Hướng dẫn Phím tắt](shortcuts/README.md) · [Kiến trúc](ARCHITECTURE.md) · [Thiết kế Khác mạng](docs/remote-access-design.md) · [Kịch bản demo](docs/DEMO.md) · [Kịch bản TikTok](docs/TIKTOK.md) · [Bảo mật](SECURITY.md)
 
 [![stars](https://img.shields.io/github/stars/trongnguyenn111/airbridge?style=flat)](https://github.com/trongnguyenn111/airbridge/stargazers)
 [![license](https://img.shields.io/github/license/trongnguyenn111/airbridge?style=flat)](LICENSE)
@@ -21,7 +21,7 @@
 
 </div>
 
-> **Phiên bản & trạng thái nói thẳng:** Bản **v1.3.0 đã phát hành chính thức ngày 23/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) kèm `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB). Mã nguồn hiện tại đang ở mốc **v1.4.0 (đang phát triển, chưa phát hành)**, bổ sung mDNS `.local` thuần Node + tắt/khởi động lại PC từ xa (vòng 1) và **Gửi file khác mạng mã hóa đầu-cuối (E2EE) qua relay WebSocket tự host** (vòng 2 — thiết kế được **Opus 5.5 / Arena Router** review, **0 dependency mới**). Vòng 3–15 trong cùng cây mã chưa phát hành bổ sung: biên nhận Đã lưu trên PC + gửi lại từ lịch sử + trau chuốt web Android (3), gửi cả thư mục giữ cấu trúc (4), dán ảnh từ clipboard (5), thẻ link/SĐT/OTP (6), nén ảnh tùy chọn kèm ước tính dung lượng (7), tìm/lọc/xóa hàng loạt Hộp thư có xác nhận (8), xuất/nhập cấu hình không chứa secret (9), chẩn đoán kết nối trong app (10), phím tắt desktop + thông báo nhận file (11), giao diện sáng/tối theo hệ thống/chọn tay (12), chọn ngôn ngữ giao diện Việt/Anh/Trung (13), tối ưu hiệu năng bundle/khởi động có đo trước/sau (14) và rà soát bảo mật toàn diện (15). **v1.4.0 chưa được gắn tag hay phát hành — đang chờ duyệt** (chi tiết từng vòng bên dưới và trong [CHANGELOG.md](CHANGELOG.md)). Kiểm thử tự động chạy xanh trên Linux (**Vitest 257/257**, **smoke HTTP thật 63/63**, **Rust relay `cargo test` 26/26**); **máy Windows Dell thật, iPhone thật (gồm iOS Safari `.local`, cảm ứng, `docs/remote.html`), Android Chrome thật và mạng 4G/CGNAT thật qua relay WSS công khai vẫn chưa đo thực tế** (không khẳng định 100%).
+> **Phiên bản & trạng thái nói thẳng:** Bản **v1.4.0 đã phát hành ngày 24/12/2026** trên [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) kèm `AirBridge.Setup.1.4.0.exe` (99.161.371 byte) và `AirBridge-Portable-1.4.0.exe` (88.068.372 byte). Màn hình chính desktop có hai nút lớn — **📶 Cùng Wi-Fi** và **🌍 Khác mạng / ở xa (4G)** — gửi khác mạng dùng ngay relay Cloudflare Workers miễn phí mặc định của dự án (`airbridge-relay.trongnguyenn180229.workers.dev`, mã hóa đầu-cuối, file vào khu cách ly chờ chủ PC duyệt; giới hạn gói miễn phí — phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng; vẫn tự host relay riêng được trong Cài đặt). Vòng A–H sau phát hành (giữ nguyên số phiên bản, commit local) bổ sung: xem trước video/audio/PDF (A), tải nhiều file dạng ZIP (B), hàng đợi gửi song song tối đa 3 file (C), thẻ cài PWA + đổi tên thiết bị/lần hoạt động cuối (D), đo tốc độ LAN trong chẩn đoán (E), tự đồng bộ clipboard opt-in mặc định tắt (F), giữ màn hình sáng khi truyền + tự khởi động cùng Windows mặc định tắt + kiểm tra bản mới trong app + link tải khách hết hạn + cài Phím tắt 1 chạm (H). Kiểm thử tự động xanh trên Linux (**Vitest 302/302**, **smoke HTTP thật 63/63**); **quét QR 4G bằng iPhone thật, cài trên Dell/Windows thật, Wake Lock/clipboard trên máy thật vẫn chưa đo** (không khẳng định 100%).
 
 AirBridge kết nối **iPhone không jailbreak** với **máy Windows** qua Wi-Fi nhà — không tài khoản
 đám mây, không cần server công khai. Quét mã QR ghép đôi một lần bằng Camera iPhone (hoặc mở nhanh
@@ -29,14 +29,15 @@ AirBridge kết nối **iPhone không jailbreak** với **máy Windows** qua Wi-
 tiếp và tự kiểm tra file nguyên vẹn), gom gọn vào Hộp thư PC thông minh, bật QR khách cho bạn bè
 gửi file không cần cài app, chép/dán chữ hai chiều, tự đổi ảnh HEIC sang JPG và (chỉ khi bạn bật)
 dùng iPhone điều khiển chuột, bàn phím, slide, loa, khóa màn hình hoặc hẹn tắt/khởi động lại PC.
-Khi cần gửi file từ ngoài mạng nhà, v1.4.0 (đang phát triển) bổ sung tùy chọn **Gửi từ xa** qua
-**relay tự host của chính bạn** với mã hóa đầu-cuối (P-256 ECDH + AES-256-GCM).
+Khi cần gửi file từ ngoài mạng nhà, v1.4.0 bổ sung tùy chọn **Gửi từ xa** qua
+**relay Cloudflare Workers miễn phí mặc định của dự án** (hoặc relay tự host của chính bạn)
+với mã hóa đầu-cuối (P-256 ECDH + AES-256-GCM), file vào khu cách ly chờ chủ PC duyệt.
 
 ## Cài đặt (dễ hiểu cho người dùng thường)
 
-### 1. Trên máy tính Windows (khuyên dùng — bản v1.3.0 phát hành 23/12/2026)
-- **Bản cài đặt (tiện nhất):** Tải [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~92,3 MB) rồi bấm chạy để cài như phần mềm Windows bình thường.
-- **Bản Portable (chạy luôn không cần cài):** Tải [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~84,5 MB) rồi bấm mở trực tiếp.
+### 1. Trên máy tính Windows (khuyên dùng — bản v1.4.0 phát hành 24/12/2026)
+- **Bản cài đặt (tiện nhất):** Tải [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99.161.371 byte) rồi bấm chạy để cài như phần mềm Windows bình thường.
+- **Bản Portable (chạy luôn không cần cài):** Tải [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88.068.372 byte) rồi bấm mở trực tiếp.
 - Mở AirBridge lên là giao diện máy tính (`http://localhost:8765/desktop`) tự mở và **hiện sẵn mã QR** để kết nối.
 
 ### 2. Trên iPhone (KHÔNG cần cài app)
@@ -44,17 +45,17 @@ Khi cần gửi file từ ngoài mạng nhà, v1.4.0 (đang phát triển) bổ 
 - Mở ứng dụng **Camera** mặc định trên iPhone, đưa lên **quét mã QR** trên màn hình PC rồi chạm vào đường dẫn để mở bằng **Safari**.
 - Tùy chọn: bấm **Chia sẻ → Thêm vào Màn hình chính** để dùng như ứng dụng bình thường.
 
-### 3. Khi ở khác mạng / ra ngoài dùng 4G (v1.4.0 đang phát triển)
-- Trên máy tính, ở ngay dưới đầu trang màn hình chính `/desktop`, bấm **🌍 Khác mạng / ở xa (4G)** (mặc định **TẮT** và cấu hình rỗng cho tới khi bạn nhập relay của riêng mình).
-- **Lưu ý quan trọng:** AirBridge **chưa có relay công khai miễn phí** — bạn cần tự chạy relay riêng của mình (`node scripts/relay.mjs` hoặc tùy chọn bản Rust thuần `std` tại [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) đặt sau HTTPS/WSS như Caddy, Nginx hoặc Cloudflare Tunnel — xem hướng dẫn trong [docs/remote-access-design.md](docs/remote-access-design.md)).
-- Nhập địa chỉ `wss://` của relay tự host + mã đăng ký `RELAY_REGISTER_TOKEN`, bấm **Tạo QR gửi từ xa (10 phút)** rồi dùng Camera iPhone quét để gửi file mã hóa đầu-cuối vào khu cách ly chờ bạn duyệt trên PC.
+### 3. Khi ở khác mạng / ra ngoài dùng 4G (v1.4.0)
+- Trên máy tính, ở ngay dưới đầu trang màn hình chính `/desktop` có hai nút lớn: **📶 Cùng Wi-Fi** và **🌍 Khác mạng / ở xa (4G)** — bấm nút Khác mạng.
+- Dùng ngay được qua **relay Cloudflare Workers miễn phí mặc định của dự án** (`airbridge-relay.trongnguyenn180229.workers.dev`, không cần mã đăng ký; giới hạn gói miễn phí: phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng). Muốn riêng tư/tự chủ hơn vẫn tự chạy relay riêng (`node scripts/relay.mjs` hoặc bản Rust tại [`crates/airbridge-relay/`](crates/airbridge-relay/README.md)) rồi trỏ Cài đặt sang đó — xem [docs/remote-access-design.md](docs/remote-access-design.md).
+- Bấm **Tạo QR gửi từ xa (10 phút)** rồi dùng Camera iPhone quét để gửi file mã hóa đầu-cuối vào khu cách ly chờ bạn duyệt trên PC.
 
-### Chạy bản v1.4.0 (đang phát triển) từ mã nguồn
+### Chạy bản v1.4.0 từ mã nguồn
 
 | Nền tảng | Cách cài / chạy | Trạng thái |
 |---|---|---|
-| Windows x64 (v1.3.0 đã phát hành 23/12/2026) | Tải [`AirBridge.Setup.1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~92,3 MB) hoặc [`AirBridge-Portable-1.3.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) (~84,5 MB) | CI build trên `windows-latest`; chưa đo trên máy Dell/Windows thật |
-| Mọi PC (v1.4.0 từ mã nguồn, chưa phát hành) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (typecheck + lint + Vitest 257/257 + smoke 63/63 + Rust `cargo test` 26/26) |
+| Windows x64 (v1.4.0 đã phát hành 24/12/2026) | Tải [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (99.161.371 byte) hoặc [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) (88.068.372 byte) | CI build trên `windows-latest`; chưa đo trên máy Dell/Windows thật |
+| Mọi PC (v1.4.0 từ mã nguồn) | Node.js ≥ 20 + pnpm 10, rồi chạy các lệnh bên dưới | Đã kiểm chứng trên Linux (typecheck + lint + Vitest 302/302 + smoke 63/63 + Rust `cargo test` 26/26) |
 | iPhone | Không cần cài app: quét QR bằng Camera mở Safari (cùng Wi-Fi nhà), hoặc quét QR gửi từ xa qua relay WSS tự host | Chưa đo trên iPhone thật & mạng 4G thật |
 | Android (Chrome) | Cùng giao diện web như iPhone (API web chuẩn File/XHR/fetch, không cài app): quét QR bằng camera điện thoại mở Chrome cùng Wi-Fi; tên thiết bị mặc định tự nhận “Android” | **Chưa đo trên máy Android thật** — dùng chung đường code với iOS Safari, mới qua kiểm thử tự động; tính năng riêng iOS (Phím tắt/Back Tap, đổi HEIC) không áp dụng |
 
@@ -84,12 +85,12 @@ pnpm start
 2. **Mở tab Điều khiển trên iPhone:** Chạm tab **Điều khiển** ở thanh dưới cùng và chọn nhanh chế độ **Chuột**, **Gõ chữ** hoặc **Slide/Loa**.
 3. **Điều khiển an toàn bằng một tay:** Vuốt vùng cảm ứng để di chuột, chạm để bấm chuột trái, gõ chữ/phím đặc biệt, chuyển slide, tăng giảm loa, khóa màn hình hoặc hẹn **Tắt máy / Khởi động lại PC** (bắt buộc xác nhận 2 bước nêu rõ hậu quả, có nút **Hủy tắt máy** và giới hạn chặt 1 lần/60 giây). *Lệnh điều khiển Windows thật (chuột/phím & `shutdown.exe`) chưa được test trên máy Windows vật lý; trên Linux phần chuột/phím chạy chế độ mô phỏng thử nghiệm.*
 
-### 🎟️ QR khách gửi file không cần cài app (v1.3.0)
+### 🎟️ QR khách gửi file không cần cài app (v1.4.0)
 1. **Bật mã QR trên máy tính:** Ở `/desktop` → tab **QR khách**, chọn thời gian mở (mặc định **10 phút**) rồi bấm **Bật QR cho khách**.
 2. **Khách quét và gửi ngay:** Bạn bè dùng Camera điện thoại quét QR là vào thẳng trang gửi file (`/guest`), không cần cài app — chỉ gửi được file/chữ vào PC, hoàn toàn không xem được file hay dữ liệu trên máy bạn.
 3. **Chủ PC duyệt nhận hoặc xóa:** Mặc định file khách gửi nằm vùng chờ riêng — bạn bấm **Duyệt vào Hộp thư** để nhận vào `Downloads/AirBridge`, hoặc bấm **Từ chối & xóa** (xác nhận 2 bước) để xóa sạch. Có thể bấm tắt/thu hồi QR bất cứ lúc nào.
 
-### 🌍 Gửi file khác mạng qua Relay tự host mã hóa đầu-cuối (v1.4.0 — đang phát triển)
+### 🌍 Gửi file khác mạng qua relay mã hóa đầu-cuối (v1.4.0)
 1. **Tự chạy relay riêng:** Trên VPS bất kỳ có reverse proxy TLS (`wss://`), chạy `RELAY_REGISTER_TOKEN=<bí-mật> node scripts/relay.mjs` (Node ≥ 20, 0 dependency) hoặc tùy chọn binary Rust thuần `std` [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) (0 crate ngoài, ~561 KiB trên Linux, đỉnh RSS ~4,6–8,1 MiB).
 2. **Thiết lập và tạo QR trên PC:** Ở đầu màn hình chính `/desktop`, bấm **🌍 Khác mạng / ở xa (4G)**, nhập địa chỉ `wss://` + mã đăng ký (thiết lập 1 lần) rồi bấm **Lưu & tạo QR khác mạng** để tự bật và tạo mã QR 10 phút (các lần sau chỉ cần bấm 1 chạm).
 3. **Quét trên iPhone & duyệt trên PC:** Camera mở trang gửi tin cậy độc lập trên GitHub Pages (`docs/remote.html`), xóa ngay bí mật `#fragment` khỏi thanh địa chỉ, mã hóa đầu-cuối P-256 ECDH + AES-256-GCM và gửi từng khối 256 KiB qua relay. Relay không đọc được file và không cấp JavaScript. Trên PC, file khớp mã `manifestHash` sẽ vào khu cách ly chờ bạn bấm **Duyệt vào Hộp thư** hoặc **Từ chối & xóa**.
@@ -105,7 +106,8 @@ pnpm start
 
 ## Tính năng mới trong v1.2.0 – v1.4.0
 
-### v1.4.0 — mDNS `.local`, Nguồn PC từ xa & Gửi khác mạng E2EE tự host (đang phát triển, chưa phát hành)
+### v1.4.0 — mDNS `.local`, Nguồn PC từ xa & Gửi khác mạng E2EE tự host (đã phát hành 24/12/2026)
+- 🆕 **Vòng A–H (sau phát hành, vẫn v1.4.0, 0 dependency mới)** — **A** xem trước video/audio/PDF qua endpoint Range có xác thực (`preload=metadata`, cảnh báo file lớn, SVG/HTML vẫn chỉ tải xuống); **B** chọn nhiều file **Tải ZIP** (ZIP STORE stream + CRC32, chỉ thiết bị ghép/localhost, khách `403`, tối đa 300 id, chặn traversal/symlink); **C** hàng đợi gửi song song (tối đa **3 file cùng lúc** cả điện thoại + desktop, tạm dừng/hủy từng file, tổng tốc độ/ETA trung thực); **D** thẻ cài PWA (hướng dẫn Thêm vào Màn hình chính iOS, prompt thật Android, ẩn thì nhớ, standalone thì không hiện) + shortcut manifest + đổi tên thiết bị ghép + lưu lần hoạt động cuối; **E** đo tốc độ LAN trong chẩn đoán (8 MiB mỗi chiều, không ghi đĩa, hủy được, giới hạn lượt); **F** tự đồng bộ clipboard (**opt-in, mặc định tắt** ở cả hai máy, chống vòng lặp bằng băm, trần 20.000 ký tự, không spam Hộp thư, ghi rõ giới hạn tab ẩn iOS); **H** giữ màn hình sáng khi truyền, công tắc tự khởi động cùng Windows (**mặc định tắt**, Cài đặt + Tray), kiểm tra bản mới trong app (GitHub Releases, chỉ mở trang tải, không tự cài), **link tải khách hết hạn** (chủ PC tạo cho từng file, token lưu băm, mặc định 15 phút, giới hạn lượt, thu hồi được, có QR; token khách gửi và token link tải không dùng thay nhau được), thẻ cài Phím tắt 1 chạm (sao chép địa chỉ/URL/mã ghép nối, mã không hiện dạng chữ).
 - 🌍 **Gửi file khác mạng mã hóa đầu-cuối qua Relay tự host (0 dependency mới — thiết kế được Opus 5.5 / Arena Router review)** — máy chủ relay RFC 6455 thuần Node ([`scripts/relay.mjs`](scripts/relay.mjs)) **không bao giờ cấp HTML/JS**, bắt buộc `RELAY_REGISTER_TOKEN` (không đăng ký công khai), áp trần tổng kết nối (`maxConnections=256`, khớp `crates/airbridge-relay`) và trần theo IP (`maxConnectionsPerIp=32`); client PC kết nối outbound mặc định TẮT (`apps/server/src/remote-relay.ts`, `remote-crypto.ts`, `ws-minimal.ts`) có mutex tuần tự hóa `createSession`/`closeActiveSession`, vòng lặp ghi đủ chống partial write + hash trên đúng byte đã ghi, và `PING`/`PONG` định kỳ hai đầu phone+PC (giữ phiên QR đã khóa khi chọn file >60s nhưng vẫn đóng bảo vệ idle khi bỏ phiên); trang gửi sạch bản production trên GitHub Pages ([`docs/remote.html`](docs/remote.html), [`docs/remote.js`](docs/remote.js), không chứa hook test) bằng WebCrypto thuần (`P-256 ECDH` + bí mật QR 256-bit + `HKDF-SHA256` + proof `HMAC-SHA256` trên transcript chuẩn + `AES-256-GCM` counter 64-bit, nonce `0x00000000||counter`, AAD gắn session/hướng/counter); chỉ khóa QR sau `PHONE_FIN` hợp lệ; chunk 256 KiB (tối đa 8 chưa ACK, backpressure) + kiểm `manifestHash`; giới hạn file 512 MiB prototype, idle 60s, phiên tối đa 2h; PC lưu file tạm bằng tên UUID vào khu cách ly chờ duyệt (không điều khiển PC qua relay). Chi tiết kiến trúc & tiêu chí đo thật tại [docs/remote-access-design.md](docs/remote-access-design.md).
 - 📂 **Gửi thư mục từ web giữ cấu trúc (vòng 4, 0 dependency mới)** — nút **Chọn thư mục** (`webkitdirectory`) + kéo-thả thư mục (`webkitGetAsEntry`) trên trang đã ghép đôi; client khai batch (`POST /api/folder-uploads`) để server ép trần **500 file / tổng 8 GB / sâu 8 cấp**, từng file vẫn upload nối tiếp + SHA-256 + receipt **Đã lưu trên PC** kèm đường dẫn tương đối; đường dẫn kiểm chứng từng đoạn (chặn traversal, ổ đĩa Windows, tên dành riêng) và thư mục đích tạo qua kiểm tra symlink từng cấp nên không ghi thoát khỏi `Downloads/AirBridge`; file trùng có sẵn được thêm hậu tố `(1)` không ghi đè; không tự mở hàng loạt file trên PC. Thư mục rỗng không tạo lại được (giới hạn API trình duyệt), symlink phía nguồn trình duyệt không phân biệt được với file thường; khách QR bị `403` khỏi API này và giữ nguyên giới hạn cũ. Chưa đo chọn/kéo-thả thư mục trên iPhone/Android/Dell thật.
 - 🖼️ **Dán ảnh từ clipboard vào Hộp thư PC (vòng 5, 0 dependency mới)** — dán (Ctrl+V / chạm giữ → Dán) ở bất kỳ tab nào trên trang đã ghép đôi hoặc trang khách QR; ảnh vào hàng đợi như file thường (upload nối tiếp + SHA-256 + receipt **Đã lưu trên PC**, nguồn Hộp thư `clipboard`, tự đặt tên `anh-dan-<giờ>` khi tên clipboard chung chung). Giới hạn server ép thật cho thiết bị đã ghép: chỉ **PNG/JPEG/GIF/WebP/BMP** (loại SVG/HEIC/TIFF), **25 MB/ảnh**, **10 ảnh/lần dán**, đuôi file phải khớp MIME và magic bytes được kiểm tra lúc hoàn tất nên file giả danh không vào Hộp thư; dán chữ vào ô nhập giữ nguyên. Khách QR dán qua upload khách cũ nên giới hạn duyệt/số file/dung lượng của phiên giữ nguyên. Chưa đo dán ảnh clipboard trên iPhone/Android/Dell thật.
@@ -139,10 +141,10 @@ pnpm start
 
 ## So sánh khách quan (chỉ dữ kiện kiểm chứng được)
 
-| Tiêu chí | AirBridge (v1.3.0 phát hành / v1.4.0 đang làm) | LocalSend | PairDrop | KDE Connect |
+| Tiêu chí | AirBridge v1.4.0 | LocalSend | PairDrop | KDE Connect |
 |---|---|---|---|---|
 | Cần cài app trên iPhone | Không (PWA Safari + Phím tắt tùy chọn) | Có (app iOS) | Không (trình duyệt web) | Có (app iOS) |
-| Cùng mạng / Khác mạng | Wi-Fi nhà + `.local` mDNS + tùy chọn **relay tự host E2EE** (v1.4.0 đang làm; không có relay công khai miễn phí; xem [docs/remote-access-design.md](docs/remote-access-design.md)) | Cùng mạng LAN | Cùng mạng LAN + khác mạng qua phòng signaling/TURN | Cùng mạng LAN |
+| Cùng mạng / Khác mạng | Wi-Fi nhà + `.local` mDNS + tùy chọn **relay E2EE** (relay Cloudflare Workers miễn phí mặc định hoặc tự host; xem [docs/remote-access-design.md](docs/remote-access-design.md)) | Cùng mạng LAN | Cùng mạng LAN + khác mạng qua phòng signaling/TURN | Cùng mạng LAN |
 | QR khách gửi file | Có (mặc định 10 phút, cách ly quyền, vùng chờ duyệt) | Không có link khách cách ly riêng | Có (link phòng trình duyệt) | Không (cần ghép đôi) |
 | Hộp thư PC thông minh | Có (6 nhóm file, thư mục con tùy chọn, HEIC→JPG, báo trùng & kiểm tra nguyên vẹn, cảnh báo file chương trình, thẻ chữ/link) | Thư mục nhận / lưu nhanh | Lưu tải xuống trình duyệt | Thư mục nhận, clipboard, link |
 | Điều khiển PC từ xa | Có (chỉ LAN, mặc định TẮT; không mở qua relay; code Windows chưa test máy thật) | Không | Không | Có (plugin native) |
@@ -151,7 +153,7 @@ pnpm start
 ## Tường lửa Windows & App `.exe`
 
 - **Windows Firewall:** chỉ mở cổng TCP `8765` cho mạng *Private* (Wi-Fi nhà) — chạy [`scripts/allow-firewall.ps1`](scripts/allow-firewall.ps1) bằng PowerShell quyền Administrator, hoặc bấm Cho phép khi Windows hỏi lần đầu.
-- **App Windows (`.exe`):** bản **v1.3.0** (23/12/2026) đã phát hành tại [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.3.0) gồm `AirBridge.Setup.1.3.0.exe` (~92,3 MB) và `AirBridge-Portable-1.3.0.exe` (~84,5 MB). Bản **v1.4.0** đang phát triển, chưa gắn tag hay phát hành.
+- **App Windows (`.exe`):** bản **v1.4.0** (24/12/2026) đã phát hành tại [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0) gồm `AirBridge.Setup.1.4.0.exe` (99.161.371 byte) và `AirBridge-Portable-1.4.0.exe` (88.068.372 byte). Vòng A–H sau phát hành là commit local giữ nguyên số v1.4.0 (chưa vào bản `.exe` mới).
 
 > ⚠️ **Giới hạn nói thẳng:** Máy **Dell/Windows thật** (bản `.exe`, lệnh `shutdown.exe`, mDNS UDP 5353/Tường lửa, điều khiển chuột/phím, menu chuột phải Explorer, clipboard PowerShell), **iPhone thật** (iOS Safari `.local`, cảm ứng, Shortcuts, CA HTTPS, `docs/remote.html`) và truyền file **4G/CGNAT thật** qua VPS relay `wss://` **chưa được đo trên phần cứng thật**. Chi tiết: [CHANGELOG.md](CHANGELOG.md), [PROGRESS.md](PROGRESS.md), [docs/remote-access-design.md](docs/remote-access-design.md), [VERDICT.md](VERDICT.md), [docs/DEMO.md](docs/DEMO.md).
 
@@ -191,4 +193,4 @@ Tài liệu: [ARCHITECTURE.md](ARCHITECTURE.md) · [CHANGELOG.md](CHANGELOG.md) 
 - **Có cần jailbreak hay tài khoản đám mây không?** Không. iPhone nguyên bản, không cần cài app, không cần tài khoản đám mây.
 - **Gửi khác mạng có server miễn phí dùng luôn không?** Không. Dự án không vận hành relay công khai — bạn tự chạy `scripts/relay.mjs` hoặc `crates/airbridge-relay` trên máy chủ riêng có HTTPS/WSS (hoặc dùng VPN cá nhân như WireGuard/Tailscale).
 - **iPhone không kết nối được tới PC trong Wi-Fi nhà?** Kiểm tra cùng Wi-Fi nhà, tắt VPN, cho phép Windows Firewall cổng `8765` mạng *Private*.
-- **Đã test trên Dell Windows, iPhone và 4G thật chưa?** Chưa: hiện mới qua kiểm thử tự động trên Linux (Vitest 257/257, smoke 63/63, Rust relay `cargo test` 26/26, gồm truyền 10 MiB E2EE qua relay cục bộ và đo UI 390px Chromium headless), cần đo máy thật theo checklist [docs/DEMO.md](docs/DEMO.md).
+- **Đã test trên Dell Windows, iPhone và 4G thật chưa?** Chưa: hiện mới qua kiểm thử tự động trên Linux (Vitest 302/302, smoke 63/63, Rust relay `cargo test` 26/26, gồm truyền 10 MiB E2EE qua relay cục bộ và đo UI 390px Chromium headless), cần đo máy thật theo checklist [docs/DEMO.md](docs/DEMO.md).

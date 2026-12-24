@@ -2077,7 +2077,11 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         return reply.code(400).send({ ok: false, error: "Tên thiết bị không hợp lệ" });
       }
       const name = raw.trim();
-      if (name.length < 1 || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) {
+      const hasControlChar = [...name].some((ch) => {
+        const code = ch.charCodeAt(0);
+        return code < 0x20 || code === 0x7f;
+      });
+      if (name.length < 1 || name.length > 64 || hasControlChar) {
         return reply
           .code(400)
           .send({ ok: false, error: "Tên thiết bị phải từ 1 đến 64 ký tự, không chứa ký tự điều khiển" });

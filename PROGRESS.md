@@ -2,6 +2,18 @@
 
 Cập nhật sau mỗi hạng mục qua test. Windows/iPhone/.exe thật: **chưa đo** (chỉ đo Linux/CI).
 
+## v1.4.0 — Đã phát hành 24/12/2026 + vòng A–H sau phát hành (giữ nguyên số phiên bản)
+- [x] Phát hành GitHub Release `v1.4.0` (24/12/2026): `AirBridge.Setup.1.4.0.exe` 99.161.371 byte, `AirBridge-Portable-1.4.0.exe` 88.068.372 byte; hai nút lớn Cùng Wi-Fi / Khác mạng (4G); relay Cloudflare Workers miễn phí mặc định (560 MiB/phiên, 2 giờ, nhàn 60 giây), vẫn tự host được
+- [x] A: xem trước video/audio/PDF qua Range có xác thực (preload metadata, SVG/HTML chỉ tải xuống)
+- [x] B: chọn nhiều file tải ZIP stream STORE+CRC32 (paired/localhost, khách 403, tối đa 300)
+- [x] C: hàng đợi gửi song song tối đa 3 file (mobile+desktop), tạm dừng/hủy từng file, tổng tốc độ/ETA
+- [x] D: thẻ cài PWA (iOS/Android, nhớ ẩn, ẩn khi standalone) + manifest shortcuts + đổi tên thiết bị + lưu last-seen
+- [x] E: đo tốc độ LAN trong chẩn đoán (8 MiB/chiều, không ghi đĩa, hủy được, giới hạn lượt)
+- [x] F: tự đồng bộ clipboard opt-in mặc định tắt (băm chống vòng lặp, trần 20.000 ký tự, không tạo mục Hộp thư)
+- [x] H: Wake Lock khi truyền; tự khởi động cùng Windows mặc định tắt (Cài đặt+Tray, Linux no-op); kiểm tra bản mới trong app (chỉ mở trang release); link tải khách hết hạn (băm token, 15 phút mặc định, giới hạn lượt, thu hồi, QR, token khách/link không dùng thay nhau); Phím tắt 1 chạm (sao chép địa chỉ/URL/mã, mã không hiện chữ)
+- [x] Test Vitest 302/302 + smoke HTTP thật 63/63 + typecheck/lint (Linux)
+- [ ] Đo iPhone quét QR 4G thật, Dell/Windows thật, Wake Lock/clipboard/autostart máy thật (chưa đo)
+
 ## v0.1 Core Transfer
 - [x] Fastify+WS+multipart+static cổng 8765, PWA `/` + `/desktop` + manifest
 - [x] PIN 6 số 60s một lần, QR, token randomBytes(32) lưu băm SHA-256, tạo PIN/thu hồi chỉ localhost, revoke đóng WS 4401

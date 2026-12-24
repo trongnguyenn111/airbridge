@@ -3,13 +3,12 @@
 Định dạng theo [Keep a Changelog](https://keepachangelog.com/). Mốc nào chưa đo
 trên Windows/iPhone thật đều ghi rõ.
 
-## [1.4.0] — Chưa phát hành (Unreleased)
+## [1.4.0] — Đã phát hành 24/12/2026 (+ vòng A–H sau phát hành, giữ nguyên số phiên bản)
 
-> **Trạng thái:** Đã commit trên `master` (`770d78c`, CI xanh) nhưng **chưa gắn tag, chưa phát hành — đang chờ duyệt** (bản `.exe` đã phát hành chính thức trên GitHub Releases là **v1.3.0** ngày 23/12/2026).
-> Kiểm thử tự động chạy trên Linux (**Vitest 257/257**, **smoke HTTP thật 63/63**, **Rust relay `cargo test` 26/26**, **0 dependency mới**);
-> **Windows thật (Dell), iPhone thật (iOS Safari), Android Chrome thật, mạng 4G/CGNAT thật và VPS relay WSS thật vẫn chưa đo** — gồm phân giải mDNS `.local` trên iOS Safari, thực thi `shutdown.exe` thật trên Windows và mở `docs/remote.html` trên iOS Safari thật qua 4G (không tuyên bố quá tay).
->
-> *Credit:* Thiết kế kiến trúc & mật mã gửi file từ xa E2EE qua relay tự host được **Opus 5.5 (Arena Router)** review ($0,0265); mã nguồn vòng 2 và bản vá kiểm chứng độc lập triển khai bởi **Gemini 4 Neon XHigh**; vòng 3 (receipt/lịch sử/Android), vòng 4 (gửi thư mục từ web), vòng 5 (dán ảnh từ clipboard), vòng 6 (thẻ link/SĐT/OTP trong Hộp thư), vòng 7 (nén ảnh JPG/HEIC tùy chọn + ước tính trước gửi) vòng 8 (tìm/lọc Hộp thư theo tên không dấu/loại/ngày + xóa hàng loạt có xác nhận) vòng 9 (xuất/nhập cấu hình sao lưu không token/secret), vòng 10 (chẩn đoán kết nối LAN/mDNS/HTTPS/relay + báo cáo sao chép đã che bí mật) vòng 11 (phím tắt toàn cục Ctrl+Alt+A + kéo-thả toàn cửa sổ + thông báo nhận file xong) và vòng 12 (giao diện sáng/tối theo hệ thống + chọn tay lưu local), vòng 13 (i18n UI chính Việt/Anh/Trung + chọn ngôn ngữ lưu local) vòng 14 (hiệu năng bundle/startup đo trước/sau) và vòng 15 (kiểm chứng bảo mật auth/guest/relay/power/settings export) do **Muse Spark** viết (Gemini Neon + Claude Antigravity hết quota), vòng 3 theo review của Opus Arena.
+> **Trạng thái:** **v1.4.0 đã phát hành ngày 24/12/2026** trên GitHub Releases kèm `AirBridge.Setup.1.4.0.exe` (**99.161.371 byte**) và `AirBridge-Portable-1.4.0.exe` (**88.068.372 byte**). Màn hình chính desktop có hai nút lớn **📶 Cùng Wi-Fi** / **🌍 Khác mạng / ở xa (4G)**; gửi khác mạng dùng ngay **relay Cloudflare Workers miễn phí mặc định** của dự án (`airbridge-relay.trongnguyenn180229.workers.dev`, không cần mã đăng ký, mã hóa đầu-cuối, file vào khu cách ly chờ duyệt; giới hạn gói miễn phí: phiên tối đa 560 MiB, tối đa 2 giờ, nhàn 60 giây tự đóng) và vẫn tự host relay riêng được trong Cài đặt.
+> **Vòng A–H sau phát hành** (commit local, giữ nguyên v1.4.0, chưa vào bản `.exe` mới, **0 dependency mới**): **A** xem trước video/audio/PDF qua Range có xác thực; **B** tải nhiều file dạng ZIP stream STORE+CRC32; **C** hàng đợi gửi song song tối đa 3 file + tổng tốc độ/ETA; **D** thẻ cài PWA + shortcut manifest + đổi tên thiết bị/lưu lần hoạt động cuối; **E** đo tốc độ LAN trong chẩn đoán (8 MiB/chiều, không ghi đĩa, hủy được); **F** tự đồng bộ clipboard opt-in mặc định tắt (chống vòng lặp bằng băm, trần 20.000 ký tự, không spam Hộp thư); **H** Wake Lock khi truyền, tự khởi động cùng Windows mặc định tắt (Cài đặt + Tray), kiểm tra bản mới trong app (chỉ mở trang release), link tải khách hết hạn (token lưu băm, mặc định 15 phút, giới hạn lượt, thu hồi, QR), cài Phím tắt 1 chạm.
+> Kiểm thử tự động trên Linux (**Vitest 302/302**, **smoke HTTP thật 63/63**);
+> **quét QR 4G bằng iPhone thật, cài/chạy trên Dell/Windows thật, Wake Lock/clipboard/autostart trên máy thật vẫn chưa đo** — không tuyên bố quá tay.
 
 ### Changed
 - **Đưa Gửi khác mạng / 4G lên ngay đầu màn hình chính desktop (`apps/web/src/components/DesktopApp.tsx`, `RemoteRelaySection.tsx`, `i18n.ts`)**:
