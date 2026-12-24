@@ -51,7 +51,8 @@ function hasSensitiveLinkParts(raw: string): boolean {
 }
 
 export function redactSensitiveText(text: string): string {
-  let out = text.replace(EMAIL_RE, '[email đã ẩn]');
+  let out = text.replace(/https?:\/\/[^\s<>"']+/gi, (raw) => sanitizeShareLink(raw));
+  out = out.replace(EMAIL_RE, '[email đã ẩn]');
 
   // Dùng bộ trích xuất đã kiểm chứng SĐT/OTP để tránh ẩn nhầm năm/giá tiền.
   const entities = extractSmartTextEntities(out, 100)

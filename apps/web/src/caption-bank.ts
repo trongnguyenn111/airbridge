@@ -54,6 +54,10 @@ export function summarizeCaptionBank(captions: readonly string[]): CaptionBankSu
   for (const raw of captions) {
     const caption = raw.trim();
     if (!caption) continue;
+    // Caption Bank chỉ giữ caption thật: bỏ link thuần, ghi chú hạn/ngày và
+    // ghi chú học tập ngắn đã có thẻ riêng, tránh biến mọi text thành caption.
+    if (/^https?:\/\/\S+$/i.test(caption)) continue;
+    if (/\b\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?\b/.test(caption) && !caption.includes('#')) continue;
     const key = normalizeKey(caption);
     const existing = byKey.get(key);
     if (existing) {
