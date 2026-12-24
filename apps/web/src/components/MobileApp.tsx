@@ -29,6 +29,8 @@ import { aggregateTransfer, runParallelQueue, type QueueWorkerResult } from '../
 import DiagnosticsSection from './DiagnosticsSection';
 import InstallCard from './InstallCard';
 import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
+import { useWakeLock } from './useWakeLock';
+import ShortcutSetupCard from './ShortcutSetupCard';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
 import SmartInboxSection from './SmartInboxSection';
@@ -1325,6 +1327,10 @@ export default function MobileApp() {
   }
 
   const queueAggregate = useMemo(() => aggregateTransfer(jobs), [jobs]);
+  const transferActive =
+    jobs.some((j) => j.state === 'uploading' || j.state === 'verifying') ||
+    Object.values(downloads).some((d) => d.state === 'downloading');
+  const wakeLockHeld = useWakeLock(transferActive);
   const queueStats = useMemo(() => {
     let uploading = 0; let queued = 0; let done = 0; let cancelled = 0; let error = 0;
     for (const j of jobs) {
@@ -1782,6 +1788,11 @@ export default function MobileApp() {
                     </div>
                   </div>
 
+                  {transferActive && (
+                    <p role="status" className="mt-2 text-xs text-slate-300">
+                      {wakeLockHeld ? t('wakeLock.active') : t('wakeLock.hint')}
+                    </p>
+                  )}
                   {queueAggregate.activeCount > 0 && (
                     <p role="status" className="mt-2 text-xs text-slate-300">
                       {t('queue.aggregate', {
@@ -2077,14 +2088,10 @@ export default function MobileApp() {
                       </p>
                     </div>
                   ) : null}
-                  <p>
-                    Trên Safari iPhone, trình duyệt chặn tự đọc bộ nhớ tạm ở mạng nhà. Nếu muốn chạm mặt lưng máy (Back Tap) gửi/nhận tự động, bạn có thể cài Phím tắt theo hướng dẫn trong <strong>shortcuts/README.md</strong>.
-                  </p>
-                  <p className="break-all text-xs text-slate-300">Địa chỉ máy tính hiện tại: <strong className="text-slate-100">{location.origin}</strong></p>
-                  <button type="button" className="btn-soft w-full text-sm" onClick={() => void copyText(auth.token ?? '')}>
-                    📋 Sao chép mã ghép nối cho Phím tắt
-                  </button>
-                  <p className="text-xs text-slate-400">Giữ bí mật mã ghép nối này — không gửi cho người lạ.</p>
+                  <ShortcutSetupCard
+                    serverUrl={status?.localUrl ?? status?.lanUrl ?? location.origin}
+                    onCopyText={copyText}
+                  />
                   <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
                 </div>
               </details>

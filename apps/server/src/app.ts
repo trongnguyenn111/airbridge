@@ -46,6 +46,7 @@ import {
   validatePasteImageMeta,
 } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
+import { DownloadLinkStore } from "./download-links.js";
 import { buildDiagnostics } from "./diagnostics.js";
 import {
   GUEST_MAX_TEXT_CHARS,
@@ -264,6 +265,7 @@ export function normalizedPathname(rawUrl: string): string {
 export function isProtectedPathname(pathname: string): boolean {
   return (
     pathname.startsWith("/api/") ||
+    pathname.startsWith("/d/") ||
     pathname === "/ws" ||
     // Percent-encoding hỏng không giải mã được: router gần như chắc chắn 404,
     // nhưng vẫn áp kiểm tra thay vì để lọt qua hook.
@@ -429,6 +431,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const settingsFile = path.join(options.dataDir, "settings.json");
   const inboxFile = path.join(options.dataDir, "inbox.json");
   const guestSessionsFile = path.join(options.dataDir, "guest-sessions.json");
+  const downloadLinksFile = path.join(options.dataDir, "download-links.json");
   const guestPendingFile = path.join(options.dataDir, "guest-pending.json");
   const remoteRelayAuthFile = path.join(options.dataDir, "remote-relay-auth.json");
   const guestQuarantineDir = path.join(options.dataDir, "guest-quarantine");
@@ -627,6 +630,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   }
   const clipboard = new ClipboardHistory(await readJson(clipboardFile, []));
   const inbox = new InboxStore(await readJson(inboxFile, []));
+  const downloadLinks = new DownloadLinkStore(await readJson(downloadLinksFile, []));
   const remoteRateLimiter = new RemoteRateLimiter(options.remoteRateLimit);
   const remoteAudit = new RemoteAuditLog();
   let pairing: { pin: string; expiresAt: number; attempts: number } | null = null;
@@ -641,6 +645,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const saveSettings = (): Promise<void> => writeJsonAtomic(settingsFile, settings);
   const saveClipboard = (): Promise<void> => writeJsonAtomic(clipboardFile, clipboard.list());
   const saveInbox = (): Promise<void> => writeJsonAtomic(inboxFile, inbox.list());
+  const saveDownloadLinks = (): Promise<void> =>
+    writeJsonAtomic(downloadLinksFile, downloadLinks.listStored());
   const saveGuestSessions = (): Promise<void> =>
     writeJsonAtomic(guestSessionsFile, guestSessions.listStored());
   const saveGuestPending = (): Promise<void> =>
@@ -3361,6 +3367,109 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       if (!resolved) {
         return reply.code(404).send({ ok: false, error: "Không thấy file" });
       }
+      return serveValidatedFile(req, reply, resolved.filePath, resolved.baseName);
+    },
+  });
+
+  // ---- Link tải cho khách hết hạn (Round H3): chỉ chủ PC (localhost) tạo/
+  // thu hồi; khách cầm link tải đúng 1 file, không ghép đôi, không quyền khác.
+  app.post<{ Body: { inboxId?: unknown; ttlMinutes?: unknown; maxDownloads?: unknown } }>(
+    "/api/download-links",
+    async (req, reply) => {
+      if (!isLocalhost(req) || req.headers.authorization) {
+        return reply
+          .code(403)
+          .send({ ok: false, error: "Chỉ chủ máy tính mới tạo được link tải cho khách" });
+      }
+      const inboxId = typeof req.body?.inboxId === "string" ? req.body.inboxId : "";
+      const item = inbox.get(inboxId);
+      if (!item) return reply.code(404).send({ ok: false, error: "Không thấy mục trong hộp thư" });
+      const relPath = item.kind === "file" ? item.relativePath : item.savedFilePath;
+      if (!relPath) {
+        return reply.code(400).send({ ok: false, error: "Mục này không có file để tạo link tải" });
+      }
+      const resolved = await resolveSafeRelativeFile(downloadDir, relPath);
+      if (!resolved) return reply.code(404).send({ ok: false, error: "Không thấy file" });
+      const { link, token } = downloadLinks.create({
+        inboxId: item.id,
+        fileName: resolved.baseName,
+        ttlMinutes: req.body?.ttlMinutes,
+        maxDownloads: req.body?.maxDownloads,
+      });
+      await saveDownloadLinks();
+      const lan = `http://${lanIp()}:${port}`;
+      return {
+        ok: true,
+        data: {
+          id: link.id,
+          inboxId: link.inboxId,
+          fileName: link.fileName,
+          expiresAt: link.expiresAt,
+          maxDownloads: link.maxDownloads,
+          downloadsLeft: link.maxDownloads,
+          url: `${lan}/d/${token}`,
+          path: `/d/${token}`,
+        },
+      };
+    },
+  );
+
+  app.get("/api/download-links", async (req, reply) => {
+    if (!isLocalhost(req) || req.headers.authorization) {
+      return reply
+        .code(403)
+        .send({ ok: false, error: "Chỉ chủ máy tính mới xem được link tải cho khách" });
+    }
+    return { ok: true, data: { links: downloadLinks.listPublic() } };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/download-links/:id", async (req, reply) => {
+    if (!isLocalhost(req) || req.headers.authorization) {
+      return reply
+        .code(403)
+        .send({ ok: false, error: "Chỉ chủ máy tính mới thu hồi được link tải" });
+    }
+    if (!downloadLinks.revoke(req.params.id)) {
+      return reply.code(404).send({ ok: false, error: "Không thấy link tải đang hoạt động" });
+    }
+    await saveDownloadLinks();
+    return { ok: true, data: { revoked: req.params.id } };
+  });
+
+  const downloadLinkHits = new Map<string, number[]>();
+  app.route<{ Params: { token: string } }>({
+    method: ["GET", "HEAD"],
+    url: "/d/:token",
+    handler: async (req, reply) => {
+      const now = Date.now();
+      const hits = (downloadLinkHits.get(req.ip) ?? []).filter((t) => now - t < 60_000);
+      if (hits.length >= 60) {
+        return reply.code(429).send({ ok: false, error: "Quá nhiều yêu cầu, chờ một phút" });
+      }
+      hits.push(now);
+      downloadLinkHits.set(req.ip, hits);
+      const link = downloadLinks.resolve(req.params.token);
+      if (!link) {
+        return reply
+          .code(404)
+          .send({ ok: false, error: "Link tải không còn hiệu lực (hết hạn, hết lượt hoặc đã thu hồi)" });
+      }
+      const item = inbox.get(link.inboxId);
+      const relPath = item ? (item.kind === "file" ? item.relativePath : item.savedFilePath) : undefined;
+      if (!item || !relPath) {
+        return reply.code(404).send({ ok: false, error: "File không còn trong hộp thư" });
+      }
+      const resolved = await resolveSafeRelativeFile(downloadDir, relPath);
+      if (!resolved) return reply.code(404).send({ ok: false, error: "Không thấy file" });
+      // Đếm lượt cho GET bắt đầu tải (không đếm HEAD và Range nối tiếp từ giữa file).
+      const range = req.headers.range;
+      const isResumeRange = typeof range === "string" && /^bytes=[1-9]\d*-/.test(range.trim());
+      if (req.method === "GET" && !isResumeRange) {
+        downloadLinks.consume(link);
+        await saveDownloadLinks();
+      }
+      reply.header("cache-control", "private, no-store");
+      reply.header("x-robots-tag", "noindex");
       return serveValidatedFile(req, reply, resolved.filePath, resolved.baseName);
     },
   });

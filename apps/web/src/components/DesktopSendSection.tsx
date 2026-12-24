@@ -8,6 +8,7 @@ import {
 } from '../api';
 import { useToast } from './Toasts';
 import { runParallelQueue } from '../upload-queue';
+import { useWakeLock } from './useWakeLock';
 
 interface DesktopSendSectionProps {
   devices: Device[];
@@ -49,6 +50,7 @@ export default function DesktopSendSection({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const seqRef = useRef(0);
 
+  useWakeLock(jobs.some((j) => j.state === 'sending'));
   const effectiveTargetId =
     devices.length === 1
       ? (devices[0]?.id ?? devices[0]?.deviceId ?? '')

@@ -170,6 +170,29 @@ export interface InboxBulkDeleteResult {
   total: number;
 }
 
+export interface CreatedDownloadLink {
+  id: string;
+  inboxId: string;
+  fileName: string;
+  expiresAt: string;
+  maxDownloads: number;
+  downloadsLeft: number;
+  url: string;
+  path: string;
+}
+export interface PublicDownloadLink {
+  id: string;
+  inboxId: string;
+  fileName: string;
+  createdAt: string;
+  expiresAt: string;
+  maxDownloads: number;
+  downloadsUsed: number;
+  downloadsLeft: number;
+  revoked: boolean;
+  expired: boolean;
+}
+
 export interface Status {
   paired: boolean;
   deviceId?: string;
@@ -230,6 +253,7 @@ export interface AirBridgeSettings {
   remoteRelaySenderUrl: string;
   desktopNotifications: boolean;
   globalShortcutEnabled: boolean;
+  desktopAutostart: boolean;
 }
 
 export type RemoteRelaySessionState =
@@ -611,6 +635,15 @@ export const api = {
   },
   revokeDevice: (id: string) =>
     request<unknown>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createDownloadLink: (inboxId: string, ttlMinutes: number, maxDownloads: number) =>
+    request<CreatedDownloadLink>('/api/download-links', {
+      method: 'POST',
+      body: JSON.stringify({ inboxId, ttlMinutes, maxDownloads }),
+    }),
+  downloadLinks: async (): Promise<PublicDownloadLink[]> =>
+    (await request<{ links: PublicDownloadLink[] }>('/api/download-links')).links ?? [],
+  revokeDownloadLink: (id: string) =>
+    request<unknown>(`/api/download-links/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   renameDevice: (id: string, name: string) =>
     request<Device>(`/api/devices/${encodeURIComponent(id)}`, {
       method: 'PATCH',

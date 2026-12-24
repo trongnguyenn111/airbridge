@@ -97,6 +97,7 @@ export const DEFAULT_SETTINGS: AirBridgeSettings = {
   remoteRelaySenderUrl: DEFAULT_REMOTE_SENDER_URL,
   desktopNotifications: true, // mặc định BẬT: báo khi nhận file xong, tắt được trong Cài đặt/Tray
   globalShortcutEnabled: true, // mặc định BẬT: Ctrl+Alt+A mở cửa sổ kéo-thả (Electron), tắt được nếu trùng phím app khác
+  desktopAutostart: false, // mặc định TẮT: không tự chạy cùng Windows khi chưa được chủ máy bật
 };
 
 const BOOLEAN_KEYS: readonly (
@@ -114,6 +115,7 @@ const BOOLEAN_KEYS: readonly (
   | "remoteRelayEnabled"
   | "desktopNotifications"
   | "globalShortcutEnabled"
+  | "desktopAutostart"
 )[] = [
   "heicConvert",
   "heicKeepOriginal",
@@ -129,6 +131,7 @@ const BOOLEAN_KEYS: readonly (
   "remoteRelayEnabled",
   "desktopNotifications",
   "globalShortcutEnabled",
+  "desktopAutostart",
 ];
 
 type NumericSettingKey =
@@ -291,6 +294,7 @@ export const EXPORTABLE_SETTING_KEYS: readonly (keyof AirBridgeSettings)[] = [
   "remoteRelaySenderUrl",
   "desktopNotifications",
   "globalShortcutEnabled",
+  "desktopAutostart",
 ];
 
 /**
@@ -304,6 +308,7 @@ export const IMPORT_FORCED_OFF_KEYS: readonly (keyof AirBridgeSettings)[] = [
   "inboxAutoOpenFiles",
   "guestAutoAccept",
   "remoteRelayEnabled",
+  "desktopAutostart",
 ];
 
 /** Dựng file sao lưu từ cài đặt hiện tại (sao chép từng trường allowlist). */

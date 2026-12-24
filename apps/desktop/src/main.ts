@@ -49,6 +49,8 @@ let contextMenuEnabled = false;
 // Đồng bộ từ /api/settings (mặc định BẬT cả hai, khớp DEFAULT_SETTINGS phía server).
 let notificationsEnabled = true;
 let shortcutEnabled = true;
+// Tự khởi động cùng Windows: mặc định TẮT, chỉ bật khi chủ máy bật trong Cài đặt/Tray.
+let autostartEnabled = false;
 let shortcutRegistered = false;
 let shortcutFailedThisSession = false;
 let desktopWs: WebSocket | null = null;
@@ -397,6 +399,18 @@ function syncGlobalShortcut(paths: RuntimePaths): void {
 interface DesktopSettingsPatch {
   desktopNotifications?: boolean;
   globalShortcutEnabled?: boolean;
+  desktopAutostart?: boolean;
+}
+
+/** Áp tự khởi động vào hệ điều hành (Windows/macOS); Linux là no-op trung thực. */
+function applyAutostart(enabled: boolean): void {
+  autostartEnabled = enabled;
+  if (process.platform !== "win32" && process.platform !== "darwin") return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled, openAsHidden: true });
+  } catch {
+    // Không ghi được login item (quyền/policy): giữ cờ hiển thị, không sập app.
+  }
 }
 
 /** Áp cài đặt desktop từ server/Tray: cập nhật cờ, đồng bộ phím tắt, vẽ lại menu. */
@@ -417,15 +431,23 @@ function applyDesktopSettings(patch: DesktopSettingsPatch, paths: RuntimePaths):
     }
     shortcutEnabled = patch.globalShortcutEnabled;
   }
+  if (typeof patch.desktopAutostart === "boolean") {
+    applyAutostart(patch.desktopAutostart);
+  }
   syncGlobalShortcut(paths);
   refreshMenu(paths);
 }
 
 async function toggleDesktopSetting(
-  key: "desktopNotifications" | "globalShortcutEnabled",
+  key: "desktopNotifications" | "globalShortcutEnabled" | "desktopAutostart",
   paths: RuntimePaths,
 ): Promise<void> {
-  const next = key === "desktopNotifications" ? !notificationsEnabled : !shortcutEnabled;
+  const next =
+    key === "desktopNotifications"
+      ? !notificationsEnabled
+      : key === "desktopAutostart"
+        ? !autostartEnabled
+        : !shortcutEnabled;
   let ok = false;
   try {
     const res = await fetch(`http://127.0.0.1:${PORT}/api/settings`, {
@@ -648,6 +670,72 @@ async function toggleWindowsContextMenu(paths: RuntimePaths): Promise<void> {
   refreshMenu(paths);
 }
 
+const RELEASES_API_URL =
+  "https://api.github.com/repos/trongnguyenn111/airbridge/releases/latest";
+const RELEASES_PAGE_URL = "https://github.com/trongnguyenn111/airbridge/releases";
+
+/** So phiên bản x.y.z; >0 khi a mới hơn b. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.replace(/^v/, "").split(".").map((n) => Number(n) || 0);
+  const pb = b.replace(/^v/, "").split(".").map((n) => Number(n) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+/**
+ * Kiểm tra bản mới khi người dùng bấm: gọi GitHub Releases API, chỉ thông báo
+ * và mở trang release nếu họ đồng ý — không tự tải/cài đặt. Lỗi mạng nói thẳng.
+ */
+async function checkForUpdate(): Promise<void> {
+  const current = app.getVersion();
+  let latest = "";
+  let releaseUrl = RELEASES_PAGE_URL;
+  try {
+    const res = await fetch(RELEASES_API_URL, {
+      headers: { accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    const body = (await res.json()) as { tag_name?: unknown; html_url?: unknown };
+    if (typeof body.tag_name !== "string") throw new Error("bad payload");
+    latest = body.tag_name.replace(/^v/, "");
+    if (
+      typeof body.html_url === "string" &&
+      body.html_url.startsWith("https://github.com/trongnguyenn111/airbridge/releases")
+    ) {
+      releaseUrl = body.html_url;
+    }
+  } catch {
+    void dialog.showMessageBox({
+      type: "warning",
+      title: "AirBridge — Kiểm tra bản mới",
+      message: `Chưa kiểm tra được bản mới (mạng/GitHub không phản hồi). Bạn đang dùng v${current}.`,
+      buttons: ["Đóng"],
+    });
+    return;
+  }
+  if (compareVersions(latest, current) > 0) {
+    const choice = await dialog.showMessageBox({
+      type: "info",
+      title: "AirBridge — Có bản mới",
+      message: `Đã có AirBridge v${latest} (bạn đang dùng v${current}). Mở trang tải về? AirBridge không tự cài đặt.`,
+      buttons: ["Mở trang release", "Để sau"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (choice.response === 0) void shell.openExternal(releaseUrl);
+  } else {
+    void dialog.showMessageBox({
+      type: "info",
+      title: "AirBridge — Kiểm tra bản mới",
+      message: `Bạn đang dùng bản mới nhất (v${current}).`,
+      buttons: ["Đóng"],
+    });
+  }
+}
+
 function refreshMenu(paths: RuntimePaths): void {
   if (!tray) return;
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -687,6 +775,17 @@ function refreshMenu(paths: RuntimePaths): void {
       type: "checkbox",
       checked: shortcutEnabled,
       click: () => void toggleDesktopSetting("globalShortcutEnabled", paths),
+    },
+    {
+      label: "🚀 Tự khởi động cùng Windows",
+      type: "checkbox",
+      checked: autostartEnabled,
+      enabled: process.platform === "win32" || process.platform === "darwin",
+      click: () => void toggleDesktopSetting("desktopAutostart", paths),
+    },
+    {
+      label: "🔄 Kiểm tra bản mới trên GitHub…",
+      click: () => void checkForUpdate(),
     },
   );
   if (shortcutEnabled && shortcutFailedThisSession) {

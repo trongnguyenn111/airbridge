@@ -9,12 +9,26 @@ gửi ảnh/file từ **Share Sheet** (bảng chia sẻ), chạm mặt lưng (**
 > **Chưa đo trên iPhone thật** — các bước dưới đây viết theo API thật của server và
 > action chuẩn của iOS Shortcuts, cần kiểm chứng trên máy thật.
 
+## Cách nhanh nhất (1 chạm sao chép trong app)
+
+1. Trên iPhone đã ghép đôi, mở AirBridge → tab **Chép/Dán** → **Cài đặt nâng cao**
+   → thẻ **Phím tắt iPhone (Share Sheet 1 chạm)**.
+2. Bấm **Sao chép địa chỉ máy chủ** và **Sao chép mã ghép nối** ngay trong thẻ
+   (mã không hiện dạng chữ trên màn hình, chỉ vào clipboard khi bạn bấm).
+3. Bấm sao chép từng **URL** cần dùng (gửi file / clipboard / mở link / chụp gửi)
+   rồi dán thẳng vào action **Lấy nội dung của URL** — khỏi tự gõ IP và đường dẫn.
+4. Header `Authorization` = `Bearer ` + mã ghép nối vừa sao chép.
+
+> Đừng chia sẻ phím tắt đã chứa mã ghép nối: ai có mã đều gửi được file/chữ
+> lên PC của bạn. Lộ mã thì thu hồi thiết bị đó trên PC rồi ghép đôi lại.
+
 ## 0. Chuẩn bị
 
 1. PC chạy AirBridge, iPhone **cùng mạng Wi-Fi** (tránh Wi-Fi khách/guest).
 2. Ghép đôi iPhone bằng QR/PIN trên trang `/desktop` của PC.
-3. Trong PWA AirBridge trên iPhone → tab **Clipboard** → mục **iOS Shortcuts Setup**
-   → bấm **Copy Device Token cho Shortcuts**. Token là của riêng thiết bị này, đừng chia sẻ.
+3. Trong PWA AirBridge trên iPhone → tab **Chép/Dán** → **Cài đặt nâng cao**
+   → thẻ **Phím tắt iPhone** → bấm **Sao chép mã ghép nối cho Phím tắt**.
+   Mã là của riêng thiết bị này, đừng chia sẻ.
 4. Ghi lại **địa chỉ server**, ví dụ `http://192.168.1.10:8765`
    (`192.168.1.10` chỉ là ví dụ — địa chỉ LAN thật hiện ở mục **iOS Shortcuts
    Setup** trên trang `/desktop` của PC, hoặc chạy `ipconfig` trên Windows,

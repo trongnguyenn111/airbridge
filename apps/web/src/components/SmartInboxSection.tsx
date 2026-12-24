@@ -27,6 +27,7 @@ import {
   type SmartTextEntity,
 } from '../smart-text';
 import { formatEta, formatSpeed } from '../transfer';
+import DownloadLinkPanel from './DownloadLinkPanel';
 
 export interface InboxDownloadState {
   loaded: number;
@@ -281,6 +282,7 @@ export default function SmartInboxSection({
   const [quickText, setQuickText] = useState('');
   const [sendingText, setSendingText] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [downloadLinkItemId, setDownloadLinkItemId] = useState<string | null>(null);
   const [confirmDangerousFolderId, setConfirmDangerousFolderId] = useState<string | null>(null);
   // Lọc ngày/đuôi + chọn xóa hàng loạt (r8)
   const [dateFrom, setDateFrom] = useState('');
@@ -1137,6 +1139,17 @@ export default function SmartInboxSection({
                   </button>
                 )}
 
+                {mode === 'desktop' && item.kind === 'file' && item.relativePath && !item.quarantined && (
+                  <button
+                    type="button"
+                    aria-expanded={downloadLinkItemId === item.id}
+                    onClick={() => setDownloadLinkItemId(downloadLinkItemId === item.id ? null : item.id)}
+                    className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+                  >
+                    {t('dlLink.button')}
+                  </button>
+                )}
+
                 {canOpenFolderOnPc && item.dangerous && (
                   askingDangerousFolder ? (
                     <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/12 p-2.5">
@@ -1176,6 +1189,10 @@ export default function SmartInboxSection({
                   )
                 )}
               </div>
+
+              {mode === 'desktop' && downloadLinkItemId === item.id && item.kind === 'file' && (
+                <DownloadLinkPanel inboxId={item.id} onCopyText={onCopyText} />
+              )}
 
               {fileRef && fileRef.size > LARGE_BLOB_WARN_BYTES && !isDownloading && mode === 'mobile' && (
                 <p className="mt-2 text-xs text-amber-200">

@@ -336,6 +336,8 @@ export interface AirBridgeSettings {
   desktopNotifications: boolean;
   /** Phím tắt toàn cục Ctrl+Alt+A mở cửa sổ kéo-thả gửi nhanh trong app Electron (mặc định BẬT). */
   globalShortcutEnabled: boolean;
+  /** Tự khởi động cùng Windows trong app Electron (mặc định TẮT, chủ máy tự bật). */
+  desktopAutostart: boolean;
 }
 
 /** Định danh file sao lưu cấu hình xuất từ Cài đặt (không bao giờ chứa token/secret). */

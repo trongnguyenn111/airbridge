@@ -25,6 +25,7 @@ import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } fr
 import DesktopSendSection from './DesktopSendSection';
 import DiagnosticsSection from './DiagnosticsSection';
 import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
+import { evaluateRelease, RELEASES_API_URL, type UpdateCheckResult } from '../update-check';
 import FilePreviewModal from './FilePreviewModal';
 import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection, {
@@ -94,6 +95,9 @@ export default function DesktopApp() {
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
   const clipboardAutoSync = useClipboardAutoSync(clipItems[0]?.text);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateError, setUpdateError] = useState('');
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState('');
@@ -602,6 +606,26 @@ export default function DesktopApp() {
         'Trình duyệt đang chặn thông báo của trang này nên tab trình duyệt sẽ không báo; app AirBridge (Electron) vẫn hiện thông báo như thường.',
         'info',
       );
+    }
+  }
+
+  async function handleCheckForUpdate() {
+    setUpdateChecking(true);
+    setUpdateError('');
+    setUpdateResult(null);
+    try {
+      const res = await fetch(RELEASES_API_URL, {
+        headers: { accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const result = evaluateRelease(settingsInfo?.version ?? '1.4.0', await res.json());
+      if (!result) throw new Error('bad payload');
+      setUpdateResult(result);
+    } catch {
+      setUpdateError(t('update.error'));
+    } finally {
+      setUpdateChecking(false);
     }
   }
 
@@ -2053,6 +2077,43 @@ export default function DesktopApp() {
                     checked={settingsInfo.settings.globalShortcutEnabled}
                     onChange={(e) => void patchSettings({ globalShortcutEnabled: e.target.checked }, e.target.checked ? 'Đã bật phím tắt Ctrl+Alt+A' : 'Đã tắt phím tắt Ctrl+Alt+A')} />
                 </label>
+                <label className="flex min-h-[56px] items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-100">{t('autostart.title')}</span>
+                    <span className="block text-xs text-slate-300">{t('autostart.hint')}</span>
+                  </span>
+                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-sky-500"
+                    checked={settingsInfo.settings.desktopAutostart}
+                    onChange={(e) => void patchSettings({ desktopAutostart: e.target.checked }, e.target.checked ? 'Đã bật tự khởi động cùng Windows' : 'Đã tắt tự khởi động cùng Windows')} />
+                </label>
+
+                <div className="rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-3">
+                  <span className="block text-sm font-semibold text-slate-100">{t('update.title')}</span>
+                  <span className="mt-0.5 block text-xs text-slate-300">{t('update.hint')}</span>
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                    <button type="button" className="btn-soft min-h-[44px] text-sm" disabled={updateChecking}
+                      onClick={() => void handleCheckForUpdate()}>
+                      {updateChecking ? t('update.checking') : t('update.title')}
+                    </button>
+                    {updateResult && !updateResult.hasUpdate && (
+                      <span role="status" className="text-sm text-slate-200">
+                        {t('update.latest', { version: updateResult.current })}
+                      </span>
+                    )}
+                    {updateResult?.hasUpdate && (
+                      <>
+                        <span role="status" className="text-sm font-semibold text-slate-50">
+                          {t('update.available', { latest: updateResult.latest, current: updateResult.current })}
+                        </span>
+                        <a href={updateResult.releaseUrl} target="_blank" rel="noreferrer"
+                          className="btn-primary inline-flex min-h-[44px] items-center text-sm">
+                          {t('update.openRelease')}
+                        </a>
+                      </>
+                    )}
+                    {updateError && <span role="alert" className="text-sm text-amber-100">{updateError}</span>}
+                  </div>
+                </div>
               </div>
 
               {/* Sao lưu cấu hình: xuất/nhập JSON không chứa token/secret */}
