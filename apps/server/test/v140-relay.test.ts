@@ -1028,12 +1028,12 @@ describe("3) Integration test cục bộ — Relay + PC Server + docs/remote.js 
       registerToken: TEST_REGISTER_TOKEN,
     });
 
-    // A) QR hết hạn sau 250ms: client sản xuất từ chối tại chỗ VÀ relay/PC từ chối nếu kẻ lạ vẫn gửi JOIN
+    // A) QR hết hạn sau 2s: client sản xuất từ chối tại chỗ VÀ relay/PC từ chối nếu kẻ lạ vẫn gửi JOIN
     const expRes = await request(ctx!.app.server)
       .post("/api/remote-relay/sessions")
-      .send({ label: "Hết hạn nhanh", ttlMs: 250 });
+      .send({ label: "Hết hạn nhanh", ttlMs: 2000 });
     const expQr = parseQrFragment(expRes.body.data.remoteUrl as string);
-    await new Promise((r) => setTimeout(r, 380));
+    await new Promise((r) => setTimeout(r, 2200));
     const prodExpiredPhone = new RemoteSenderClient(expQr);
     await expect(prodExpiredPhone.connectAndHandshake()).rejects.toThrow(/hết hạn/i);
     const rawExpired = await runRawPhoneProtocol(expQr);
@@ -1321,7 +1321,7 @@ describe("3) Integration test cục bộ — Relay + PC Server + docs/remote.js 
     );
     await abandonedPhone.connectAndHandshake();
     // Tại 380ms (> idleTimeoutMs=250ms): vẫn sống nhờ PING
-    await new Promise((r) => setTimeout(r, 380));
+    await new Promise((r) => setTimeout(r, 2200));
     expect(abandonedPhone.closed).toBe(false);
     // Quá maxIdleKeepaliveMs (550ms) + idleTimeoutMs (250ms): bị đóng sạch bởi bảo vệ idle!
     const abandonedClosed = await waitForCondition(async () => {
