@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   formatBytes,
   formatTime,
+  isDefaultRemoteRelayUrl,
   type GuestPendingItem,
   type RemoteRelaySessionCreated,
   type RemoteRelaySessionInfo,
@@ -28,7 +29,14 @@ export interface RemoteRelayActionResult {
 }
 
 export function isRemoteRelayConfigured(status: RemoteRelayStatus | null | undefined): boolean {
-  return Boolean(status && status.relayUrl.trim().length > 0 && status.hasRegisterToken);
+  if (!status) return false;
+  const url = status.relayUrl.trim();
+  if (url.length === 0) return false;
+  return (
+    status.hasRegisterToken ||
+    status.requiresRegisterToken === false ||
+    isDefaultRemoteRelayUrl(url)
+  );
 }
 
 export function isRemoteRelaySessionValid(
@@ -131,6 +139,7 @@ export default function RemoteRelaySection({
 
   const activeSession = status?.activeSession ?? null;
   const isConfigured = isRemoteRelayConfigured(status);
+  const isEnteredDefaultRelay = isDefaultRemoteRelayUrl(relayUrl);
   const isSessionValid = isRemoteRelaySessionValid(activeSession, now);
   const isSessionExpired = Boolean(
     activeSession &&
@@ -252,7 +261,8 @@ export default function RemoteRelaySection({
   async function handleSaveSetup() {
     const trimmedUrl = relayUrl.trim();
     const trimmedToken = registerToken.trim();
-    if (!trimmedUrl || (!trimmedToken && !status?.hasRegisterToken)) {
+    const needsToken = !isDefaultRemoteRelayUrl(trimmedUrl);
+    if (!trimmedUrl || (needsToken && !trimmedToken && !status?.hasRegisterToken)) {
       onSetError(t('remote.missingSetupFields'));
       return;
     }
@@ -273,7 +283,10 @@ export default function RemoteRelaySection({
   async function handleSaveAdvanced() {
     const trimmedUrl = relayUrl.trim();
     const trimmedToken = registerToken.trim();
-    const willBeComplete = Boolean(trimmedUrl && (trimmedToken || status?.hasRegisterToken));
+    const willBeComplete = Boolean(
+      trimmedUrl &&
+        (trimmedToken || status?.hasRegisterToken || isDefaultRemoteRelayUrl(trimmedUrl)),
+    );
     const payload: RemoteRelayConfigPayload = {
       relayUrl: trimmedUrl,
       senderUrl: senderUrl.trim(),
@@ -559,7 +572,9 @@ export default function RemoteRelaySection({
                   placeholder={
                     status.hasRegisterToken
                       ? '•••••••• (đã lưu — nhập mới để thay)'
-                      : 'Tối thiểu 16 ký tự từ máy chủ relay'
+                      : isEnteredDefaultRelay
+                        ? 'Relay mặc định của dự án — không cần mã'
+                        : 'Tối thiểu 16 ký tự từ máy chủ relay'
                   }
                   value={registerToken}
                   onChange={(e) => setRegisterToken(e.target.value)}
@@ -794,7 +809,13 @@ export default function RemoteRelaySection({
                     <input
                       type="password"
                       className="field min-w-0 flex-1 text-sm"
-                      placeholder="•••••••• (đã lưu — nhập mới để thay)"
+                      placeholder={
+                        status.hasRegisterToken
+                          ? '•••••••• (đã lưu — nhập mới để thay)'
+                          : isEnteredDefaultRelay
+                            ? 'Relay mặc định của dự án — không cần mã'
+                            : 'Tối thiểu 16 ký tự từ máy chủ relay'
+                      }
                       value={registerToken}
                       onChange={(e) => setRegisterToken(e.target.value)}
                     />

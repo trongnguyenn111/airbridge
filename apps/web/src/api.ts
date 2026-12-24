@@ -290,9 +290,32 @@ export interface RemoteRelayStatus {
   relayUrl: string;
   senderUrl: string;
   hasRegisterToken: boolean;
+  requiresRegisterToken: boolean;
   activeSession: RemoteRelaySessionInfo | null;
   recentSessions: RemoteRelaySessionInfo[];
   limits: RemoteRelayLimits;
+}
+
+/** Khớp DEFAULT_REMOTE_RELAY_URL trong @airbridge/shared (web không phụ thuộc package shared). */
+export const DEFAULT_REMOTE_RELAY_URL =
+  'wss://airbridge-relay.trongnguyen180229.workers.dev/ws';
+
+const DEFAULT_REMOTE_RELAY_PARSED = new URL(DEFAULT_REMOTE_RELAY_URL);
+
+/** Khớp isDefaultRemoteRelayUrl trong @airbridge/shared (web không phụ thuộc package shared). */
+export function isDefaultRemoteRelayUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'wss:') return false;
+    if (parsed.hostname !== DEFAULT_REMOTE_RELAY_PARSED.hostname) return false;
+    if (parsed.port !== DEFAULT_REMOTE_RELAY_PARSED.port) return false;
+    if (parsed.username || parsed.password) return false;
+    return parsed.pathname === '/ws' || parsed.pathname === '/ws/';
+  } catch {
+    return false;
+  }
 }
 
 export interface GuestLimits {

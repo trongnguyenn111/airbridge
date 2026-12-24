@@ -417,6 +417,7 @@ export interface RemoteRelayStatus {
   relayUrl: string;
   senderUrl: string;
   hasRegisterToken: boolean;
+  requiresRegisterToken: boolean;
   activeSession: RemoteRelaySessionInfo | null;
   recentSessions: RemoteRelaySessionInfo[];
   limits: RemoteRelayLimits;
@@ -429,6 +430,45 @@ export const DEFAULT_REMOTE_SENDER_URL =
 // chỉ chuyển ciphertext E2EE). Người dùng đổi được trong Cài đặt → Khác mạng.
 export const DEFAULT_REMOTE_RELAY_URL =
   "wss://airbridge-relay.trongnguyen180229.workers.dev/ws";
+
+interface ParsedUrlLike {
+  readonly protocol: string;
+  readonly hostname: string;
+  readonly port: string;
+  readonly username: string;
+  readonly password: string;
+  readonly pathname: string;
+}
+
+function parseUrl(input: string): ParsedUrlLike {
+  const UrlCtor = (globalThis as unknown as { URL: new (url: string) => ParsedUrlLike }).URL;
+  return new UrlCtor(input);
+}
+
+const DEFAULT_REMOTE_RELAY_PARSED = parseUrl(DEFAULT_REMOTE_RELAY_URL);
+
+/** Kiểm tra URL có trỏ đúng relay công khai mặc định của dự án (không dùng mã đăng ký). */
+export function isDefaultRemoteRelayUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = parseUrl(trimmed);
+    if (parsed.protocol !== "wss:") return false;
+    if (parsed.hostname !== DEFAULT_REMOTE_RELAY_PARSED.hostname) return false;
+    if (parsed.port !== DEFAULT_REMOTE_RELAY_PARSED.port) return false;
+    if (parsed.username || parsed.password) return false;
+    return parsed.pathname === "/ws" || parsed.pathname === "/ws/";
+  } catch {
+    return false;
+  }
+}
+
+/** Relay tự host bắt buộc mã đăng ký phòng (RELAY_REGISTER_TOKEN); relay mặc định công khai không cần. */
+export function remoteRelayRequiresRegisterToken(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  return !isDefaultRemoteRelayUrl(trimmed);
+}
 
 export interface GuestLimits {
   maxFileBytes: number;

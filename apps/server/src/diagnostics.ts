@@ -78,6 +78,7 @@ export interface DiagnosticsFacts {
     relayUrl: string;
     senderUrl: string;
     hasRegisterToken: boolean;
+    requiresRegisterToken: boolean;
     activeSessionState: string | null;
     lastError?: string;
   };
@@ -255,7 +256,7 @@ function relayCheck(facts: DiagnosticsFacts): DiagnosticCheck {
       hint: "Sửa địa chỉ relay thành dạng wss://ten-mien-cua-ban trong Cài đặt nâng cao trên PC.",
     };
   }
-  if (!relay.hasRegisterToken) {
+  if (relay.requiresRegisterToken && !relay.hasRegisterToken) {
     return {
       id: "relay",
       status: "error",
@@ -275,11 +276,14 @@ function relayCheck(facts: DiagnosticsFacts): DiagnosticCheck {
   const errorNote = relay.lastError
     ? ` Lỗi phiên gần nhất: ${sanitizeDiagnosticText(relay.lastError)}`
     : "";
+  const authNote = relay.requiresRegisterToken
+    ? " + mã đăng ký đã lưu"
+    : " — relay mặc định không cần mã đăng ký";
   return {
     id: "relay",
     status: "unknown",
     title,
-    detail: `Cấu hình đủ (địa chỉ ${scheme}:// + mã đăng ký đã lưu) nhưng chẩn đoán không tự kết nối ra relay nên chưa kiểm chứng relay có tới được hay không.${sessionNote}${errorNote}${senderNote}`,
+    detail: `Cấu hình đủ (địa chỉ ${scheme}://${authNote}) nhưng chẩn đoán không tự kết nối ra relay nên chưa kiểm chứng relay có tới được hay không.${sessionNote}${errorNote}${senderNote}`,
     hint: "Tạo mã QR gửi từ xa mới và thử quét bằng điện thoại dùng 4G — đó là phép thử thật duy nhất.",
   };
 }

@@ -40,6 +40,7 @@ import {
   PASTE_IMAGE_MAX_BYTES,
   isValidSha256Hex,
   pasteImageMagicMatches,
+  remoteRelayRequiresRegisterToken,
   validatePasteImageMeta,
 } from "@airbridge/shared";
 import { ClipboardHistory } from "./clipboard.js";
@@ -700,6 +701,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       relayUrl: settings.remoteRelayUrl,
       senderUrl: settings.remoteRelaySenderUrl || DEFAULT_REMOTE_SENDER_URL,
       hasRegisterToken: remoteRelayRegisterToken.length >= 16,
+      requiresRegisterToken: remoteRelayRequiresRegisterToken(settings.remoteRelayUrl),
       activeSession: remoteRelay.getActiveSession(),
       recentSessions: remoteRelay.getRecentSessions(),
       limits: remoteRelay.getLimits(),
@@ -5188,6 +5190,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           relayUrl: relayStatus.relayUrl,
           senderUrl: relayStatus.senderUrl,
           hasRegisterToken: relayStatus.hasRegisterToken,
+          requiresRegisterToken: relayStatus.requiresRegisterToken,
           activeSessionState: relayStatus.activeSession?.state ?? null,
           ...(relayStatus.recentSessions[0]?.lastError
             ? { lastError: relayStatus.recentSessions[0].lastError }
@@ -5369,7 +5372,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           error: "Chưa cấu hình địa chỉ máy chủ relay tự host (wss://...)",
         });
       }
-      if (remoteRelayRegisterToken.length < 16) {
+      const requiresToken = remoteRelayRequiresRegisterToken(checkedRelay.url);
+      if (requiresToken && remoteRelayRegisterToken.length < 16) {
         return reply.code(400).send({
           ok: false,
           error: "Chưa nhập mã đăng ký phòng (RELAY_REGISTER_TOKEN) của máy chủ relay tự host",
@@ -5391,7 +5395,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         const created = await remoteRelay.createSession({
           relayUrl: checkedRelay.url,
           senderUrl,
-          registerToken: remoteRelayRegisterToken,
+          // Không bao giờ gửi mã đăng ký tự host đã lưu sang relay công khai mặc định.
+          registerToken: requiresToken ? remoteRelayRegisterToken : "",
           ...(label ? { label } : {}),
           ...(ttlMs !== undefined ? { ttlMs } : {}),
         });
