@@ -496,6 +496,29 @@ export default function SmartInboxSection({
     }
   }
 
+  async function handleSessionDownloadZip(ids: string[]) {
+    if (!onBulkDownloadZip || ids.length === 0 || selectBusy) return;
+    setZipDownloading(true);
+    setDeleteNotice('');
+    setDeleteError('');
+    try {
+      const result = await onBulkDownloadZip(ids);
+      setDeleteNotice(
+        result.skipped > 0
+          ? t('inbox.zipDoneSkipped', {
+              name: result.filename,
+              count: result.included,
+              skipped: result.skipped,
+            })
+          : t('inbox.zipDone', { name: result.filename, count: result.included }),
+      );
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : t('inbox.zipError'));
+    } finally {
+      setZipDownloading(false);
+    }
+  }
+
   async function handleBulkDownloadZip() {
     if (!onBulkDownloadZip || selection.count === 0 || selectBusy) return;
     setConfirmBulkDelete(false);
@@ -661,6 +684,16 @@ export default function SmartInboxSection({
                         size: formatBytes(session.totalBytes),
                       })}
                     </p>
+                    {onBulkDownloadZip && (
+                      <button
+                        type="button"
+                        disabled={selectBusy}
+                        onClick={() => void handleSessionDownloadZip(session.media.map((item) => item.id))}
+                        className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs disabled:opacity-60"
+                      >
+                        {zipDownloading ? t('inbox.zipping') : t('inbox.downloadSessionZip')}
+                      </button>
+                    )}
                     {session.captions[0] && (
                       <>
                         <p className="mt-1 break-words text-slate-300">{session.captions[0]}</p>
