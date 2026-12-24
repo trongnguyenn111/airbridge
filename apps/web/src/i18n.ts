@@ -757,6 +757,25 @@ const RAW = {
     '仅导出按日期/科目/类型的新名称计划；AirBridge 不会重命名任何文件。',
   ],
   'inbox.downloadRenamePlan': ['Tải kế hoạch đổi tên', 'Download rename plan', '下载重命名计划'],
+  'inbox.linkVaultTitle': [
+    'Link Vault ({count} link · {domains} domain · {sensitive} nhạy cảm)',
+    'Link Vault ({count} links · {domains} domains · {sensitive} sensitive)',
+    'Link Vault（{count} 个链接 · {domains} 个域名 · 敏感 {sensitive}）',
+  ],
+  'inbox.copySafeLink': ['Chép link an toàn', 'Copy safe link', '复制安全链接'],
+  'inbox.checklistTitle': [
+    'Checklist ghi chú ({count} việc chưa xong · {done} đã xong)',
+    'Note checklist ({count} open · {done} done)',
+    '笔记清单（未完成 {count} · 已完成 {done}）',
+  ],
+  'inbox.downloadChecklist': ['Tải checklist .md', 'Download checklist .md', '下载清单 .md'],
+  'inbox.photoDietTitle': [
+    'File verified lớn nhất ({size} trên PC)',
+    'Largest verified files ({size} on PC)',
+    '最大的已验证文件（PC 上 {size}）',
+  ],
+  'inbox.selectLargest': ['Chọn các file này để rà soát', 'Select these for review', '选择这些文件查看'],
+  'inbox.weeklyRecapImage': ['Tải ảnh tổng kết tuần', 'Download weekly recap image', '下载每周总结图片'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',

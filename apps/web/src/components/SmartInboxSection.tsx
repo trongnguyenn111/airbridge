@@ -37,6 +37,7 @@ import { summarizeStorageForecast } from '../storage-forecast';
 import { summarizeCaptionBank } from '../caption-bank';
 import { buildGuestRecapManifest, buildGuestThankYouText, buildRenamePlan, buildRenamePlanText, buildTransferDiaryCsv, summarizeGuestRecap, summarizeTransferDiary } from '../guest-recap';
 import { classifyStudySubjects } from '../study-pack';
+import { buildNoteChecklistMarkdown, summarizeLinkVault, summarizeNoteChecklist, summarizePhotoDiet } from '../link-vault';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -386,6 +387,9 @@ export default function SmartInboxSection({
   const burstCompareGroup = burstRescue.groups.find((group) => group.id === burstCompareGroupId) ?? null;
   const guestRecap = useMemo(() => summarizeGuestRecap(items), [items]);
   const transferDiary = useMemo(() => summarizeTransferDiary(items), [items]);
+  const linkVault = useMemo(() => summarizeLinkVault(items), [items]);
+  const noteChecklist = useMemo(() => summarizeNoteChecklist(items), [items]);
+  const photoDiet = useMemo(() => summarizePhotoDiet(items), [items]);
   const renamePlan = useMemo(
     () => buildRenamePlan(items, (item) => classifyStudySubjects({ id: item.id, kind: item.kind, title: item.title })[0] ?? item.category ?? 'airbridge'),
     [items],
@@ -490,6 +494,41 @@ export default function SmartInboxSection({
     a.download = 'airbridge-study-pack.txt';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadWeeklyRecapImage() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1080;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 1080, 1080);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 64px system-ui, sans-serif';
+    ctx.fillText('AirBridge', 80, 140);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 44px system-ui, sans-serif';
+    ctx.fillText('Tổng kết local', 80, 220);
+    ctx.font = '36px system-ui, sans-serif';
+    const lines = [
+      `${localRecap.sessions} buổi chụp`,
+      `${localRecap.photos} ảnh · ${localRecap.videos} video`,
+      `${formatBytes(localRecap.mediaBytes)} verified trên PC`,
+      `${captionBank.entries.length} caption · ${linkVault.entries.length} link`,
+      `${examWeek.upcomingCount} hạn sắp tới trong 14 ngày`,
+      'Chỉ số đếm — không tên file/caption/đường dẫn',
+    ];
+    lines.forEach((line, index) => ctx.fillText(line, 80, 340 + index * 80));
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'airbridge-weekly-recap.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 'image/png');
   }
 
   function downloadTextFile(filename: string, text: string) {
@@ -1252,6 +1291,47 @@ export default function SmartInboxSection({
               <p className="font-semibold text-orange-950">{t('inbox.renamePlanTitle', { count: renamePlan.length, collisions: renamePlan.filter((row) => row.status === 'collision').length })}</p>
               <p className="mt-1 text-xs text-slate-700">{t('inbox.renamePlanBody')}</p>
               <button type="button" onClick={() => downloadTextFile('airbridge-rename-plan.txt', buildRenamePlanText(renamePlan))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadRenamePlan')}</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {(linkVault.entries.length > 0 || noteChecklist.tasks.length > 0 || photoDiet.largest.length > 0) && (
+        <div className="mt-4 grid gap-3 lg:grid-cols-3">
+          {linkVault.entries.length > 0 && (
+            <div className="rounded-2xl border border-sky-400/35 bg-sky-500/[0.08] px-4 py-3.5">
+              <p className="font-semibold text-sky-950">{t('inbox.linkVaultTitle', { count: linkVault.entries.length, domains: linkVault.domainCount, sensitive: linkVault.sensitiveCount })}</p>
+              <ul className="mt-2 space-y-2">
+                {linkVault.entries.slice(0, 4).map((entry) => (
+                  <li key={entry.safeUrl} className="min-w-0 text-xs text-slate-700">
+                    <span className="block truncate">{entry.domain}{entry.sensitive ? ' ⚠️' : ''} · {entry.safeUrl}</span>
+                    <button type="button" onClick={() => onCopyText(entry.safeUrl)} className="btn-soft mt-1 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.copySafeLink')}</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {noteChecklist.tasks.length > 0 && (
+            <div className="rounded-2xl border border-lime-400/35 bg-lime-500/[0.08] px-4 py-3.5">
+              <p className="font-semibold text-lime-950">{t('inbox.checklistTitle', { count: noteChecklist.tasks.length, done: noteChecklist.doneCount })}</p>
+              <ul className="mt-2 list-inside list-disc text-xs text-slate-700">
+                {noteChecklist.tasks.slice(0, 4).map((task) => <li key={task} className="truncate">{task}</li>)}
+              </ul>
+              <button type="button" onClick={() => downloadTextFile('airbridge-checklist.md', buildNoteChecklistMarkdown(noteChecklist))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadChecklist')}</button>
+            </div>
+          )}
+          {photoDiet.largest.length > 0 && (
+            <div className="rounded-2xl border border-pink-400/35 bg-pink-500/[0.08] px-4 py-3.5">
+              <p className="font-semibold text-pink-950">{t('inbox.photoDietTitle', { size: formatBytes(photoDiet.totalBytes) })}</p>
+              <ul className="mt-2 space-y-1 text-xs text-slate-700">
+                {photoDiet.largest.map((item) => <li key={item.id} className="truncate">{item.title} · {formatBytes(item.size ?? 0)}</li>)}
+              </ul>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {canMultiSelect && (
+                  <button type="button" onClick={() => { setSelectMode(true); setSelectedIds((prev) => new Set([...prev, ...photoDiet.largest.map((item) => item.id)])); }} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.selectLargest')}</button>
+                )}
+                <button type="button" onClick={downloadWeeklyRecapImage} className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.weeklyRecapImage')}</button>
+              </div>
             </div>
           )}
         </div>
