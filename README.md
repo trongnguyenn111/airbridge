@@ -135,6 +135,12 @@ pnpm start
 </table>
 </div>
 
+## v1.5.0 local (not released yet)
+
+- Multi-device send, SHA receipts, verified in-app update download, Safe Offload, Event Wall, adaptive chunks and precompressed assets.
+- Smart Inbox intelligence: Shoot Sessions, Burst Rescue/Compare, Privacy Preflight, Deadline Radar, Study Pack by Vietnamese subject, Exam Week, Import Guard, Duplicate Rescue, Storage Forecast, Caption Bank, Link Vault, Note Checklist, Photo Diet, Guest Recap, Transfer Diary, Smart Rename Plan, Survival Kit, Consent Checklist, Device Story, Focus Mode, Print Pack, Weekly Goal, Memory Lane, File Type Diet, Backup Buddy, Inbox Summary, pinned items, saved views, presets, sorting, compact cards and smart-card toggle.
+- Local-only exports redact sensitive text where stated; no auto-posting, no auto-delete, no AI content recognition claims. Real iPhone 4G / Windows / Wake Lock / clipboard behavior remains unmeasured.
+
 ## What's new in v1.2.0 – v1.4.0
 
 ### v1.4.0 — mDNS `.local`, Remote Power & E2EE Self-Hosted Remote Relay (released Dec 24, 2026)

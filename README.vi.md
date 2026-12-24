@@ -137,6 +137,12 @@ pnpm start
 </table>
 </div>
 
+## v1.5.0 local (chưa phát hành)
+
+- Gửi nhiều thiết bị, biên nhận SHA, tải cập nhật verified trong app, Safe Offload, Tường sự kiện, chunk thích ứng và asset nén sẵn.
+- Hộp thư thông minh: Buổi chụp, Burst Rescue/Compare, Privacy Preflight, Deadline Radar, Study Pack theo môn Việt Nam, Exam Week, Import Guard, Duplicate Rescue, Storage Forecast, Caption Bank, Link Vault, Checklist ghi chú, Photo Diet, Guest Recap, Transfer Diary, Smart Rename Plan, Survival Kit, Consent Checklist, Device Story, Focus Mode, Print Pack, Weekly Goal, Memory Lane, File Type Diet, Backup Buddy, Tóm tắt Hộp thư, ghim mục, saved views, preset, sắp xếp, thẻ gọn và gập thẻ thông minh.
+- Export local ẩn dữ liệu nhạy cảm ở nơi đã ghi rõ; không tự đăng, không tự xoá, không khẳng định AI nhận diện nội dung. iPhone 4G/Windows/Wake Lock/clipboard máy thật vẫn chưa đo.
+
 ## Tính năng mới trong v1.2.0 – v1.4.0
 
 ### v1.4.0 — mDNS `.local`, Nguồn PC từ xa & Gửi khác mạng E2EE tự host (đã phát hành 24/12/2026)

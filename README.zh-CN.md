@@ -128,6 +128,12 @@ pnpm start
 </table>
 </div>
 
+## v1.5.0 本地版（尚未发布）
+
+- 多设备发送、SHA 回执、应用内已验证更新下载、Safe Offload、活动墙、自适应分块与预压缩资源。
+- 智能收件箱：拍摄场次、Burst Rescue/Compare、Privacy Preflight、Deadline Radar、越南学科 Study Pack、Exam Week、Import Guard、Duplicate Rescue、Storage Forecast、Caption Bank、Link Vault、笔记清单、Photo Diet、Guest Recap、Transfer Diary、Smart Rename Plan、Survival Kit、Consent Checklist、Device Story、Focus Mode、Print Pack、Weekly Goal、Memory Lane、File Type Diet、Backup Buddy、收件箱摘要、固定项、保存视图、预设、排序、紧凑卡片与智能卡片折叠。
+- 本地导出在注明处脱敏；不自动发布、不自动删除、不宣称 AI 内容识别。真实 iPhone 4G/Windows/Wake Lock/剪贴板仍未实测。
+
 ## v1.2.0 – v1.4.0 新增内容
 
 ### v1.4.0 — 纯 Node mDNS `.local`、远程关机与自托管 E2EE 跨网中继（已于 2026-12-24 发布）
