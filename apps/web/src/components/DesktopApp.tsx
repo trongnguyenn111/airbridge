@@ -25,7 +25,13 @@ import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } fr
 import DesktopSendSection from './DesktopSendSection';
 import DiagnosticsSection from './DiagnosticsSection';
 import GuestAccessSection from './GuestAccessSection';
-import RemoteRelaySection from './RemoteRelaySection';
+import RemoteRelaySection, {
+  isRemoteRelayConfigured,
+  isRemoteRelaySessionValid,
+  type RemoteRelayActionKind,
+  type RemoteRelayActionResult,
+  type RemoteRelayConfigPayload,
+} from './RemoteRelaySection';
 import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
 import { LanguageToggle, useI18n } from './I18nProvider';
@@ -34,6 +40,7 @@ import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 
 type DesktopTab = 'inbox' | 'guest' | 'clip' | 'settings';
+type ConnectionMode = 'lan' | 'remote';
 
 function pairUrl(data: PairingCreate): string {
   const base = data.pairUrl || data.url || data.lanUrl || `${location.origin}/`;
@@ -66,6 +73,8 @@ export default function DesktopApp() {
   const { t } = useI18n();
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<DesktopTab>('inbox');
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('lan');
+  const [scrollRequest, setScrollRequest] = useState<{ target: ConnectionMode; nonce: number } | null>(null);
   const [serverName, setServerName] = useState('');
   const [pairing, setPairing] = useState<PairingCreate | null>(null);
   const [qr, setQr] = useState('');
@@ -95,7 +104,10 @@ export default function DesktopApp() {
   const [tlsBusy, setTlsBusy] = useState(false);
   const [confirmDeleteCert, setConfirmDeleteCert] = useState(false);
   const [remoteRelayStatus, setRemoteRelayStatus] = useState<RemoteRelayStatus | null>(null);
+  const [remoteRelayLoaded, setRemoteRelayLoaded] = useState(false);
   const [remoteRelayBusy, setRemoteRelayBusy] = useState(false);
+  const [remoteRelayAction, setRemoteRelayAction] = useState<RemoteRelayActionKind>('idle');
+  const [remoteRelayError, setRemoteRelayError] = useState('');
   const [latestRemoteRelayCreated, setLatestRemoteRelayCreated] =
     useState<RemoteRelaySessionCreated | null>(null);
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false);
@@ -118,6 +130,12 @@ export default function DesktopApp() {
   isDropModeRef.current = isDropMode;
 
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
+  const lanPairingRef = useRef<HTMLElement>(null);
+  const remotePanelRef = useRef<HTMLElement>(null);
+  const creatingRef = useRef(false);
+  const remoteRelayBusyRef = useRef(false);
+  const remoteRelayStatusRef = useRef<RemoteRelayStatus | null>(null);
+  remoteRelayStatusRef.current = remoteRelayStatus;
   const clipInputRef = useRef<HTMLTextAreaElement>(null);
   const clipSearchRef = useRef<HTMLInputElement>(null);
   const pendingFocusClipSearchRef = useRef(false);
@@ -224,13 +242,53 @@ export default function DesktopApp() {
     }
   }, []);
 
-  const loadRemoteRelay = useCallback(async () => {
+  const loadRemoteRelay = useCallback(async (): Promise<RemoteRelayStatus | null> => {
     try {
-      setRemoteRelayStatus(await api.remoteRelayStatus());
-    } catch {
-      /* bỏ qua */
+      const next = await api.remoteRelayStatus();
+      setRemoteRelayStatus(next);
+      remoteRelayStatusRef.current = next;
+      const st = next.activeSession;
+      if (
+        st &&
+        !st.lastError &&
+        (st.state === 'waiting_peer' ||
+          st.state === 'handshaking' ||
+          st.state === 'connected' ||
+          st.state === 'receiving' ||
+          st.state === 'completed')
+      ) {
+        setRemoteRelayError('');
+      }
+      if (!st || st.state === 'closed' || st.state === 'expired') {
+        setLatestRemoteRelayCreated((cur) => (cur && cur.session.id !== st?.id ? null : cur));
+      }
+      return next;
+    } catch (e) {
+      if (!remoteRelayStatusRef.current) {
+        setRemoteRelayError(
+          toVietnameseError(e, 'Chỉ quản lý tính năng Gửi từ xa ngay trên máy tính chủ.'),
+        );
+      }
+      return null;
+    } finally {
+      setRemoteRelayLoaded(true);
     }
   }, []);
+
+  const requestScrollToMode = useCallback((target: ConnectionMode) => {
+    setScrollRequest((prev) => ({ target, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
+  const openRemotePanelOnly = useCallback(() => {
+    setConnectionMode('remote');
+    requestScrollToMode('remote');
+  }, [requestScrollToMode]);
+
+  useEffect(() => {
+    if (!scrollRequest) return;
+    const el = scrollRequest.target === 'remote' ? remotePanelRef.current : lanPairingRef.current;
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [scrollRequest]);
 
   const loadRemoteAudit = useCallback(async () => {
     try {
@@ -315,64 +373,190 @@ export default function DesktopApp() {
     }
   }
 
-  async function handleSaveRemoteRelayConfig(payload: {
-    enabled?: boolean;
-    relayUrl?: string;
-    senderUrl?: string;
-    registerToken?: string;
-    clearRegisterToken?: boolean;
-  }) {
-    setRemoteRelayBusy(true);
+  async function saveRemoteRelayConfigInternal(
+    payload: RemoteRelayConfigPayload,
+  ): Promise<RemoteRelayActionResult> {
+    setRemoteRelayError('');
+    setRemoteRelayAction(
+      payload.relayUrl !== undefined ||
+        payload.registerToken !== undefined ||
+        payload.senderUrl !== undefined
+        ? 'saving'
+        : 'enabling',
+    );
     try {
       const next = await api.updateRemoteRelayConfig(payload);
       setRemoteRelayStatus(next);
-      if (payload.enabled === false) {
+      remoteRelayStatusRef.current = next;
+      if (payload.enabled === false || payload.clearRegisterToken) {
         setLatestRemoteRelayCreated(null);
       }
       void loadSettings();
       toast(
-        payload.enabled === true
-          ? 'Đã bật tính năng Gửi từ xa (khác mạng)'
-          : payload.enabled === false
-            ? 'Đã tắt tính năng Gửi từ xa'
-            : payload.clearRegisterToken
-              ? 'Đã xóa mã đăng ký relay'
-              : 'Đã lưu cấu hình relay tự host',
+        payload.clearRegisterToken
+          ? 'Đã xóa mã đăng ký relay'
+          : payload.relayUrl !== undefined ||
+              payload.registerToken !== undefined ||
+              payload.senderUrl !== undefined
+            ? 'Đã lưu cấu hình relay tự host'
+            : payload.enabled === true
+              ? 'Đã bật tính năng Gửi từ xa (khác mạng)'
+              : 'Đã tắt tính năng Gửi từ xa',
         'ok',
       );
+      return { ok: true, saved: true, status: next };
     } catch (e) {
-      toast(toVietnameseError(e, 'Không lưu được cấu hình relay từ xa'), 'error');
+      const msg = toVietnameseError(e, 'Không lưu được cấu hình relay từ xa');
+      setRemoteRelayError(msg);
+      toast(msg, 'error');
       void loadRemoteRelay();
-    } finally {
-      setRemoteRelayBusy(false);
+      return { ok: false, saved: false, error: msg };
     }
   }
 
-  async function handleCreateRemoteRelaySession(payload: { label?: string; ttlMinutes?: number }) {
-    setRemoteRelayBusy(true);
+  async function createRemoteRelaySessionInternal(payload: {
+    label?: string;
+    ttlMinutes?: number;
+  }): Promise<RemoteRelayActionResult> {
+    setRemoteRelayError('');
+    setRemoteRelayAction('creating');
     try {
       const created = await api.createRemoteRelaySession(payload);
       setLatestRemoteRelayCreated(created);
+      setRemoteRelayStatus((prev) => {
+        const next = prev ? { ...prev, activeSession: created.session } : prev;
+        remoteRelayStatusRef.current = next;
+        return next;
+      });
       void loadRemoteRelay();
       toast('Đã tạo mã QR gửi từ xa (hạn 10 phút) — quét bằng Camera iPhone nhé', 'ok');
+      return { ok: true, created };
     } catch (e) {
-      toast(toVietnameseError(e, 'Không kết nối được tới máy chủ relay tự host'), 'error');
-    } finally {
-      setRemoteRelayBusy(false);
+      const msg = toVietnameseError(e, 'Không kết nối được tới máy chủ relay tự host');
+      setRemoteRelayError(msg);
+      toast(msg, 'error');
+      void loadRemoteRelay();
+      return { ok: false, error: msg };
     }
   }
 
-  async function handleCloseRemoteRelaySession() {
+  async function handleSaveRemoteRelayConfig(
+    payload: RemoteRelayConfigPayload,
+  ): Promise<RemoteRelayActionResult> {
+    if (remoteRelayBusyRef.current) return { ok: false };
+    remoteRelayBusyRef.current = true;
     setRemoteRelayBusy(true);
+    try {
+      return await saveRemoteRelayConfigInternal(payload);
+    } finally {
+      remoteRelayBusyRef.current = false;
+      setRemoteRelayBusy(false);
+      setRemoteRelayAction('idle');
+    }
+  }
+
+  async function handleCreateRemoteRelaySession(payload: {
+    label?: string;
+    ttlMinutes?: number;
+  }): Promise<RemoteRelayActionResult> {
+    if (remoteRelayBusyRef.current) return { ok: false };
+    remoteRelayBusyRef.current = true;
+    setRemoteRelayBusy(true);
+    try {
+      return await createRemoteRelaySessionInternal(payload);
+    } finally {
+      remoteRelayBusyRef.current = false;
+      setRemoteRelayBusy(false);
+      setRemoteRelayAction('idle');
+    }
+  }
+
+  async function handleSaveAndAutoCreateRemoteRelay(
+    payload: RemoteRelayConfigPayload,
+    sessionLabel = 'Gửi từ xa',
+  ): Promise<RemoteRelayActionResult> {
+    if (remoteRelayBusyRef.current) return { ok: false };
+    remoteRelayBusyRef.current = true;
+    setRemoteRelayBusy(true);
+    try {
+      const saved = await saveRemoteRelayConfigInternal(payload);
+      if (!saved.ok || !saved.status) return saved;
+      if (
+        payload.enabled !== false &&
+        !payload.clearRegisterToken &&
+        isRemoteRelayConfigured(saved.status) &&
+        !isRemoteRelaySessionValid(saved.status.activeSession, Date.now())
+      ) {
+        if (!saved.status.enabled) {
+          const enabledRes = await saveRemoteRelayConfigInternal({ enabled: true });
+          if (!enabledRes.ok) return { ...enabledRes, saved: true };
+        }
+        const createdRes = await createRemoteRelaySessionInternal({
+          label: sessionLabel.trim() || 'Gửi từ xa',
+          ttlMinutes: 10,
+        });
+        return { ...createdRes, saved: true, status: saved.status };
+      }
+      return saved;
+    } finally {
+      remoteRelayBusyRef.current = false;
+      setRemoteRelayBusy(false);
+      setRemoteRelayAction('idle');
+    }
+  }
+
+  async function handleEnableAndCreateRemoteRelay(
+    sessionLabel = 'Gửi từ xa',
+  ): Promise<RemoteRelayActionResult> {
+    if (remoteRelayBusyRef.current) return { ok: false };
+    remoteRelayBusyRef.current = true;
+    setRemoteRelayBusy(true);
+    try {
+      const current = (await loadRemoteRelay()) ?? remoteRelayStatusRef.current;
+      if (!current || !isRemoteRelayConfigured(current)) {
+        return { ok: false };
+      }
+      if (isRemoteRelaySessionValid(current.activeSession, Date.now())) {
+        setRemoteRelayError('');
+        return { ok: true, status: current };
+      }
+      if (!current.enabled) {
+        const enabledRes = await saveRemoteRelayConfigInternal({ enabled: true });
+        if (!enabledRes.ok) return enabledRes;
+      }
+      return await createRemoteRelaySessionInternal({
+        label: sessionLabel.trim() || 'Gửi từ xa',
+        ttlMinutes: 10,
+      });
+    } finally {
+      remoteRelayBusyRef.current = false;
+      setRemoteRelayBusy(false);
+      setRemoteRelayAction('idle');
+    }
+  }
+
+  async function handleCloseRemoteRelaySession(): Promise<RemoteRelayActionResult> {
+    if (remoteRelayBusyRef.current) return { ok: false };
+    remoteRelayBusyRef.current = true;
+    setRemoteRelayBusy(true);
+    setRemoteRelayAction('closing');
+    setRemoteRelayError('');
     try {
       const res = await api.closeRemoteRelaySession();
       setLatestRemoteRelayCreated(null);
       setRemoteRelayStatus(res.status);
+      remoteRelayStatusRef.current = res.status;
       toast('Đã đóng phiên gửi từ xa', 'info');
+      return { ok: true, status: res.status };
     } catch (e) {
-      toast(toVietnameseError(e, 'Không đóng được phiên gửi từ xa'), 'error');
+      const msg = toVietnameseError(e, 'Không đóng được phiên gửi từ xa');
+      setRemoteRelayError(msg);
+      toast(msg, 'error');
+      return { ok: false, error: msg };
     } finally {
+      remoteRelayBusyRef.current = false;
       setRemoteRelayBusy(false);
+      setRemoteRelayAction('idle');
     }
   }
 
@@ -454,6 +638,7 @@ export default function DesktopApp() {
       setSettingsInfo((prev) => (prev ? { ...prev, ...result, localUrl: result.localUrl } : result));
       setDownloadDirInput(result.settings.downloadDir);
       downloadDirDirtyRef.current = false;
+      void loadRemoteRelay();
       const notes: string[] = [];
       if (result.forcedOff.length > 0) {
         notes.push(
@@ -655,8 +840,11 @@ export default function DesktopApp() {
               {
                 label: 'Xem ngay',
                 onClick: () => {
-                  setActiveTab(isRemote ? 'settings' : 'guest');
-                  if (isRemote) setAdvancedSettingsOpen(true);
+                  if (isRemote) {
+                    openRemotePanelOnly();
+                  } else {
+                    setActiveTab('guest');
+                  }
                 },
               },
             );
@@ -695,6 +883,7 @@ export default function DesktopApp() {
           void loadDevices();
         } else if (msg.type === 'settings' && msg.settings) {
           void loadSettings();
+          void loadRemoteRelay();
         } else if (msg.type === 'clipboard') {
           const text = msg.item?.text ?? '';
           const preview = text.length > 70 ? `${text.slice(0, 70)}…` : text;
@@ -721,7 +910,7 @@ export default function DesktopApp() {
       handle.close();
       wsRef.current = null;
     };
-  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteRelay, loadRemoteAudit, copyText, toast, notifyReceive]);
+  }, [loadDevices, loadClip, loadInbox, loadSettings, loadGuests, loadTls, loadRemoteRelay, loadRemoteAudit, copyText, toast, notifyReceive, openRemotePanelOnly]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -829,6 +1018,8 @@ export default function DesktopApp() {
   }, [qrLightboxOpen]);
 
   async function createPin() {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     setCreating(true);
     try {
       const data = await api.createPairing();
@@ -845,7 +1036,31 @@ export default function DesktopApp() {
         toVietnameseError(e, 'Không tạo được mã ghép đôi (chỉ tạo được trên chính máy tính chạy AirBridge)'),
         'error',
       );
-    } finally { setCreating(false); }
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  }
+
+  function handleSelectLanMode() {
+    setConnectionMode('lan');
+    requestScrollToMode('lan');
+    const currentCountdown = getPairingCountdown(
+      pairing?.expiresAt,
+      Date.now(),
+      pairing?.ttlMs ?? DEFAULT_PIN_TTL_MS,
+    );
+    const hasValidPin = Boolean(pairing && currentCountdown && !currentCountdown.isExpired);
+    if (!hasValidPin && !creatingRef.current) {
+      void createPin();
+    }
+  }
+
+  function handleSelectRemoteMode() {
+    setConnectionMode('remote');
+    requestScrollToMode('remote');
+    if (remoteRelayBusyRef.current) return;
+    void handleEnableAndCreateRemoteRelay();
   }
 
   async function revoke(device: Device) {
@@ -1007,13 +1222,13 @@ export default function DesktopApp() {
         </div>
       )}
 
-      {guestPending.length > 0 && activeTab !== 'guest' && (
+      {lanGuestPending.length > 0 && activeTab !== 'guest' && (
         <div
           role="status"
           className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 px-4 py-3 text-sm text-amber-100"
         >
           <span>
-            {t('desktop.guestPending', { count: guestPending.length })}
+            {t('desktop.guestPending', { count: lanGuestPending.length })}
           </span>
           <button
             type="button"
@@ -1025,9 +1240,126 @@ export default function DesktopApp() {
         </div>
       )}
 
+      {remotePending.length > 0 && connectionMode !== 'remote' && (
+        <div
+          role="status"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/45 bg-amber-500/12 px-4 py-3 text-sm text-amber-100"
+        >
+          <span>
+            {t('desktop.remotePending', { count: remotePending.length })}
+          </span>
+          <button
+            type="button"
+            onClick={openRemotePanelOnly}
+            className="btn-warn !rounded-xl text-sm"
+          >
+            {t('desktop.remoteReview')}
+          </button>
+        </div>
+      )}
+
+      {/* Khối chọn cách kết nối ngay đầu màn hình chính */}
+      <section
+        aria-labelledby="connect-mode-heading"
+        className="glass mt-5 rounded-[2rem] p-4 sm:p-5"
+      >
+        <h2 id="connect-mode-heading" className="text-lg font-bold text-slate-50 sm:text-xl">
+          {t('connect.title')}
+        </h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            aria-pressed={connectionMode === 'lan'}
+            onClick={handleSelectLanMode}
+            className={`flex min-h-[76px] w-full flex-col justify-center rounded-2xl border-2 px-5 py-4 text-left transition active:scale-[.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-400/50 ${
+              connectionMode === 'lan'
+                ? 'border-sky-400/75 bg-sky-500/15 shadow-lg shadow-sky-500/10'
+                : 'border-white/15 bg-white/[0.04] hover:bg-white/10'
+            }`}
+          >
+            <span className="flex w-full flex-wrap items-center justify-between gap-2">
+              <span className="text-lg font-bold text-slate-50 sm:text-xl">
+                {t('connect.lanTitle')}
+              </span>
+              {connectionMode === 'lan' && (
+                <span className="rounded-full border border-sky-400/50 bg-sky-500/20 px-2.5 py-0.5 text-xs font-semibold text-sky-100">
+                  {t('connect.selected')}
+                </span>
+              )}
+            </span>
+            <span className="mt-1.5 block text-sm leading-relaxed text-slate-200">
+              {t('connect.lanDesc')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={connectionMode === 'remote'}
+            onClick={handleSelectRemoteMode}
+            className={`flex min-h-[76px] w-full flex-col justify-center rounded-2xl border-2 px-5 py-4 text-left transition active:scale-[.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-fuchsia-400/50 ${
+              connectionMode === 'remote'
+                ? 'border-fuchsia-400/75 bg-fuchsia-500/15 shadow-lg shadow-fuchsia-500/10'
+                : 'border-white/15 bg-white/[0.04] hover:bg-white/10'
+            }`}
+          >
+            <span className="flex w-full flex-wrap items-center justify-between gap-2">
+              <span className="text-lg font-bold text-slate-50 sm:text-xl">
+                {t('connect.remoteTitle')}
+              </span>
+              <span className="flex flex-wrap items-center gap-1.5">
+                {remotePending.length > 0 && (
+                  <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-bold text-black">
+                    {t('common.pendingCount', { count: remotePending.length })}
+                  </span>
+                )}
+                {connectionMode === 'remote' && (
+                  <span className="rounded-full border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 py-0.5 text-xs font-semibold text-fuchsia-100">
+                    {t('connect.selected')}
+                  </span>
+                )}
+              </span>
+            </span>
+            <span className="mt-1.5 block text-sm leading-relaxed text-slate-200">
+              {t('connect.remoteDesc')}
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Panel gửi từ xa (khác mạng / 4G) mở ngay trên màn hình chính */}
+      {connectionMode === 'remote' && (
+        <section
+          id="remote-relay-panel"
+          ref={remotePanelRef}
+          className="glass mt-5 rounded-[2rem] border-fuchsia-400/35 p-5 sm:p-6"
+        >
+          <RemoteRelaySection
+            status={remoteRelayStatus}
+            loaded={remoteRelayLoaded}
+            latestCreated={latestRemoteRelayCreated}
+            pendingRemote={remotePending}
+            now={now}
+            busy={remoteRelayBusy}
+            busyAction={remoteRelayAction}
+            errorMessage={remoteRelayError}
+            onSetError={setRemoteRelayError}
+            onSaveConfig={handleSaveRemoteRelayConfig}
+            onSaveAndCreate={handleSaveAndAutoCreateRemoteRelay}
+            onCreateSession={handleCreateRemoteRelaySession}
+            onEnableAndCreate={handleEnableAndCreateRemoteRelay}
+            onCloseSession={handleCloseRemoteRelaySession}
+            onApprovePending={handleApproveGuestPending}
+            onRejectPending={handleRejectGuestPending}
+            onCopyUrl={(url) => void copyText(url)}
+            onRefresh={() => void loadRemoteRelay()}
+            onCollapse={() => setConnectionMode('lan')}
+          />
+        </section>
+      )}
+
       {/* Hàng đầu: Ghép đôi 3 bước + Thiết bị & Công tắc điều khiển PC */}
       <div className="mt-5 grid gap-5 md:grid-cols-2">
-        <section className="glass rounded-[2rem] p-5 sm:p-6">
+        <section id="lan-pairing-section" ref={lanPairingRef} className="glass rounded-[2rem] p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-bold text-slate-50">{t('pair.desktopTitle')}</h2>
             <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${pairingStatusBadge.cls}`}>
@@ -1366,8 +1698,8 @@ export default function DesktopApp() {
             {
               id: 'settings',
               label: t('tab.desktopSettings'),
-              badge: remotePending.length > 0 ? t('common.pendingCount', { count: remotePending.length }) : undefined,
-              badgeWarn: remotePending.length > 0,
+              badge: undefined,
+              badgeWarn: false,
             },
           ] as { id: DesktopTab; label: string; badge?: string; badgeWarn: boolean }[]
         ).map((t) => {
@@ -1378,12 +1710,7 @@ export default function DesktopApp() {
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => {
-                setActiveTab(t.id);
-                if (t.id === 'settings' && remotePending.length > 0) {
-                  setAdvancedSettingsOpen(true);
-                }
-              }}
+              onClick={() => setActiveTab(t.id)}
               className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3 text-sm font-semibold transition ${
                 active
                   ? 'bg-gradient-to-r from-sky-700 to-fuchsia-700 text-on-accent shadow-lg'
@@ -1733,6 +2060,25 @@ export default function DesktopApp() {
               {/* Chẩn đoán kết nối: LAN/mDNS/HTTPS/relay + báo cáo sao chép đã che bí mật */}
               <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
 
+              {/* Chỉ đường tới panel Gửi từ xa (khác mạng / 4G) ngay trên màn hình chính */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/[0.06] px-4 py-3.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-100">{t('desktop.remoteMovedHint')}</p>
+                  {remotePending.length > 0 && (
+                    <p className="mt-1 text-xs font-semibold text-amber-200">
+                      {t('desktop.remotePending', { count: remotePending.length })}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={openRemotePanelOnly}
+                  className="btn-soft shrink-0 !rounded-xl text-sm"
+                >
+                  {t('desktop.remoteMovedBtn')}
+                </button>
+              </div>
+
               {/* Cài đặt nâng cao: gấp gọn mặc định */}
               <details
                 open={advancedSettingsOpen}
@@ -1740,7 +2086,7 @@ export default function DesktopApp() {
                 className="rounded-3xl border border-white/14 bg-white/[0.03] p-4 sm:p-5"
               >
                 <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-2 text-base font-bold text-slate-100">
-                  <span>🛠️ Cài đặt nâng cao (mDNS .local, Gửi từ xa, Hộp thư, QR khách, HTTPS, Nhật ký &amp; Shortcuts)</span>
+                  <span>🛠️ Cài đặt nâng cao (mDNS .local, Hộp thư, QR khách, HTTPS, Nhật ký &amp; Shortcuts)</span>
                   <span className="rounded-xl border border-white/15 bg-white/8 px-3 py-1 text-xs font-medium text-slate-200">
                     Mở / Thu gọn
                   </span>
@@ -2112,22 +2458,6 @@ export default function DesktopApp() {
                       </p>
                     </details>
                   </div>
-
-                  {/* 3b. Gửi từ xa (khác mạng — relay tự host E2EE) */}
-                  <RemoteRelaySection
-                    status={remoteRelayStatus}
-                    latestCreated={latestRemoteRelayCreated}
-                    pendingRemote={remotePending}
-                    now={now}
-                    busy={remoteRelayBusy}
-                    onSaveConfig={handleSaveRemoteRelayConfig}
-                    onCreateSession={handleCreateRemoteRelaySession}
-                    onCloseSession={handleCloseRemoteRelaySession}
-                    onApprovePending={handleApproveGuestPending}
-                    onRejectPending={handleRejectGuestPending}
-                    onCopyUrl={(url) => void copyText(url)}
-                    onRefresh={() => void loadRemoteRelay()}
-                  />
 
                   {/* 4. Nhật ký điều khiển PC (Audit log) */}
                   <div className="space-y-3 border-t border-white/10 pt-5">

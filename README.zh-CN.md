@@ -43,7 +43,7 @@ AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑*
 - 可选：点击 **分享 → 添加到主屏幕**，像原生 App 一样使用。
 
 ### 3. 跨网络 / 4G 外出发送（v1.4.0 开发中）
-- 在电脑端进入 `/desktop` → **设置 → 高级设置 → 远程发送（跨网络）** 并打开开关（默认**关闭**）。
+- 在电脑端 `/desktop` 主页顶部点击 **🌍 跨网络 / 远程（4G）**（默认**关闭**且配置为空，需先填写您自己的中继配置）。
 - **重要说明：** AirBridge **不提供免费公共中继服务器**，你需要自行运行私人中继（`node scripts/relay.mjs` 或可选的纯 `std` Rust 二进制 [`crates/airbridge-relay/`](crates/airbridge-relay/README.md)，置于 Caddy/Nginx/Cloudflare Tunnel 等 HTTPS/WSS 反向代理后，详见 [docs/remote-access-design.md](docs/remote-access-design.md)）。
 - 填写自托管 `wss://` 地址与注册密钥 `RELAY_REGISTER_TOKEN`，点击**生成远程发送二维码（10 分钟）**，用 iPhone 相机扫码即可端到端加密发送文件到电脑隔离待审区。
 
@@ -89,7 +89,7 @@ pnpm start
 
 ### 🌍 跨网络自托管 E2EE 中继发送（v1.4.0 — 开发中）
 1. **部署私人中继：** 在任意配置好 TLS（`wss://`）反向代理的服务器上运行 `RELAY_REGISTER_TOKEN=<密钥> node scripts/relay.mjs`（Node ≥ 20，零依赖）或可选的零外部 crate 纯 `std` Rust 二进制 [`crates/airbridge-relay/`](crates/airbridge-relay/README.md)（Linux 约 561 KiB，峰值 RSS 约 4.6–8.1 MiB）。
-2. **在电脑启用并生成二维码：** 进入 `/desktop` → **设置 → 高级设置 → 远程发送**，打开开关，保存 `wss://` 地址和注册密钥，生成 10 分钟有效的二维码。
+2. **在电脑设置并生成二维码：** 在 `/desktop` 主页顶部点击 **🌍 跨网络 / 远程（4G）**，填写 `wss://` 地址和注册密钥（首次设置一次）并点击**保存并生成跨网二维码**即可自动启用并生成 10 分钟有效的二维码（后续一键即可生成）。
 3. **iPhone 扫码发送，电脑审核接收：** 相机打开独立可信的 GitHub Pages 发送页（`docs/remote.html`），立即从地址栏清除 `#fragment` 密钥，通过 P-256 ECDH + AES-256-GCM 端到端加密按 256 KiB 分片发送。中继不提供 JS 且无法读取文件；文件校验 `manifestHash` 通过后停留在电脑隔离区等待机主批准或删除。
 
 <div align="center">

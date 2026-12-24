@@ -46,7 +46,7 @@ with end-to-end encryption (P-256 ECDH + AES-256-GCM).
 - Optional: tap **Share → Add to Home Screen** to pin AirBridge like an app.
 
 ### 3. Sending from another network (4G/5G or outside home — v1.4.0 in development)
-- On the PC (`/desktop` → **Settings → Advanced Settings → Remote Send**), turn the switch ON (it is **OFF by default**).
+- On the PC (`/desktop`), click **🌍 Other network / remote (4G)** right below the header on the main screen (it is **OFF by default** with empty config until you enter your own relay).
 - **Important:** AirBridge does **NOT** run a free public relay. You must host your own relay (`node scripts/relay.mjs` or the optional pure-std Rust binary in [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) behind an HTTPS/WSS proxy like Caddy, Nginx, or Cloudflare Tunnel — see [docs/remote-access-design.md](docs/remote-access-design.md)).
 - Enter your `wss://` relay address + `RELAY_REGISTER_TOKEN`, click **Create Remote QR (10 min)**, and scan it with your iPhone Camera to send E2EE files straight into the PC quarantine queue awaiting your approval.
 
@@ -92,7 +92,7 @@ pnpm start
 
 ### 🌍 Remote Send over Self-Hosted E2EE Relay (v1.4.0 — in development)
 1. **Run your own relay:** On any VPS with TLS (`wss://`), run `RELAY_REGISTER_TOKEN=<secret> node scripts/relay.mjs` (Node ≥ 20) or the optional zero-crate pure-std Rust binary [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) (~561 KiB Linux binary, ~4.6–8.1 MiB peak RSS) behind Caddy/Nginx/Cloudflare.
-2. **Enable & create QR on PC:** In `/desktop` → **Settings → Advanced Settings → Remote Send**, turn it ON, save your `wss://` relay URL + token, and generate a 10-minute QR code.
+2. **Set up & create QR on PC:** On `/desktop`, click **🌍 Other network / remote (4G)** right below the header, save your `wss://` relay URL + token (one-time setup) to auto-enable and generate a 10-minute QR code (next time takes one tap).
 3. **Scan on iPhone & approve on PC:** Camera opens the independent trusted GitHub Pages sender (`docs/remote.html`), wipes the `#fragment` secret from the address bar, performs P-256 ECDH + AES-256-GCM encryption, and streams 256 KiB chunks through your relay. The relay never sees plaintext and never serves JS. Approve or delete the verified file from quarantine on your PC.
 
 <div align="center">

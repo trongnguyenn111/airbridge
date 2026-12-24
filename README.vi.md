@@ -45,7 +45,7 @@ Khi cần gửi file từ ngoài mạng nhà, v1.4.0 (đang phát triển) bổ 
 - Tùy chọn: bấm **Chia sẻ → Thêm vào Màn hình chính** để dùng như ứng dụng bình thường.
 
 ### 3. Khi ở khác mạng / ra ngoài dùng 4G (v1.4.0 đang phát triển)
-- Trên máy tính, vào `/desktop` → **Cài đặt** → **Cài đặt nâng cao** → mục **Gửi từ xa (khác mạng)** rồi bật công tắc (mặc định **TẮT**).
+- Trên máy tính, ở ngay dưới đầu trang màn hình chính `/desktop`, bấm **🌍 Khác mạng / ở xa (4G)** (mặc định **TẮT** và cấu hình rỗng cho tới khi bạn nhập relay của riêng mình).
 - **Lưu ý quan trọng:** AirBridge **chưa có relay công khai miễn phí** — bạn cần tự chạy relay riêng của mình (`node scripts/relay.mjs` hoặc tùy chọn bản Rust thuần `std` tại [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) đặt sau HTTPS/WSS như Caddy, Nginx hoặc Cloudflare Tunnel — xem hướng dẫn trong [docs/remote-access-design.md](docs/remote-access-design.md)).
 - Nhập địa chỉ `wss://` của relay tự host + mã đăng ký `RELAY_REGISTER_TOKEN`, bấm **Tạo QR gửi từ xa (10 phút)** rồi dùng Camera iPhone quét để gửi file mã hóa đầu-cuối vào khu cách ly chờ bạn duyệt trên PC.
 
@@ -91,7 +91,7 @@ pnpm start
 
 ### 🌍 Gửi file khác mạng qua Relay tự host mã hóa đầu-cuối (v1.4.0 — đang phát triển)
 1. **Tự chạy relay riêng:** Trên VPS bất kỳ có reverse proxy TLS (`wss://`), chạy `RELAY_REGISTER_TOKEN=<bí-mật> node scripts/relay.mjs` (Node ≥ 20, 0 dependency) hoặc tùy chọn binary Rust thuần `std` [`crates/airbridge-relay/`](crates/airbridge-relay/README.md) (0 crate ngoài, ~561 KiB trên Linux, đỉnh RSS ~4,6–8,1 MiB).
-2. **Bật và tạo QR trên PC:** Vào `/desktop` → **Cài đặt → Cài đặt nâng cao → Gửi từ xa**, bật công tắc, lưu địa chỉ `wss://` + mã đăng ký rồi bấm **Tạo QR gửi từ xa (10 phút)**.
+2. **Thiết lập và tạo QR trên PC:** Ở đầu màn hình chính `/desktop`, bấm **🌍 Khác mạng / ở xa (4G)**, nhập địa chỉ `wss://` + mã đăng ký (thiết lập 1 lần) rồi bấm **Lưu & tạo QR khác mạng** để tự bật và tạo mã QR 10 phút (các lần sau chỉ cần bấm 1 chạm).
 3. **Quét trên iPhone & duyệt trên PC:** Camera mở trang gửi tin cậy độc lập trên GitHub Pages (`docs/remote.html`), xóa ngay bí mật `#fragment` khỏi thanh địa chỉ, mã hóa đầu-cuối P-256 ECDH + AES-256-GCM và gửi từng khối 256 KiB qua relay. Relay không đọc được file và không cấp JavaScript. Trên PC, file khớp mã `manifestHash` sẽ vào khu cách ly chờ bạn bấm **Duyệt vào Hộp thư** hoặc **Từ chối & xóa**.
 
 <div align="center">
