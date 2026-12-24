@@ -81,7 +81,8 @@ export function summarizeTransferWindow(items: readonly MemoryLaneItem[]): Trans
   for (const item of items) {
     const time = Date.parse(item.at);
     if (!Number.isFinite(time)) continue;
-    hours[new Date(time).getHours()] += 1;
+    const hour = new Date(time).getHours();
+    hours[hour] = (hours[hour] ?? 0) + 1;
     sampleCount += 1;
   }
   if (sampleCount < 12) return { hours, quietHours: [], sampleCount };

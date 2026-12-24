@@ -22,10 +22,10 @@ describe("Inbox view sort/preset", () => {
   });
 
   it("preset verified/large/guest/needs-review đúng ngưỡng", () => {
-    expect(matchesInboxPreset(items[0], "verified")).toBe(true);
-    expect(matchesInboxPreset(items[1], "large")).toBe(true);
-    expect(matchesInboxPreset(items[1], "guest")).toBe(true);
-    expect(matchesInboxPreset(items[1], "needs-review")).toBe(true);
+    expect(matchesInboxPreset(items[0]!, "verified")).toBe(true);
+    expect(matchesInboxPreset(items[1]!, "large")).toBe(true);
+    expect(matchesInboxPreset(items[1]!, "guest")).toBe(true);
+    expect(matchesInboxPreset(items[1]!, "needs-review")).toBe(true);
     expect(parseInboxSortMode("hỏng")).toBe("newest");
     expect(parseInboxPreset("hỏng")).toBe("none");
   });
