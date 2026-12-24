@@ -35,6 +35,8 @@ import { buildImportGuardReport, summarizeImportGuard } from '../import-guard';
 import { summarizeDuplicateRescue } from '../duplicate-rescue';
 import { summarizeStorageForecast } from '../storage-forecast';
 import { summarizeCaptionBank } from '../caption-bank';
+import { buildGuestRecapManifest, buildGuestThankYouText, buildRenamePlan, buildRenamePlanText, buildTransferDiaryCsv, summarizeGuestRecap, summarizeTransferDiary } from '../guest-recap';
+import { classifyStudySubjects } from '../study-pack';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -382,6 +384,12 @@ export default function SmartInboxSection({
     [creatorPack.captions],
   );
   const burstCompareGroup = burstRescue.groups.find((group) => group.id === burstCompareGroupId) ?? null;
+  const guestRecap = useMemo(() => summarizeGuestRecap(items), [items]);
+  const transferDiary = useMemo(() => summarizeTransferDiary(items), [items]);
+  const renamePlan = useMemo(
+    () => buildRenamePlan(items, (item) => classifyStudySubjects({ id: item.id, kind: item.kind, title: item.title })[0] ?? item.category ?? 'airbridge'),
+    [items],
+  );
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
     const untimed = shootSessions.filter((session) => !session.startAt);
@@ -1219,6 +1227,33 @@ export default function SmartInboxSection({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {(guestRecap.total > 0 || transferDiary.length > 0) && (
+        <div className="mt-4 grid gap-3 lg:grid-cols-3">
+          {guestRecap.total > 0 && (
+            <div className="rounded-2xl border border-teal-400/35 bg-teal-500/[0.08] px-4 py-3.5">
+              <p className="font-semibold text-teal-950">{t('inbox.guestRecapTitle', { total: guestRecap.total, photos: guestRecap.photos, videos: guestRecap.videos })}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" onClick={() => downloadTextFile('airbridge-guest-recap.txt', buildGuestRecapManifest(guestRecap, formatBytes))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadGuestRecap')}</button>
+                <button type="button" onClick={() => onCopyText(buildGuestThankYouText(guestRecap))} className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.copyGuestThanks')}</button>
+              </div>
+            </div>
+          )}
+          {transferDiary.length > 0 && (
+            <div className="rounded-2xl border border-slate-400/35 bg-slate-500/[0.08] px-4 py-3.5">
+              <p className="font-semibold text-slate-950">{t('inbox.diaryTitle', { rows: transferDiary.length })}</p>
+              <button type="button" onClick={() => downloadTextFile('airbridge-transfer-diary.csv', buildTransferDiaryCsv(transferDiary))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadDiary')}</button>
+            </div>
+          )}
+          {renamePlan.length > 0 && (
+            <div className="rounded-2xl border border-orange-400/35 bg-orange-500/[0.08] px-4 py-3.5">
+              <p className="font-semibold text-orange-950">{t('inbox.renamePlanTitle', { count: renamePlan.length, collisions: renamePlan.filter((row) => row.status === 'collision').length })}</p>
+              <p className="mt-1 text-xs text-slate-700">{t('inbox.renamePlanBody')}</p>
+              <button type="button" onClick={() => downloadTextFile('airbridge-rename-plan.txt', buildRenamePlanText(renamePlan))} className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadRenamePlan')}</button>
+            </div>
+          )}
         </div>
       )}
 

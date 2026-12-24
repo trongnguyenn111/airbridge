@@ -733,6 +733,30 @@ const RAW = {
   ],
   'inbox.previewUnavailable': ['Không xem trước được', 'Preview unavailable', '无法预览'],
   'inbox.close': ['Đóng', 'Close', '关闭'],
+  'inbox.guestRecapTitle': [
+    'Tường sự kiện ({total} file khách · {photos} ảnh · {videos} video)',
+    'Guest wall ({total} guest files · {photos} photos · {videos} videos)',
+    '活动墙（访客文件 {total} · 照片 {photos} · 视频 {videos}）',
+  ],
+  'inbox.downloadGuestRecap': ['Tải tổng kết tường sự kiện', 'Download guest recap', '下载活动墙总结'],
+  'inbox.copyGuestThanks': ['Chép lời cảm ơn mẫu', 'Copy thank-you template', '复制感谢模板'],
+  'inbox.diaryTitle': [
+    'Nhật ký truyền file ({rows} dòng theo ngày/nguồn/loại)',
+    'Transfer diary ({rows} rows by day/source/category)',
+    '传输日记（按天/来源/类型 {rows} 行）',
+  ],
+  'inbox.downloadDiary': ['Tải nhật ký CSV', 'Download diary CSV', '下载日记 CSV'],
+  'inbox.renamePlanTitle': [
+    'Kế hoạch đổi tên ({count} file · {collisions} trùng trong kế hoạch)',
+    'Rename plan ({count} files · {collisions} plan collisions)',
+    '重命名计划（{count} 个文件 · 计划内重名 {collisions}）',
+  ],
+  'inbox.renamePlanBody': [
+    'Chỉ xuất kế hoạch tên mới theo ngày/môn/loại; AirBridge không đổi tên file nào.',
+    'Exports a proposed-name plan by date/subject/category only; AirBridge renames nothing.',
+    '仅导出按日期/科目/类型的新名称计划；AirBridge 不会重命名任何文件。',
+  ],
+  'inbox.downloadRenamePlan': ['Tải kế hoạch đổi tên', 'Download rename plan', '下载重命名计划'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
