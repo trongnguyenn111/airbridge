@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   api, desktopWsUrl, formatBytes, formatTime, toVietnameseError,
@@ -23,7 +23,6 @@ import {
 import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import DesktopSendSection from './DesktopSendSection';
-import DiagnosticsSection from './DiagnosticsSection';
 import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
 import {
   evaluateReleaseV15,
@@ -40,7 +39,6 @@ import {
   type UpdateDownloadProgress,
 } from '../update-download';
 import FilePreviewModal from './FilePreviewModal';
-import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection, {
   isRemoteRelayConfigured,
   isRemoteRelaySessionValid,
@@ -56,6 +54,9 @@ import ThemeToggle from './ThemeToggle';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 import QuickStartCard from './QuickStartCard';
+
+const DiagnosticsSection = lazy(() => import('./DiagnosticsSection'));
+const GuestAccessSection = lazy(() => import('./GuestAccessSection'));
 
 type DesktopTab = 'inbox' | 'guest' | 'clip' | 'settings';
 type ConnectionMode = 'lan' | 'remote';
@@ -1980,6 +1981,7 @@ export default function DesktopApp() {
 
       {/* Tab 2: QR Khách gửi file */}
       {activeTab === 'guest' && (
+        <Suspense fallback={<p role="status" className="mt-5 text-sm text-slate-300">{t('common.loading')}</p>}>
         <GuestAccessSection
           className="mt-5"
           sessions={guestSessions}
@@ -1996,6 +1998,7 @@ export default function DesktopApp() {
           onDismissCreated={() => setLatestGuestCreated(null)}
           onRefresh={() => void loadGuests()}
         />
+        </Suspense>
       )}
 
       {/* Tab 3: Chép & dán chữ hai chiều */}
@@ -2370,7 +2373,7 @@ export default function DesktopApp() {
               </div>
 
               {/* Chẩn đoán kết nối: LAN/mDNS/HTTPS/relay + báo cáo sao chép đã che bí mật */}
-              <DiagnosticsSection onCopyText={(t) => void copyText(t)} onApplyRoute={(route) => { setConnectionMode(route); requestScrollToMode(route); }} />
+              <Suspense fallback={<p role="status" className="text-sm text-slate-300">{t('common.loading')}</p>}><DiagnosticsSection onCopyText={(t) => void copyText(t)} onApplyRoute={(route) => { setConnectionMode(route); requestScrollToMode(route); }} /></Suspense>
 
               {/* Chỉ đường tới panel Gửi từ xa (khác mạng / 4G) ngay trên màn hình chính */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/[0.07] px-4 py-3.5">

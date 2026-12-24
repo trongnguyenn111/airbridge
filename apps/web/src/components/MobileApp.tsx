@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
   api, auth, ChecksumMismatchError, createFolderBatch, downloadFileWithProgress, formatBytes, formatTime,
   isNetworkError, isUnauthorizedError, toVietnameseError,
@@ -26,15 +26,12 @@ import { matchDesktopShortcut } from '../shortcuts';
 import { formatEta, formatSpeed, matchesClipSearch, sentVsSavedLabel } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import { aggregateTransfer, runParallelQueue, type QueueWorkerResult } from '../upload-queue';
-import DiagnosticsSection from './DiagnosticsSection';
 import InstallCard from './InstallCard';
 import QuickStartCard from './QuickStartCard';
 import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
 import { useWakeLock } from './useWakeLock';
 import ShortcutSetupCard from './ShortcutSetupCard';
 import FilePreviewModal from './FilePreviewModal';
-import RemoteControlSection from './RemoteControlSection';
-import SmartInboxSection from './SmartInboxSection';
 import { LanguageToggle, useI18n } from './I18nProvider';
 import type { MessageKey } from '../i18n';
 import ThemeToggle from './ThemeToggle';
@@ -43,6 +40,10 @@ import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
 import { ClipboardIcon, InboxIcon, LinkIcon, RemoteIcon, SendIcon } from './icons';
 import type { ComponentType } from 'react';
+
+const DiagnosticsSection = lazy(() => import('./DiagnosticsSection'));
+const RemoteControlSection = lazy(() => import('./RemoteControlSection'));
+const SmartInboxSection = lazy(() => import('./SmartInboxSection'));
 
 type Tab = MobileTab;
 type UploadState = 'queued' | 'uploading' | 'verifying' | 'done' | 'mismatch' | 'cancelled' | 'error';
@@ -1948,6 +1949,7 @@ export default function MobileApp() {
           )}
 
           {tab === 'files' && (
+            <Suspense fallback={<p role="status" className="mt-4 text-sm text-slate-300">{t('common.loading')}</p>}>
             <SmartInboxSection
               mode="mobile"
               className="mt-4"
@@ -1975,6 +1977,7 @@ export default function MobileApp() {
               downloads={downloads}
               fallbackFiles={files}
             />
+            </Suspense>
           )}
 
           {tab === 'clip' && (
@@ -2110,7 +2113,7 @@ export default function MobileApp() {
                     serverUrl={status?.localUrl ?? status?.lanUrl ?? location.origin}
                     onCopyText={copyText}
                   />
-                  <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
+                  <Suspense fallback={<p role="status" className="text-sm text-slate-300">{t('common.loading')}</p>}><DiagnosticsSection onCopyText={(t) => void copyText(t)} /></Suspense>
                 </div>
               </details>
             </section>
@@ -2135,6 +2138,7 @@ export default function MobileApp() {
           )}
 
           {tab === 'remote' && (
+            <Suspense fallback={<p role="status" className="mt-4 text-sm text-slate-300">{t('common.loading')}</p>}>
             <RemoteControlSection
               remoteEnabled={serverSettings ? serverSettings.remoteEnabled : null}
               capabilities={capabilities}
@@ -2144,6 +2148,7 @@ export default function MobileApp() {
               onAuthLoss={handleAuthLoss}
               onToast={toast}
             />
+            </Suspense>
           )}
 
           {(tab === 'send' || tab === 'files') && (

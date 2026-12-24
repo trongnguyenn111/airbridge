@@ -13,6 +13,17 @@ import { interpretSavedReceipt, TransferMeter, type TransferMetrics } from './tr
 export const RESUMABLE_STORAGE_KEY = 'airbridge_resumable_uploads';
 export const DEFAULT_UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB
 
+/**
+ * Chunk thích ứng theo dung lượng: file nhỏ giữ 2 MiB để nối tiếp mịn;
+ * video lớn dùng 4–8 MiB để giảm số request + số lần fsync metadata trên PC.
+ * Trần 8 MiB khớp RESUMABLE_MAX_CHUNK_BYTES phía server.
+ */
+export function chooseUploadChunkBytes(fileSize: number): number {
+  if (!Number.isFinite(fileSize) || fileSize < 32 * 1024 * 1024) return DEFAULT_UPLOAD_CHUNK_BYTES;
+  if (fileSize < 128 * 1024 * 1024) return 4 * 1024 * 1024;
+  return 8 * 1024 * 1024;
+}
+
 export type UploadChecksumStatus = 'verifying' | 'verified' | 'mismatch' | 'unverified';
 
 export interface ResumableUploadProgress extends TransferMetrics {
@@ -202,7 +213,7 @@ export async function uploadFileResumable<TFile = unknown>(
     folderBatchId,
     token,
     baseUrl = '',
-    chunkSize: requestedChunkSize = DEFAULT_UPLOAD_CHUNK_BYTES,
+    chunkSize: requestedChunkSize = chooseUploadChunkBytes(file.size),
     kind = 'upload',
     maxClientHashBytes = getClientSha256MaxBytes(),
     expectedSha256Override,

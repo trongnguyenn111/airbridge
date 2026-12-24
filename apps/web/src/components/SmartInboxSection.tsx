@@ -12,6 +12,7 @@ import {
   type PlatformCapabilities,
 } from '../api';
 import {
+  inboxSearchHaystack,
   isBulkDeletableInboxItem,
   listInboxExtensions,
   matchesInboxDateRange,
@@ -20,6 +21,7 @@ import {
   summarizeInboxSelection,
 } from '../inbox-filter';
 import { getPreviewKind } from '../preview';
+import { buildSafeOffloadReceipt, summarizeSafeOffload } from '../safe-offload';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -78,6 +80,7 @@ type FilterId =
   | 'link'
   | 'text'
   | 'duplicates'
+  | 'event'
   | 'warnings';
 
 const PRIMARY_FILTERS: { id: FilterId; label: string }[] = [
@@ -93,6 +96,7 @@ const EXTRA_FILTERS: { id: FilterId; label: string }[] = [
   { id: 'archives', label: 'File nén' },
   { id: 'other', label: 'Khác' },
   { id: 'duplicates', label: 'Trùng nội dung' },
+  { id: 'event', label: 'Tường sự kiện' },
   { id: 'warnings', label: 'Cần chú ý' },
 ];
 
@@ -261,6 +265,7 @@ function matchesFilter(item: InboxItem, filter: FilterId): boolean {
   if (filter === 'link') return item.kind === 'link';
   if (filter === 'text') return item.kind === 'text';
   if (filter === 'duplicates') return Boolean(item.isDuplicate);
+  if (filter === 'event') return item.source === 'guest' && item.kind === 'file' && (item.category === 'images' || item.category === 'videos');
   if (filter === 'warnings') return isWarningItem(item);
   return item.kind === 'file' && item.category === filter;
 }
@@ -308,6 +313,7 @@ export default function SmartInboxSection({
   const [zipDownloading, setZipDownloading] = useState(false);
   const [deleteNotice, setDeleteNotice] = useState('');
   const [deleteError, setDeleteError] = useState('');
+  const [visibleCount, setVisibleCount] = useState(60);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
   const selectBusy = bulkDeleting || zipDownloading;
 
@@ -318,20 +324,39 @@ export default function SmartInboxSection({
   }, [confirmDangerousFolderId]);
 
   const warningCount = useMemo(() => items.filter(isWarningItem).length, [items]);
+  const safeOffload = useMemo(() => summarizeSafeOffload(items), [items]);
+
+  function downloadSafeOffloadReceipt() {
+    const blob = new Blob([buildSafeOffloadReceipt(safeOffload, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-safe-offload-receipt.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   const extensions = useMemo(() => listInboxExtensions(items), [items]);
 
+  const searchIndex = useMemo(
+    () => new Map(items.map((item) => [item.id, inboxSearchHaystack(item)])),
+    [items],
+  );
   const filteredItems = useMemo(
     () =>
       items.filter(
         (item) =>
           matchesFilter(item, filter) &&
-          matchesInboxSearch(item, query) &&
+          matchesInboxSearch(item, query, searchIndex.get(item.id)) &&
           matchesInboxDateRange(item, dateFrom, dateTo) &&
           matchesInboxExtension(item, extFilter),
       ),
-    [items, filter, query, dateFrom, dateTo, extFilter],
+    [items, filter, query, dateFrom, dateTo, extFilter, searchIndex],
   );
+  const visibleItems = useMemo(() => filteredItems.slice(0, visibleCount), [filteredItems, visibleCount]);
+  useEffect(() => { setVisibleCount(60); }, [filter, query, dateFrom, dateTo, extFilter]);
 
   const selectableFiltered = useMemo(
     () => filteredItems.filter(isBulkDeletableInboxItem),
@@ -504,6 +529,36 @@ export default function SmartInboxSection({
             {sendingText ? 'Đang lưu…' : 'Lưu vào Hộp thư'}
           </button>
         </form>
+      )}
+
+      {safeOffload.count > 0 && (
+        <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-emerald-50">{t('inbox.offloadTitle')}</p>
+              <p className="mt-1 text-sm text-slate-100">
+                {t('inbox.offloadBody', {
+                  count: safeOffload.count,
+                  size: formatBytes(safeOffload.reclaimableBytes),
+                })}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                {t('inbox.offloadDetail', {
+                  shots: `${safeOffload.screenshots.count} (${formatBytes(safeOffload.screenshots.bytes)})`,
+                  videos: `${safeOffload.largeVideos.count} (${formatBytes(safeOffload.largeVideos.bytes)})`,
+                  dupes: safeOffload.duplicateCopies.count,
+                })}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={downloadSafeOffloadReceipt}
+              className="btn-soft min-h-[44px] shrink-0 !rounded-xl !px-3.5 text-sm"
+            >
+              {t('inbox.offloadReceipt')}
+            </button>
+          </div>
+        </div>
       )}
 
       {items.length > 0 && (
@@ -851,7 +906,7 @@ export default function SmartInboxSection({
       )}
 
       <ul className="mt-4 space-y-3">
-        {filteredItems.map((item) => {
+        {visibleItems.map((item) => {
           const fileRef = item.kind === 'file' && !item.quarantined ? toFileItem(item) : null;
           const previewKind = fileRef ? getPreviewKind(fileRef.name) : 'none';
           const canPreview = Boolean(fileRef && onPreviewFile && previewKind !== 'none');
@@ -1278,6 +1333,11 @@ export default function SmartInboxSection({
           );
         })}
       </ul>
+      {filteredItems.length > visibleItems.length && (
+        <button type="button" onClick={() => setVisibleCount((n) => n + 60)} className="btn-soft mt-4 min-h-[44px] w-full text-sm">
+          Hiện thêm 60 mục ({visibleItems.length}/{filteredItems.length})
+        </button>
+      )}
 
       {/* Các file có sẵn trong thư mục nhận (tạo ngoài luồng Hộp thư) để tải/xem trước trên mobile */}
       {mode === 'mobile' && unindexedFiles.length > 0 && (

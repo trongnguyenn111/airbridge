@@ -118,6 +118,12 @@ export default function GuestAccessSection({
         </button>
       </div>
 
+      <div className="mt-4 rounded-2xl border border-cyan-400/35 bg-cyan-500/[0.08] px-4 py-3.5">
+        <p className="font-semibold text-cyan-50">Tường ảnh sự kiện</p>
+        <p className="mt-1 text-sm text-slate-200">Sinh nhật, lớp học, đi chơi: cả nhóm quét một QR thả ảnh/video gốc vào PC, không cài app, không xem được file của nhau. Xem lại ở Hộp thư → Thêm → Tường sự kiện.</p>
+        <button type="button" disabled={creating} onClick={() => { setLabel('Tường ảnh sự kiện'); setTtlMinutes(60); void onCreateSession({ label: 'Tường ảnh sự kiện', ttlMinutes: 60 }); }} className="btn-primary mt-3 min-h-[44px] !rounded-xl !px-4 text-sm">Mở Tường ảnh sự kiện 60 phút</button>
+      </div>
+
       {/* Khu tạo QR khách gọn gàng: 1 nút chính nổi bật nhất */}
       <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
         <input

@@ -6096,6 +6096,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       // setHeaders bên dưới là nguồn duy nhất — nếu không, header của `send`
       // ghi đè sau setHeaders. Xem staticCacheControl.
       cacheControl: false,
+      preCompressed: true,
       setHeaders: (res, filePath) => {
         res.setHeader("Cache-Control", staticCacheControl(filePath));
       },

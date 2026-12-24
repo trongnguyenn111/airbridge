@@ -565,6 +565,18 @@ const RAW = {
     'Could not create ZIP archive — check your connection and retry',
     '无法创建 ZIP 压缩包——请检查连接后重试',
   ],
+  'inbox.offloadTitle': ['Bản sao đã xác minh trên PC', 'Verified copy on PC', '已在电脑上验证的副本'],
+  'inbox.offloadBody': [
+    '{count} ảnh/video đã verified trên PC · tổng tệp đã nhận {size}. Không phải dung lượng iPhone chắc chắn trống thêm.',
+    '{count} verified photos/videos are on this PC · received files total {size}. This is not guaranteed extra free iPhone space.',
+    '{count} 张已验证照片/视频已在电脑上 · 已接收文件共 {size}。这不保证 iPhone 实际新增可用空间。',
+  ],
+  'inbox.offloadDetail': [
+    'Ảnh chụp màn hình: {shots} · Video lớn: {videos} · Bản trùng không cộng dồn: {dupes}. Safari có thể đã chuyển mã khi chọn ảnh; chỉ xoá sau khi kiểm tra bản PC và iCloud Photos. AirBridge không tự xoá iPhone.',
+    'Screenshots: {shots} · Large videos: {videos} · Duplicate copies not double-counted: {dupes}. Delete only after checking the PC copies; AirBridge never deletes from iPhone.',
+    '截图：{shots} · 大视频：{videos} · 重复副本不重复计算：{dupes}。请先检查电脑副本再删除；AirBridge 不会自动删除 iPhone 文件。',
+  ],
+  'inbox.offloadReceipt': ['Tải biên nhận an toàn', 'Download safety receipt', '下载安全回执'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

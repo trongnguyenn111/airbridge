@@ -35,21 +35,16 @@ export function foldVietnamese(text: string): string {
  * do) trong tên/nội dung/link/người gửi/đường dẫn/nhãn loại của mục.
  * "dep anh" và "ảnh đẹp" đều khớp file "Ảnh đẹp.jpg".
  */
-export function matchesInboxSearch(item: InboxFilterItem, query: string): boolean {
+export function inboxSearchHaystack(item: InboxFilterItem): string {
+  return foldVietnamese([
+    item.title, item.text ?? '', item.url ?? '', item.from,
+    item.relativePath ?? '', item.categoryLabel ?? '', item.duplicateOf ?? '', item.warning ?? '',
+  ].join('\n'));
+}
+
+export function matchesInboxSearch(item: InboxFilterItem, query: string, haystack = inboxSearchHaystack(item)): boolean {
   const tokens = foldVietnamese(query).split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
-  const haystack = foldVietnamese(
-    [
-      item.title,
-      item.text ?? '',
-      item.url ?? '',
-      item.from,
-      item.relativePath ?? '',
-      item.categoryLabel ?? '',
-      item.duplicateOf ?? '',
-      item.warning ?? '',
-    ].join('\n'),
-  );
   return tokens.every((token) => haystack.includes(token));
 }
 
