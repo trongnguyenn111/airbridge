@@ -25,6 +25,7 @@ import { decideBootstrapSession, defaultDeviceName, loadSavedMobileTab, saveMobi
 import { matchDesktopShortcut } from '../shortcuts';
 import { formatEta, formatSpeed, matchesClipSearch, sentVsSavedLabel } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
+import { aggregateTransfer, runParallelQueue, type QueueWorkerResult } from '../upload-queue';
 import DiagnosticsSection from './DiagnosticsSection';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
@@ -158,7 +159,7 @@ export default function MobileApp() {
   const queueRunningRef = useRef(false);
   const queuePausedRef = useRef(false);
   const processQueueRef = useRef<() => Promise<void>>(async () => {});
-  const activeUploadAbortRef = useRef<{ jobId: number; controller: AbortController } | null>(null);
+  const activeUploadAbortsRef = useRef<Map<number, AbortController>>(new Map());
   const downloadAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const wsRef = useRef<ReconnectingWsHandle | null>(null);
   const pendingFocusClipSearchRef = useRef(false);
@@ -224,7 +225,8 @@ export default function MobileApp() {
 
   const handleAuthLoss = useCallback(
     (reason = 'Thiết bị đã bị ngắt ghép đôi trên PC. Hãy quét lại mã QR hoặc nhập PIN mới.') => {
-      activeUploadAbortRef.current?.controller.abort();
+      for (const ctrl of activeUploadAbortsRef.current.values()) ctrl.abort();
+      activeUploadAbortsRef.current.clear();
       for (const ctrl of downloadAbortsRef.current.values()) ctrl.abort();
       downloadAbortsRef.current.clear();
       pendingQueueRef.current.length = 0;
@@ -395,7 +397,8 @@ export default function MobileApp() {
   useEffect(() => {
     const dlAborts = downloadAbortsRef.current;
     return () => {
-      activeUploadAbortRef.current?.controller.abort();
+      for (const ctrl of activeUploadAbortsRef.current.values()) ctrl.abort();
+      activeUploadAbortsRef.current.clear();
       for (const ctrl of dlAborts.values()) ctrl.abort();
       dlAborts.clear();
     };
@@ -543,20 +546,16 @@ export default function MobileApp() {
     );
   }, []);
 
-  const processQueue = useCallback(async () => {
-    if (queueRunningRef.current || queuePausedRef.current) return;
-    queueRunningRef.current = true;
-    try {
-      while (pendingQueueRef.current.length > 0 && !queuePausedRef.current) {
-        const jobId = pendingQueueRef.current.shift()!;
+  // Round C: tối đa 3 file gửi song song, mỗi file giữ nguyên resumable riêng.
+  const uploadOne = useCallback(async (jobId: number): Promise<QueueWorkerResult> => {
         const file = jobFilesRef.current.get(jobId);
-        if (!file) continue;
+        if (!file) return 'continue';
         const folder = jobFolderRef.current.get(jobId);
         const jobKind = jobKindRef.current.get(jobId);
         const displayName = folder?.relativePath ?? file.name;
 
         const controller = new AbortController();
-        activeUploadAbortRef.current = { jobId, controller };
+        activeUploadAbortsRef.current.set(jobId, controller);
 
         setJobs((prev) =>
           prev.map((x) =>
@@ -681,7 +680,7 @@ export default function MobileApp() {
             );
             recordTransfer(displayName, 'upload', file.size, 'error', undefined, { file });
             handleAuthLoss(message);
-            break;
+            return 'stop';
           } else {
             const message = toVietnameseError(err, 'Gửi file chưa thành công — hãy bấm Gửi lại.', 'upload');
             setJobs((prev) =>
@@ -696,21 +695,34 @@ export default function MobileApp() {
             if (isNetworkError(err) && pendingQueueRef.current.length > 0) {
               queuePausedRef.current = true;
               setQueuePaused(true);
-              break;
+              return 'pause';
             }
           }
         } finally {
-          if (activeUploadAbortRef.current?.jobId === jobId) {
-            activeUploadAbortRef.current = null;
-          }
+          activeUploadAbortsRef.current.delete(jobId);
         }
-      }
+    return 'continue';
+  }, [handleAuthLoss, recordTransfer, toast, updateJobProgress]);
+
+  const processQueue = useCallback(async () => {
+    if (queueRunningRef.current || queuePausedRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      await runParallelQueue({
+        takeNext: () => pendingQueueRef.current.shift(),
+        isPaused: () => queuePausedRef.current,
+        worker: uploadOne,
+      });
     } finally {
       queueRunningRef.current = false;
       void loadFiles();
       void loadInbox();
+      // File xếp hàng đúng lúc hàng đợi vừa rỗng: chạy tiếp, không để kẹt.
+      if (pendingQueueRef.current.length > 0 && !queuePausedRef.current) {
+        void processQueueRef.current();
+      }
     }
-  }, [handleAuthLoss, loadFiles, loadInbox, recordTransfer, toast, updateJobProgress]);
+  }, [loadFiles, loadInbox, uploadOne]);
 
   useEffect(() => {
     processQueueRef.current = processQueue;
@@ -937,8 +949,9 @@ export default function MobileApp() {
   }
 
   function cancelUploadJob(jobId: number) {
-    if (activeUploadAbortRef.current?.jobId === jobId) {
-      activeUploadAbortRef.current.controller.abort();
+    const active = activeUploadAbortsRef.current.get(jobId);
+    if (active) {
+      active.abort();
       return;
     }
     const idx = pendingQueueRef.current.indexOf(jobId);
@@ -973,7 +986,7 @@ export default function MobileApp() {
         queuedIds.has(x.id) ? { ...x, state: 'cancelled', speedBps: 0, etaSec: null } : x,
       ),
     );
-    activeUploadAbortRef.current?.controller.abort();
+    for (const ctrl of activeUploadAbortsRef.current.values()) ctrl.abort();
   }
 
   function retryUploadJob(jobId: number) {
@@ -1308,6 +1321,7 @@ export default function MobileApp() {
     }
   }
 
+  const queueAggregate = useMemo(() => aggregateTransfer(jobs), [jobs]);
   const queueStats = useMemo(() => {
     let uploading = 0; let queued = 0; let done = 0; let cancelled = 0; let error = 0;
     for (const j of jobs) {
@@ -1762,6 +1776,16 @@ export default function MobileApp() {
                       )}
                     </div>
                   </div>
+
+                  {queueAggregate.activeCount > 0 && (
+                    <p role="status" className="mt-2 text-xs text-slate-300">
+                      {t('queue.aggregate', {
+                        count: String(queueAggregate.activeCount),
+                        speed: formatSpeed(queueAggregate.speedBps),
+                        eta: queueAggregate.etaSec === null ? '…' : formatEta(queueAggregate.etaSec),
+                      })}
+                    </p>
+                  )}
 
                   <ul className="mt-3 space-y-3">
                     {jobs.map((j) => {

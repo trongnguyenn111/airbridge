@@ -7,6 +7,7 @@ import {
   type Device,
 } from '../api';
 import { useToast } from './Toasts';
+import { runParallelQueue } from '../upload-queue';
 
 interface DesktopSendSectionProps {
   devices: Device[];
@@ -61,7 +62,12 @@ export default function DesktopSendSection({
       return;
     }
 
-    for (const file of files) {
+    // Round C: gửi song song tối đa 3 file như phía điện thoại.
+    const pending = [...files];
+    await runParallelQueue({
+      takeNext: () => pending.shift(),
+      isPaused: () => false,
+      worker: async (file) => {
       const id = ++seqRef.current;
       setJobs((prev) => [{ id, name: file.name, size: file.size, pct: 0, state: 'sending' as const }, ...prev].slice(0, 20));
       try {
@@ -84,7 +90,9 @@ export default function DesktopSendSection({
         setJobs((prev) => prev.map((x) => (x.id === id ? { ...x, state: 'error', note: msg } : x)));
         toast(msg, 'error');
       }
-    }
+      return 'continue' as const;
+      },
+    });
   }
 
   const handleSendFilesRef = useRef(handleSendFiles);

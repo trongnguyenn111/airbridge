@@ -316,6 +316,11 @@ const RAW = {
     'iPhone 发送的文本会自动进入 Windows 剪贴板（按 Ctrl+V 粘贴）。如需发回 iPhone，在下方输入后发送。',
   ],
 
+  'queue.aggregate': [
+    'Đang gửi {count} file cùng lúc · tổng tốc độ {speed} · còn khoảng {eta}',
+    'Sending {count} files at once · total {speed} · about {eta} left',
+    '正在同时发送 {count} 个文件 · 总速度 {speed} · 约还需 {eta}',
+  ],
   'preview.btnImage': ['👁️ Xem ảnh', '👁️ View image', '👁️ 查看图片'],
   'preview.btnVideo': ['▶️ Xem video', '▶️ Play video', '▶️ 播放视频'],
   'preview.btnAudio': ['🎵 Nghe', '🎵 Play audio', '🎵 播放音频'],
