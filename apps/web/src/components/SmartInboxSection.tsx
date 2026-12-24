@@ -1679,6 +1679,27 @@ export default function SmartInboxSection({
               </span>
             ))}
             <button type="button" onClick={() => downloadTextFile('airbridge-inbox-local-store.txt', buildLocalStoreExport(pinnedIds.length, savedViews))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">Export local</button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(t('inbox.clearLocalConfirm'))) return;
+                try {
+                  for (const key of Object.keys(localStorage)) {
+                    if (key.startsWith('airbridge:inbox-')) localStorage.removeItem(key);
+                  }
+                } catch { /* ignore */ }
+                setPinnedIds([]);
+                setSavedViews([]);
+                setPreset('none');
+                setSortMode('newest');
+                setCompactCards(false);
+                setShowIntelligence(true);
+                setDownloadNotice(t('inbox.clearLocalData'));
+              }}
+              className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs"
+            >
+              {t('inbox.clearLocalData')}
+            </button>
           </div>
 
           {showExtraFilters && (
@@ -1940,11 +1961,12 @@ export default function SmartInboxSection({
 
       {items.length > 0 && filteredItems.length === 0 && (
         <div className="mt-4 rounded-2xl border border-white/12 bg-white/[0.04] px-4 py-5 text-center text-sm text-slate-300">
-          <p>Không thấy mục nào phù hợp{query ? ` với “${query}”` : ''}.</p>
+          <p>{preset === 'pinned' && pinnedIds.length === 0 ? t('inbox.emptyPinned') : `Không thấy mục nào phù hợp${query ? ` với “${query}”` : ''}.`}</p>
           <button
             type="button"
             onClick={() => {
               setFilter('all');
+              setPreset('none');
               setQuery('');
               setDateFrom('');
               setDateTo('');

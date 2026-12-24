@@ -111,3 +111,13 @@
 | Ngày đo | Máy PC (Windows) | Máy iPhone (iOS) | Mạng Wi-Fi | Tốc độ upload thật | Tốc độ download thật | Ghi chú / lỗi gặp |
 | --- | --- | --- | --- | --- | --- | --- |
 | *Chưa đo* | — | — | — | — | — | — |
+
+
+### 3.4. v1.5 local — kiểm chứng máy thật còn nợ (UNMEASURED)
+
+- [ ] iPhone thật quét QR **Khác mạng / 4G**, gửi file vào khu cách ly, chủ PC duyệt — UNMEASURED.
+- [ ] Windows/Dell thật cài Setup v1.5, SmartScreen, autostart — UNMEASURED.
+- [ ] Kéo thả file Hộp thư ra Explorer Windows thật — UNMEASURED.
+- [ ] Wake Lock/clipboard iOS thật khi truyền file lớn — UNMEASURED.
+- [ ] Cảm ứng thật: ghim sao, preset, sắp xếp, Focus Mode trên iPhone Safari — UNMEASURED.
+- [ ] Zoom 200% + dark mode + font scaling trên máy thật — UNMEASURED.

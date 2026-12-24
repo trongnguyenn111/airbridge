@@ -813,6 +813,9 @@ const RAW = {
   'inbox.unpinItem': ['Bỏ ghim mục này', 'Unpin this item', '取消固定'],
   'inbox.saveView': ['Lưu view hiện tại', 'Save current view', '保存当前视图'],
   'inbox.savedViews': ['View đã lưu (chỉ trong trình duyệt này)', 'Saved views (this browser only)', '已保存视图（仅此浏览器）'],
+  'inbox.clearLocalData': ['Xóa dữ liệu local Hộp thư', 'Clear inbox local data', '清除收件箱本地数据'],
+  'inbox.clearLocalConfirm': ['Xóa ghim/view/tùy chọn local? Không xóa file trên PC.', 'Clear local pins/views/preferences? PC files are not deleted.', '清除本地固定/视图/偏好？不会删除 PC 文件。'],
+  'inbox.emptyPinned': ['Chưa ghim mục nào — bấm ☆ trên thẻ file để ghim.', 'No pinned items yet — tap ☆ on a file card to pin it.', '尚无固定项 — 点击文件卡上的 ☆ 固定。'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
