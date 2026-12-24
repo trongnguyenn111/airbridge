@@ -10,8 +10,14 @@
         "to": "airbridge/server",
         "filter": [
           "dist/**",
-          "node_modules/**",
           "package.json"
+        ]
+      },
+      {
+        "from": "../../deploy-server/node_modules",
+        "to": "airbridge/server/node_modules",
+        "filter": [
+          "**/*"
         ]
       },
       {

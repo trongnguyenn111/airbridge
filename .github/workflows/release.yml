@@ -41,8 +41,73 @@ jobs:
         # copy thẳng vào extraResources sẽ gãy module khi đóng gói.
         # pnpm deploy tạo deploy-server/ tự chứa (gồm @airbridge/shared).
         run: pnpm --filter @airbridge/server deploy --prod --legacy deploy-server
+      - name: Giải tham chiếu symlink/junction và kiểm chứng deploy-server
+        # Biến mọi symlink/junction trong deploy-server thành tệp/thư mục thật để
+        # electron-builder đóng gói đầy đủ node_modules; thất bại ngay nếu thiếu tệp.
+        run: node scripts/prepare-deploy-server.mjs deploy-server
+      - name: Kiểm thử smoke server đóng gói bằng node thuần
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(node -e 'const fs=require("node:fs"),os=require("node:os"),path=require("node:path");console.log(fs.mkdtempSync(path.join(os.tmpdir(),"airbridge-pkg-smoke-")).replaceAll("\\","/"))')"
+          WEB_DIST="$(node -e 'const path=require("node:path");console.log(path.resolve("apps/web/dist").replaceAll("\\","/"))')"
+          DATA_DIR="$TMP_DIR/data"
+          DL_DIR="$TMP_DIR/downloads"
+          LOG_FILE="$TMP_DIR/server.log"
+          RESP_FILE="$TMP_DIR/resp.tmp"
+          SERVER_PID=""
+          cleanup() {
+            if [ -n "$SERVER_PID" ]; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              sleep 0.5
+              if kill -0 "$SERVER_PID" 2>/dev/null; then
+                kill -9 "$SERVER_PID" 2>/dev/null || true
+              fi
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            node -e "const fs=require('node:fs');fs.rmSync(process.argv[1],{recursive:true,force:true,maxRetries:5,retryDelay:200})" "$TMP_DIR" || true
+          }
+          trap cleanup EXIT
+
+          AIRBRIDGE_PORT=18765 \
+          AIRBRIDGE_DATA_DIR="$DATA_DIR" \
+          AIRBRIDGE_DOWNLOAD_DIR="$DL_DIR" \
+          AIRBRIDGE_WEB_DIST="$WEB_DIST" \
+          node deploy-server/dist/index.js >"$LOG_FILE" 2>&1 &
+          SERVER_PID=$!
+
+          READY=0
+          for _ in $(seq 1 40); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Server thoát sớm trong lúc khởi động:"
+              cat "$LOG_FILE" || true
+              exit 1
+            fi
+            STATUS="$(curl -s --max-time 2 -o "$RESP_FILE" -w "%{http_code}" http://127.0.0.1:18765/api/health || true)"
+            if [ "$STATUS" = "200" ]; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+
+          if [ "$READY" != "1" ]; then
+            echo "Hết thời gian chờ /api/health trả 200 (20s):"
+            cat "$LOG_FILE" || true
+            exit 1
+          fi
+
+          DESKTOP_STATUS="$(curl -s --max-time 5 -o "$RESP_FILE" -w "%{http_code}" http://127.0.0.1:18765/desktop)"
+          if [ "$DESKTOP_STATUS" != "200" ]; then
+            echo "/desktop trả HTTP $DESKTOP_STATUS (kỳ vọng 200):"
+            cat "$LOG_FILE" || true
+            exit 1
+          fi
+          echo "Smoke deploy-server OK: /api/health=200, /desktop=$DESKTOP_STATUS"
       - name: Đóng gói Electron NSIS + Portable (.exe)
         run: pnpm --filter @airbridge/desktop dist:win
+      - name: Kiểm chứng tài nguyên server trong bản đóng gói Electron
+        run: node scripts/prepare-deploy-server.mjs --verify-only release/win-unpacked/resources/airbridge/server
       - name: Tải artifact .exe
         uses: actions/upload-artifact@v4
         with:

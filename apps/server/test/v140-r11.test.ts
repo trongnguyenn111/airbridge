@@ -9,6 +9,11 @@
 import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildDropErrorDataUrl,
+  buildDropLoadingDataUrl,
+  DROP_WINDOW_BG_COLOR,
+  escapeHtml,
+  formatServerExitStatus,
   GLOBAL_SHORTCUT_ACCELERATOR,
   GLOBAL_SHORTCUT_LABEL,
   parseReceiveEvent,
@@ -273,5 +278,53 @@ describe("r11 cài đặt thông báo/phím tắt", () => {
     // Sự kiện inbox đi kèm không tạo thông báo thứ hai.
     const notes = received.map((m) => parseReceiveEvent(m)).filter(Boolean);
     expect(notes).toHaveLength(1);
+  });
+});
+
+describe("desktop: trang chờ/lỗi cửa sổ kéo-thả và trạng thái thoát server", () => {
+  it("trang chờ data: URL tiếng Việt có nền tối và chữ Đang khởi động AirBridge…", () => {
+    const url = buildDropLoadingDataUrl();
+    expect(url.startsWith("data:text/html;charset=utf-8,")).toBe(true);
+    const html = decodeURIComponent(url.slice("data:text/html;charset=utf-8,".length));
+    expect(html).toContain("Đang khởi động AirBridge…");
+    expect(html).toContain(DROP_WINDOW_BG_COLOR);
+  });
+
+  it("trang lỗi thoát HTML an toàn, hiện đường dẫn server.log, mã thoát và hướng dẫn thử lại", () => {
+    expect(escapeHtml(`<a href="x">&'test'</a>`)).toBe(
+      "&lt;a href=&quot;x&quot;&gt;&amp;&#39;test&#39;&lt;/a&gt;",
+    );
+    const url = buildDropErrorDataUrl({
+      logPath: `C:\\Users\\A&B\\<AirBridge>\\logs\\server.log`,
+      exitCode: 1,
+      errorDetail: "ERR_MODULE_NOT_FOUND <fastify>",
+    });
+    expect(url.startsWith("data:text/html;charset=utf-8,")).toBe(true);
+    const html = decodeURIComponent(url.slice("data:text/html;charset=utf-8,".length));
+    expect(html).toContain("Không thể khởi động máy chủ AirBridge");
+    expect(html).toContain("Mã thoát máy chủ: 1");
+    expect(html).toContain("C:\\Users\\A&amp;B\\&lt;AirBridge&gt;\\logs\\server.log");
+    expect(html).toContain("ERR_MODULE_NOT_FOUND &lt;fastify&gt;");
+    expect(html).not.toContain("<AirBridge>");
+    expect(html).toContain("Cách thử lại");
+  });
+
+  it("định dạng trạng thái Tray khi server dừng sớm/đã dừng kèm mã thoát và đường dẫn log", () => {
+    expect(
+      formatServerExitStatus({
+        code: 1,
+        signal: null,
+        exitedEarly: true,
+        logPath: "C:\\logs\\server.log",
+      }),
+    ).toBe("Trạng thái: server dừng sớm (mã 1) · log: C:\\logs\\server.log");
+    expect(
+      formatServerExitStatus({
+        code: null,
+        signal: "SIGTERM",
+        exitedEarly: false,
+        logPath: "/tmp/server.log",
+      }),
+    ).toBe("Trạng thái: server đã dừng (mã SIGTERM) · log: /tmp/server.log");
   });
 });

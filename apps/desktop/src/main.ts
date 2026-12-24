@@ -18,6 +18,10 @@ import {
   unregisterExplorerContextMenu,
 } from "./windows-integration";
 import {
+  buildDropErrorDataUrl,
+  buildDropLoadingDataUrl,
+  DROP_WINDOW_BG_COLOR,
+  formatServerExitStatus,
   GLOBAL_SHORTCUT_ACCELERATOR,
   GLOBAL_SHORTCUT_LABEL,
   parseReceiveEvent,
@@ -34,6 +38,12 @@ const DROP_WINDOW_URL = `http://localhost:${PORT}/desktop?mode=drop`;
 let tray: Tray | null = null;
 let dropWindow: BrowserWindow | null = null;
 let serverProc: ChildProcess | null = null;
+let serverLogStream: fs.WriteStream | null = null;
+let serverReady = false;
+let serverExited = false;
+let lastServerExitCode: number | null = null;
+let lastServerSignal: NodeJS.Signals | null = null;
+let lastServerError: string | null = null;
 let statusLabel = "Trạng thái: đang khởi động…";
 let contextMenuEnabled = false;
 // Đồng bộ từ /api/settings (mặc định BẬT cả hai, khớp DEFAULT_SETTINGS phía server).
@@ -54,6 +64,7 @@ interface RuntimePaths {
   dataDir: string;
   downloadDir: string;
   iconPath: string;
+  serverLogPath: string;
 }
 
 interface PairedDeviceSummary {
@@ -77,18 +88,50 @@ function resolvePaths(): RuntimePaths {
     iconPath: packaged
       ? path.join(process.resourcesPath, "assets", "icon.png")
       : path.resolve(__dirname, "..", "assets", "icon.png"),
+    serverLogPath: path.join(app.getPath("userData"), "logs", "server.log"),
   };
 }
 
+function appendServerLog(line: string): void {
+  if (!serverLogStream || serverLogStream.destroyed) return;
+  try {
+    serverLogStream.write(`[${new Date().toISOString()}] ${line}\n`);
+  } catch {
+    /* không làm crash tiến trình chính nếu ghi log lỗi */
+  }
+}
+
 function startServer(paths: RuntimePaths): void {
+  serverReady = false;
+  serverExited = false;
+  lastServerExitCode = null;
+  lastServerSignal = null;
+  lastServerError = null;
+
+  try {
+    fs.mkdirSync(path.dirname(paths.serverLogPath), { recursive: true });
+    serverLogStream?.end();
+    serverLogStream = fs.createWriteStream(paths.serverLogPath, { flags: "a" });
+    serverLogStream.on("error", (err) => {
+      console.error("[AirBridge] Lỗi ghi tệp nhật ký server:", err);
+    });
+    appendServerLog(`Khởi động AirBridge server (cổng ${PORT}, entry=${paths.serverEntry})`);
+  } catch (err) {
+    console.error("[AirBridge] Không mở được tệp nhật ký server:", err);
+    serverLogStream = null;
+  }
+
   if (!fs.existsSync(paths.serverEntry)) {
-    statusLabel = "Trạng thái: chưa build server (chạy pnpm build)";
+    serverExited = true;
+    lastServerError = "Không tìm thấy tệp khởi động máy chủ (server/dist/index.js).";
+    appendServerLog(lastServerError);
+    statusLabel = `Trạng thái: chưa build server (chạy pnpm build) · log: ${paths.serverLogPath}`;
     return;
   }
   fs.mkdirSync(paths.dataDir, { recursive: true });
   fs.mkdirSync(paths.downloadDir, { recursive: true });
-  serverProc = fork(paths.serverEntry, [], {
-    // Dùng chính Electron làm Node runtime cho server.
+  const child = fork(paths.serverEntry, [], {
+    // Dùng chính Electron làm Node runtime cho server; ghi stdout/stderr vào server.log.
     execPath: process.execPath,
     env: {
       ...process.env,
@@ -98,22 +141,75 @@ function startServer(paths: RuntimePaths): void {
       AIRBRIDGE_DOWNLOAD_DIR: paths.downloadDir,
       AIRBRIDGE_WEB_DIST: paths.webDist,
     },
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
-  serverProc.on("exit", (code) => {
-    statusLabel = `Trạng thái: server đã dừng (mã ${code ?? "?"})`;
-    refreshMenu(paths);
+  serverProc = child;
+
+  const logStream = serverLogStream;
+  const pipeChunkToLog = (chunk: Buffer | string) => {
+    if (logStream && !logStream.destroyed) {
+      logStream.write(chunk);
+    }
+  };
+  child.stdout?.on("data", pipeChunkToLog);
+  child.stderr?.on("data", pipeChunkToLog);
+
+  child.on("error", (err) => {
+    lastServerError = err.message;
+    appendServerLog(`Lỗi tiến trình server: ${err.message}`);
+    if (!quitting) {
+      statusLabel = `Trạng thái: lỗi khởi động server · log: ${paths.serverLogPath}`;
+      refreshMenu(paths);
+    }
+  });
+
+  child.on("exit", (code, signal) => {
+    const exitedEarly = !serverReady;
+    serverReady = false;
+    serverExited = true;
+    lastServerExitCode = code;
+    lastServerSignal = signal;
+    appendServerLog(
+      `Tiến trình server đã thoát (mã=${code ?? "null"}, tín hiệu=${signal ?? "null"}, sớm=${exitedEarly})`,
+    );
+    if (!quitting) {
+      statusLabel = formatServerExitStatus({
+        code,
+        signal,
+        exitedEarly,
+        logPath: paths.serverLogPath,
+      });
+      refreshMenu(paths);
+    }
+  });
+
+  child.on("close", () => {
+    if (logStream && !logStream.destroyed) {
+      logStream.end();
+    }
+    if (serverLogStream === logStream) {
+      serverLogStream = null;
+    }
   });
 }
 
 async function waitForServerReady(maxWaitMs = 10_000): Promise<boolean> {
   const deadline = Date.now() + maxWaitMs;
+  let failedAfterExit = 0;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/api/health`);
-      if (res.ok) return true;
+      if (res.ok) {
+        serverReady = true;
+        return true;
+      }
     } catch {
       /* server đang khởi động */
+    }
+    // Nếu tiến trình con đã thoát sớm và kiểm tra health vẫn lỗi thì dừng chờ sớm để báo lỗi rõ.
+    if (serverExited) {
+      failedAfterExit += 1;
+      if (failedAfterExit >= 2) return false;
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -156,13 +252,13 @@ function openDropWindow(paths: RuntimePaths): void {
     return;
   }
   const icon = nativeImage.createFromPath(paths.iconPath);
-  dropWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 480,
     height: 540,
     minWidth: 380,
     minHeight: 420,
     title: "AirBridge — Kéo thả gửi sang iPhone",
-    backgroundColor: "#000000",
+    backgroundColor: DROP_WINDOW_BG_COLOR,
     autoHideMenuBar: true,
     ...(icon.isEmpty() ? {} : { icon }),
     webPreferences: {
@@ -171,10 +267,94 @@ function openDropWindow(paths: RuntimePaths): void {
       sandbox: true,
     },
   });
-  dropWindow.on("closed", () => {
-    dropWindow = null;
+  dropWindow = win;
+
+  const isAlive = (): boolean => !quitting && dropWindow === win && !win.isDestroyed();
+  let showingError = false;
+  let initialLoadActive = true;
+
+  const showErrorPage = (errorDetail?: string | null): void => {
+    if (!isAlive() || showingError) return;
+    showingError = true;
+    const errorUrl = buildDropErrorDataUrl({
+      logPath: paths.serverLogPath,
+      exitCode: lastServerExitCode,
+      signal: lastServerSignal,
+      errorDetail: errorDetail ?? lastServerError,
+    });
+    void win.loadURL(errorUrl).catch(() => {
+      /* cửa sổ có thể đã đóng giữa chừng */
+    });
+  };
+
+  win.on("closed", () => {
+    if (dropWindow === win) {
+      dropWindow = null;
+    }
   });
-  void dropWindow.loadURL(DROP_WINDOW_URL);
+
+  win.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // Chỉ xử lý lỗi khung chính; bỏ qua ERR_ABORTED (-3) và các trang data: nội bộ.
+      if (!isMainFrame || errorCode === -3 || validatedURL.startsWith("data:")) return;
+      if (initialLoadActive) {
+        // Vòng lặp tải ban đầu sẽ bắt lỗi từ loadURL và thử lại với backoff trước khi báo lỗi.
+        return;
+      }
+      showErrorPage(`Không tải được giao diện (${errorDescription || `mã ${errorCode}`}).`);
+    },
+  );
+
+  // Hiện trang chờ ngay lập tức để không bao giờ kẹt màn hình đen.
+  void win.loadURL(buildDropLoadingDataUrl()).catch(() => {
+    /* bỏ qua nếu bị hủy bởi lần tải thật ngay sau đó hoặc cửa sổ đóng */
+  });
+
+  void (async () => {
+    try {
+      const ready = await waitForServerReady(15_000);
+      if (!isAlive()) return;
+      if (!ready) {
+        initialLoadActive = false;
+        showErrorPage(
+          lastServerError ??
+            (serverExited
+              ? "Tiến trình máy chủ đã dừng trước khi sẵn sàng."
+              : "Quá thời gian chờ máy chủ AirBridge phản hồi (15 giây)."),
+        );
+        return;
+      }
+
+      const retryBackoffsMs = [500, 1000, 2000];
+      let lastLoadErr: string | null = null;
+      for (let attempt = 0; attempt <= retryBackoffsMs.length; attempt += 1) {
+        if (!isAlive()) return;
+        try {
+          await win.loadURL(DROP_WINDOW_URL);
+          initialLoadActive = false;
+          return;
+        } catch (err) {
+          if (!isAlive()) return;
+          const errNo = (err as { errno?: unknown } | null)?.errno;
+          if (errNo === -3) {
+            initialLoadActive = false;
+            return;
+          }
+          lastLoadErr = err instanceof Error ? err.message : String(err);
+          const backoffMs = retryBackoffsMs[attempt];
+          if (backoffMs !== undefined) {
+            await new Promise((r) => setTimeout(r, backoffMs));
+          }
+        }
+      }
+      initialLoadActive = false;
+      showErrorPage(lastLoadErr ?? "Không thể tải giao diện kéo-thả sau nhiều lần thử.");
+    } catch (err) {
+      initialLoadActive = false;
+      showErrorPage(err instanceof Error ? err.message : String(err));
+    }
+  })();
 }
 
 /** Phím tắt toàn cục: đang hiện và có tiêu điểm thì ẩn, còn lại mở/đưa lên trước. */
@@ -435,16 +615,20 @@ async function fetchStatus(paths: RuntimePaths, attempt = 0): Promise<void> {
       };
     };
     const data = body.data ?? {};
+    serverReady = true;
     statusLabel = `Trạng thái: đang chạy v${data.version ?? "?"} · ${data.devices ?? 0} thiết bị · cổng ${PORT}`;
     if (data.effectiveDownloadDir) paths.downloadDir = data.effectiveDownloadDir;
     // Đồng bộ công tắc thông báo/phím tắt người dùng đổi trong trang Cài đặt.
     if (data.settings) applyDesktopSettings(data.settings, paths);
   } catch {
-    statusLabel = "Trạng thái: server chưa phản hồi";
-    // Server vừa khởi động có thể chưa kịp nghe cổng: thử lại với backoff tăng dần.
-    if (attempt < 5) {
-      const delayMs = Math.min(8000, 1000 * 2 ** attempt);
-      setTimeout(() => void fetchStatus(paths, attempt + 1), delayMs);
+    // Nếu tiến trình con đã thoát, giữ nguyên statusLabel chứa mã thoát và đường dẫn server.log.
+    if (!serverExited) {
+      statusLabel = "Trạng thái: server chưa phản hồi";
+      // Server vừa khởi động có thể chưa kịp nghe cổng: thử lại với backoff tăng dần.
+      if (attempt < 5) {
+        const delayMs = Math.min(8000, 1000 * 2 ** attempt);
+        setTimeout(() => void fetchStatus(paths, attempt + 1), delayMs);
+      }
     }
   }
   refreshMenu(paths);
@@ -630,6 +814,8 @@ if (!app.requestSingleInstanceLock()) {
     }
     serverProc?.kill();
     serverProc = null;
+    serverLogStream?.end();
+    serverLogStream = null;
     tray?.destroy();
     tray = null;
   });
