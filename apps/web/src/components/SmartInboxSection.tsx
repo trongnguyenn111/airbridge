@@ -34,6 +34,7 @@ import { buildExamWeekChecklist, buildExamWeekSummaryText, summarizeExamWeek } f
 import { buildImportGuardReport, summarizeImportGuard } from '../import-guard';
 import { summarizeDuplicateRescue } from '../duplicate-rescue';
 import { summarizeStorageForecast } from '../storage-forecast';
+import { summarizeCaptionBank } from '../caption-bank';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -328,6 +329,9 @@ export default function SmartInboxSection({
   const [visibleCount, setVisibleCount] = useState(60);
   const [storageGoalGiB, setStorageGoalGiB] = useState(5);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [confirmOriginalCaption, setConfirmOriginalCaption] = useState<string | null>(null);
+  const [burstCompareGroupId, setBurstCompareGroupId] = useState<string | null>(null);
+  const [burstPreviewErrors, setBurstPreviewErrors] = useState<ReadonlySet<string>>(new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
@@ -373,6 +377,11 @@ export default function SmartInboxSection({
   const importGuard = useMemo(() => summarizeImportGuard(items), [items]);
   const duplicateRescue = useMemo(() => summarizeDuplicateRescue(items), [items]);
   const storageForecast = useMemo(() => summarizeStorageForecast(items), [items]);
+  const captionBank = useMemo(
+    () => summarizeCaptionBank(creatorPack.captions),
+    [creatorPack.captions],
+  );
+  const burstCompareGroup = burstRescue.groups.find((group) => group.id === burstCompareGroupId) ?? null;
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
     const untimed = shootSessions.filter((session) => !session.startAt);
@@ -890,9 +899,16 @@ export default function SmartInboxSection({
                         size: formatBytes(group.reviewBytes),
                       })}
                     </p>
-                    <p className="mt-1 break-all text-slate-300">
+                    <p className="mt-1 break-all text-slate-600">
                       {group.review.map((item) => item.title).join(' · ')}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => { setBurstPreviewErrors(new Set()); setBurstCompareGroupId(group.id); }}
+                      className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs"
+                    >
+                      {t('inbox.burstCompare')}
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -1129,6 +1145,80 @@ export default function SmartInboxSection({
           ) : (
             <p className="mt-2 text-xs text-slate-700">{t('inbox.storageForecastInsufficient')}</p>
           )}
+        </div>
+      )}
+
+      {captionBank.entries.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-fuchsia-400/35 bg-fuchsia-500/[0.08] px-4 py-3.5">
+          <p className="font-semibold text-fuchsia-950">
+            {t('inbox.captionBankTitle', { count: captionBank.entries.length, duplicates: captionBank.duplicateCount, hashtags: captionBank.hashtagCount })}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-700">{t('inbox.captionBankBody')}</p>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+            {captionBank.entries.slice(0, 6).map((entry) => (
+              <li key={entry.caption} className="min-w-0 rounded-xl border border-fuchsia-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800">
+                <p className="break-words">{entry.safeCaption}{entry.count > 1 ? ` ×${entry.count}` : ''}</p>
+                {(entry.hashtags.length > 0 || entry.mentions.length > 0) && (
+                  <p className="mt-1 break-words text-slate-600">{[...entry.hashtags, ...entry.mentions].join(' ')}</p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => onCopyText(entry.safeCaption)} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.copySafeCaption')}</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (entry.sensitiveCount > 0 && confirmOriginalCaption !== entry.caption) {
+                        setConfirmOriginalCaption(entry.caption);
+                        return;
+                      }
+                      setConfirmOriginalCaption(null);
+                      onCopyText(entry.caption);
+                    }}
+                    className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-xs"
+                  >
+                    {confirmOriginalCaption === entry.caption ? t('inbox.confirmOriginalCaption') : t('inbox.copyOriginalCaption')}
+                  </button>
+                  {entry.hashtags.length > 0 && (
+                    <button type="button" onClick={() => onCopyText(entry.hashtags.join(' '))} className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.copyHashtags')}</button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {burstCompareGroup && (
+        <div role="dialog" aria-modal="true" aria-label={t('inbox.burstCompareTitle')} className="mt-4 rounded-2xl border border-indigo-400/40 bg-indigo-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="font-semibold text-indigo-950">{t('inbox.burstCompareTitle')}</p>
+              <p className="mt-1 text-xs text-slate-700">{t('inbox.burstCompareBody')}</p>
+            </div>
+            <button type="button" autoFocus onClick={() => setBurstCompareGroupId(null)} className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm">{t('inbox.close')}</button>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {[burstCompareGroup.keeper, ...burstCompareGroup.review].slice(0, 4).map((media, index) => {
+              const item = items.find((entry) => entry.id === media.id);
+              const fileRef = item && item.kind === 'file' && !item.quarantined ? toFileItem(item) : null;
+              return (
+                <figure key={media.id} className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 p-2 text-xs text-slate-800">
+                  {fileRef && !burstPreviewErrors.has(media.id) ? (
+                    <img
+                      src={downloadUrl(fileRef)}
+                      alt={`${media.title} ${index + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                      className="aspect-square w-full rounded-lg object-cover"
+                      onError={() => setBurstPreviewErrors((prev) => new Set([...prev, media.id]))}
+                    />
+                  ) : (
+                    <div className="flex aspect-square items-center justify-center rounded-lg bg-slate-200 text-center text-slate-600">{t('inbox.previewUnavailable')}</div>
+                  )}
+                  <figcaption className="mt-1 break-all">{media.title} · {formatBytes(media.size ?? 0)}</figcaption>
+                </figure>
+              );
+            })}
+          </div>
         </div>
       )}
 
