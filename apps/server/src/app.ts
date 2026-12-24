@@ -5587,12 +5587,26 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   app.post("/api/diagnostics/speed/upload", async (req, reply) => {
     const auth = requireAuthOrLocalhost(req, reply);
     if (!auth) return reply;
+    // Từ chối sớm (429/413) phải xả body có giới hạn trước khi trả status:
+    // đóng socket khi client còn ghi body khiến Windows/Winsock hủy response
+    // (ECANCELED/ECONNRESET) thay vì đọc được 413. Đã xác thực + qua rate
+    // limit 12 lượt/phút nên trần xả 2x payload tối đa là an toàn.
     if (!speedTestRateOk(auth.device?.id ?? req.ip)) {
-      return reply.code(429).send({ ok: false, error: "Đo tốc độ quá nhiều lần, chờ một phút rồi thử lại" });
+      await sendEarlyReject(req, reply, {
+        status: 429,
+        payload: { ok: false, error: "Đo tốc độ quá nhiều lần, chờ một phút rồi thử lại" },
+        maxDrainBytes: SPEED_TEST_MAX_BYTES * 2,
+      });
+      return reply;
     }
     const declared = Number(req.headers["content-length"] ?? NaN);
     if (Number.isFinite(declared) && declared > SPEED_TEST_MAX_BYTES) {
-      return reply.code(413).send({ ok: false, error: "Payload đo tốc độ tối đa 8 MiB" });
+      await sendEarlyReject(req, reply, {
+        status: 413,
+        payload: { ok: false, error: "Payload đo tốc độ tối đa 8 MiB" },
+        maxDrainBytes: SPEED_TEST_MAX_BYTES * 2,
+      });
+      return reply;
     }
     let received = 0;
     const body = req.body as AsyncIterable<Buffer> | undefined;
@@ -5600,7 +5614,13 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       for await (const part of body) {
         received += (part as Buffer).length;
         if (received > SPEED_TEST_MAX_BYTES) {
-          return reply.code(413).send({ ok: false, error: "Payload đo tốc độ tối đa 8 MiB" });
+          await sendEarlyReject(req, reply, {
+            status: 413,
+            payload: { ok: false, error: "Payload đo tốc độ tối đa 8 MiB" },
+            maxDrainBytes: SPEED_TEST_MAX_BYTES,
+            alreadyReadBytes: received,
+          });
+          return reply;
         }
       }
     }
