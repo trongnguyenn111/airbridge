@@ -72,6 +72,14 @@ describe("Buổi chụp", () => {
     expect(goal.reached).toBe(true);
     expect(goal.selected.map((s) => s.media[0]?.id)).toEqual(["big", "mid"]);
     expect(goal.totalBytes).toBe(6_000_000_000);
+    const plan = buildShootSessionPlan(
+      sessions,
+      (n) => `${n} B`,
+      new Date("2026-12-25T00:00:00Z"),
+      5_000_000_000,
+    );
+    expect(plan).toContain("Mục tiêu 5000000000 B: đạt");
+    expect(plan).toContain("✓ chọn cho mục tiêu 5000000000 B");
   });
 
   it("Creator Pack tái dùng Safe Offload cho kết quả y hệt đường tự tính", () => {

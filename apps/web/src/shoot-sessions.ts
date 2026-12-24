@@ -88,26 +88,30 @@ export function buildShootSessions(
     .filter((note) => !Number.isNaN(note.at))
     .sort((a, b) => a.at - b.at);
 
+  // Hai con trỏ: buổi và caption đều đã xếp theo thời gian, cửa sổ ±30 phút
+  // không chồng nhau vì hai buổi cách nhau >90 phút. Tránh O(buổi × caption)
+  // và Date.parse lặp lại trong vòng trong.
+  const timedSessions = sessions
+    .filter((session) => session.startAt && session.endAt)
+    .map((session) => ({
+      session,
+      start: timeOf(session.startAt!),
+      end: timeOf(session.endAt!),
+    }));
+  let sessionIndex = 0;
   for (const note of captionNotes) {
-    let best: ShootSession | null = null;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (const session of sessions) {
-      if (!session.startAt || !session.endAt) continue;
-      const start = timeOf(session.startAt) - CAPTION_WINDOW_MS;
-      const end = timeOf(session.endAt) + CAPTION_WINDOW_MS;
-      if (note.at < start || note.at > end) continue;
-      const distance = note.at < timeOf(session.startAt)
-        ? timeOf(session.startAt) - note.at
-        : note.at > timeOf(session.endAt)
-          ? note.at - timeOf(session.endAt)
-          : 0;
-      if (distance < bestDistance) {
-        best = session;
-        bestDistance = distance;
-      }
+    while (
+      sessionIndex < timedSessions.length &&
+      timedSessions[sessionIndex]!.end + CAPTION_WINDOW_MS < note.at
+    ) {
+      sessionIndex += 1;
     }
-    if (best && !best.captions.includes(note.text) && best.captions.length < MAX_SESSION_CAPTIONS) {
-      best.captions.push(note.text);
+    const candidate = timedSessions[sessionIndex];
+    if (!candidate) break;
+    if (note.at < candidate.start - CAPTION_WINDOW_MS) continue;
+    const { session } = candidate;
+    if (!session.captions.includes(note.text) && session.captions.length < MAX_SESSION_CAPTIONS) {
+      session.captions.push(note.text);
     }
   }
   return sessions;
@@ -134,21 +138,23 @@ export function buildShootSessionPlan(
   sessions: readonly ShootSession[],
   formatBytes: (bytes: number) => string,
   generatedAt = new Date(),
+  targetBytes = 5 * 1024 * 1024 * 1024,
 ): string {
   const totalBytes = sessions.reduce((sum, session) => sum + session.totalBytes, 0);
-  const goal = planStorageGoal(sessions, 5 * 1024 * 1024 * 1024);
+  const goal = planStorageGoal(sessions, targetBytes);
+  const targetLabel = formatBytes(goal.targetBytes);
   const lines = [
     'AirBridge — Kế hoạch Buổi chụp',
     `Tạo lúc: ${generatedAt.toISOString()}`,
     `Buổi: ${sessions.length} · Media verified: ${sessions.reduce((n, s) => n + s.media.length, 0)} · Tổng tệp đã nhận: ${formatBytes(totalBytes)} (${totalBytes} byte)`,
     'Thời gian là lúc AirBridge nhận mục, không phải EXIF/thời gian chụp gốc.',
     'File này có thể chứa caption chữ từ Hộp thư — kiểm tra kỹ trước khi chia sẻ.',
-    `Mục tiêu mẫu 5 GiB: ${goal.reached ? 'đạt' : 'chưa đạt'} với ${goal.selected.length} buổi nặng nhất (${formatBytes(goal.totalBytes)}). Đây là tổng tệp trên PC, không hứa iPhone trống đúng số này.`,
+    `Mục tiêu ${targetLabel}: ${goal.reached ? 'đạt' : 'chưa đạt'} với ${goal.selected.length} buổi nặng nhất (${formatBytes(goal.totalBytes)}). Đây là tổng tệp trên PC, không hứa iPhone trống đúng số này.`,
     '',
   ];
   sessions.forEach((session, index) => {
     lines.push(
-      `BUỔI ${index + 1}${goal.selected.includes(session) ? ' ✓ chọn cho mục tiêu 5 GiB' : ''}: ${session.startAt ?? 'không rõ thời gian'} → ${session.endAt ?? 'không rõ thời gian'}`,
+      `BUỔI ${index + 1}${goal.selected.includes(session) ? ` ✓ chọn cho mục tiêu ${targetLabel}` : ''}: ${session.startAt ?? 'không rõ thời gian'} → ${session.endAt ?? 'không rõ thời gian'}`,
       `${session.photos} ảnh · ${session.videos} video · ${formatBytes(session.totalBytes)} · Bìa gợi ý: ${session.coverTitle}`,
     );
     if (session.captions.length > 0) {

@@ -589,6 +589,8 @@ const RAW = {
     '{photos} photos · {videos} videos · {size}',
     '{photos} 张照片 · {videos} 个视频 · {size}',
   ],
+  'inbox.storageGoal': ['Mục tiêu', 'Goal', '目标'],
+  'inbox.copySessionCaption': ['Chép caption buổi này', 'Copy this session caption', '复制本场文案'],
   'inbox.shootPlan': ['Tải kế hoạch buổi chụp', 'Download shoot-session plan', '下载拍摄场次计划'],
 } as const;
 

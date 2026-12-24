@@ -317,6 +317,7 @@ export default function SmartInboxSection({
   const [deleteNotice, setDeleteNotice] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [visibleCount, setVisibleCount] = useState(60);
+  const [storageGoalGiB, setStorageGoalGiB] = useState(5);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
   const selectBusy = bulkDeleting || zipDownloading;
 
@@ -362,7 +363,7 @@ export default function SmartInboxSection({
   }
 
   function downloadShootSessionPlan() {
-    const blob = new Blob([buildShootSessionPlan(shootSessions, formatBytes)], {
+    const blob = new Blob([buildShootSessionPlan(shootSessions, formatBytes, new Date(), storageGoalGiB * 1024 * 1024 * 1024)], {
       type: 'text/plain;charset=utf-8',
     });
     const url = URL.createObjectURL(blob);
@@ -603,6 +604,21 @@ export default function SmartInboxSection({
                   {t('inbox.copyCaption')}
                 </button>
               )}
+              <label className="flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-3 text-sm text-slate-100">
+                {t('inbox.storageGoal')}
+                <select
+                  aria-label={t('inbox.storageGoal')}
+                  className="bg-transparent font-semibold outline-none"
+                  value={storageGoalGiB}
+                  onChange={(e) => setStorageGoalGiB(Number(e.target.value))}
+                >
+                  {[1, 5, 10, 20].map((gib) => (
+                    <option key={gib} value={gib} className="text-slate-900">
+                      {gib} GiB
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
                 onClick={downloadShootSessionPlan}
@@ -641,7 +657,16 @@ export default function SmartInboxSection({
                       })}
                     </p>
                     {session.captions[0] && (
-                      <p className="mt-1 break-words text-slate-300">{session.captions[0]}</p>
+                      <>
+                        <p className="mt-1 break-words text-slate-300">{session.captions[0]}</p>
+                        <button
+                          type="button"
+                          onClick={() => onCopyText(session.captions.join('\n\n'))}
+                          className="btn-soft mt-2 min-h-[44px] !rounded-xl !px-3 text-xs"
+                        >
+                          {t('inbox.copySessionCaption')}
+                        </button>
+                      </>
                     )}
                   </li>
                 ))}
