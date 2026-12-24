@@ -316,6 +316,17 @@ const RAW = {
     'iPhone 发送的文本会自动进入 Windows 剪贴板（按 Ctrl+V 粘贴）。如需发回 iPhone，在下方输入后发送。',
   ],
 
+  'clipSync.title': ['Tự đồng bộ clipboard hai máy', 'Auto-sync clipboard between devices', '在设备间自动同步剪贴板'],
+  'clipSync.hint': [
+    'Mặc định tắt. Bật ở cả điện thoại và PC: sao chép ở máy này sẽ tự sang máy kia (tối đa 20.000 ký tự). Trên iPhone chỉ đồng bộ khi AirBridge đang mở và hiện trên màn hình — iOS không cho đọc clipboard khi tab ẩn.',
+    'Off by default. Enable on both phone and PC: copying on one device syncs to the other (max 20,000 characters). On iPhone it only syncs while AirBridge is open and visible — iOS blocks clipboard reads from hidden tabs.',
+    '默认关闭。在手机和电脑上都开启后，在一台设备复制会自动同步到另一台（最多 20,000 字符）。在 iPhone 上仅当 AirBridge 打开且可见时同步——iOS 不允许隐藏标签页读取剪贴板。',
+  ],
+  'clipSync.blocked': [
+    'Trình duyệt chưa cho đọc/ghi clipboard tự động — chạm vào trang rồi thử lại, hoặc kiểm tra quyền clipboard trong cài đặt trình duyệt.',
+    'The browser has not allowed automatic clipboard access yet — tap the page and retry, or check clipboard permission in browser settings.',
+    '浏览器尚未允许自动访问剪贴板——请点按页面后重试，或在浏览器设置中检查剪贴板权限。',
+  ],
   'speed.title': ['Đo tốc độ mạng nhà (LAN)', 'Home network (LAN) speed test', '家庭网络（LAN）测速'],
   'speed.hint': [
     'Đo thật trên thiết bị và mạng này với payload 8 MiB mỗi chiều, không ghi đĩa. Kết quả chỉ đúng cho lúc đo.',

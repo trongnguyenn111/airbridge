@@ -24,6 +24,7 @@ import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import DesktopSendSection from './DesktopSendSection';
 import DiagnosticsSection from './DiagnosticsSection';
+import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
 import FilePreviewModal from './FilePreviewModal';
 import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection, {
@@ -92,6 +93,7 @@ export default function DesktopApp() {
   const [clipText, setClipText] = useState('');
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
+  const clipboardAutoSync = useClipboardAutoSync(clipItems[0]?.text);
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState('');
@@ -1872,6 +1874,7 @@ export default function DesktopApp() {
           <p className="mt-1 text-sm leading-relaxed text-slate-300">
             {t('section.clipDesktopHint')}
           </p>
+          <ClipboardAutoSyncCard {...clipboardAutoSync} />
           <textarea ref={clipInputRef} className="field mt-4 resize-y text-sm" rows={3} placeholder="Nhập hoặc dán chữ cần gửi sang iPhone…"
             value={clipText} onChange={(e) => setClipText(e.target.value)} />
           <div className="mt-3 flex flex-wrap gap-2.5">

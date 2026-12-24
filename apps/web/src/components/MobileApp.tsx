@@ -28,6 +28,7 @@ import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } fr
 import { aggregateTransfer, runParallelQueue, type QueueWorkerResult } from '../upload-queue';
 import DiagnosticsSection from './DiagnosticsSection';
 import InstallCard from './InstallCard';
+import { ClipboardAutoSyncCard, useClipboardAutoSync } from './ClipboardAutoSync';
 import FilePreviewModal from './FilePreviewModal';
 import RemoteControlSection from './RemoteControlSection';
 import SmartInboxSection from './SmartInboxSection';
@@ -134,6 +135,7 @@ export default function MobileApp() {
   const [clipText, setClipText] = useState('');
   const [clipQuery, setClipQuery] = useState('');
   const [clipItems, setClipItems] = useState<ClipItem[]>([]);
+  const clipboardAutoSync = useClipboardAutoSync(clipItems[0]?.text);
   const [linkUrl, setLinkUrl] = useState('');
   const [incomingFromPc, setIncomingFromPc] = useState<FileItem | null>(null);
   // Nén ảnh tùy chọn (r7): mặc định giữ gốc; chọn mức nén thì file chờ ở staging
@@ -1955,6 +1957,8 @@ export default function MobileApp() {
               <p className="mt-1 text-sm text-cyan-200">
                 🖼️ Dán ảnh cũng được: sao chép ảnh rồi dán (Ctrl+V / chạm giữ → Dán) ở bất kỳ tab nào — ảnh vào Hộp thư PC như file ảnh (PNG/JPEG/GIF/WebP/BMP, tối đa 25 MB/ảnh, 10 ảnh/lần).
               </p>
+
+              <ClipboardAutoSyncCard {...clipboardAutoSync} />
 
               <label htmlFor="clip-text" className="mb-1.5 mt-4 block text-sm font-medium text-slate-200">
                 Nội dung gửi sang PC

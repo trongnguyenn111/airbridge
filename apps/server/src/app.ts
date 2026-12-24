@@ -2931,6 +2931,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     from: string,
     source: ClipboardSource,
     exceptDeviceId?: string,
+    opts?: { recordInbox?: boolean },
   ): Promise<{ item: ReturnType<ClipboardHistory["latest"]>; deduped: boolean; system: boolean }> {
     const { item, deduped } = clipboard.push(text, from, source);
     let system = false;
@@ -2941,7 +2942,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       const written = await adapter.writeClipboard(item.text);
       system = written.ok;
       if (written.ok) clipboard.markWrittenToSystem(item.text);
-      if (source !== "system") {
+      if (source !== "system" && opts?.recordInbox !== false) {
         await recordTextOrLinkToInbox(item.text, from, source === "shortcut" ? "shortcut" : "clipboard", {
           allowAutoOpen: source !== "desktop",
           ...(exceptDeviceId ? { exceptDeviceId } : {}),
@@ -2951,9 +2952,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { item, deduped, system };
   }
 
-  app.post<{ Body: { text?: string } }>("/api/clipboard", async (req, reply) => {
+  app.post<{ Body: { text?: string; origin?: string } }>("/api/clipboard", async (req, reply) => {
     const device = authDevice(req);
-    if (!device && !isLocalhost(req)) {
+    // Token sai/đã thu hồi bị từ chối kể cả từ localhost (không hạ xuống desktop).
+    if (!device && (!isLocalhost(req) || req.headers.authorization)) {
       logStructuredError(
         req.log,
         {
@@ -2974,17 +2976,26 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     if (typeof text !== "string" || text.length === 0) {
       return reply.code(400).send({ ok: false, error: "Thiếu nội dung văn bản" });
     }
+    // Round F auto-sync: trần riêng, không tạo mục Hộp thư / không tự mở link
+    // cho mỗi lần sao chép — chỉ đồng bộ clipboard hai máy.
+    const autoSync = req.body?.origin === "auto-sync";
+    if (autoSync && text.length > 20_000) {
+      return reply
+        .code(413)
+        .send({ ok: false, error: "Tự đồng bộ clipboard tối đa 20.000 ký tự mỗi lần" });
+    }
     const result = await pushClipboard(
       text,
       device?.name ?? "Máy tính",
       device ? "device" : "desktop",
       device ? device.id : "__desktop__",
+      autoSync ? { recordInbox: false } : undefined,
     );
     return { ok: true, data: { ...result.item, deduped: result.deduped, systemClipboard: result.system } };
   });
 
   app.get<{ Querystring: { q?: string } }>("/api/clipboard", async (req, reply) => {
-    if (!authDevice(req) && !isLocalhost(req)) {
+    if (!authDevice(req) && (!isLocalhost(req) || req.headers.authorization)) {
       logStructuredError(
         req.log,
         {
@@ -3011,7 +3022,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 
   // Kéo clipboard hệ thống của PC vào lịch sử (PC -> iPhone theo yêu cầu).
   app.post("/api/clipboard/pull", async (req, reply) => {
-    if (!authDevice(req) && !isLocalhost(req)) {
+    if (!authDevice(req) && (!isLocalhost(req) || req.headers.authorization)) {
       logStructuredError(
         req.log,
         {

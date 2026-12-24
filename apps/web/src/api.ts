@@ -595,6 +595,11 @@ export const api = {
     request<{ items: ClipItem[] }>(q?.trim() ? `/api/clipboard?q=${encodeURIComponent(q.trim())}` : '/api/clipboard'),
   sendClipboard: (text: string) =>
     request<unknown>('/api/clipboard', { method: 'POST', body: JSON.stringify({ text }) }),
+  sendClipboardAutoSync: (text: string) =>
+    request<unknown>('/api/clipboard', {
+      method: 'POST',
+      body: JSON.stringify({ text, origin: 'auto-sync' }),
+    }),
   pullClipboard: () =>
     request<{ text: string; changed: boolean }>('/api/clipboard/pull', { method: 'POST', body: '{}' }),
   openLink: (url: string) =>
