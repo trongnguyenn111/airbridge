@@ -30,6 +30,7 @@ body {
   line-height: 1.55;
   min-height: 100dvh;
   overflow-x: clip;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   text-rendering: optimizeLegibility;
 }
 ::selection { background: #2563eb; color: #fff; }
