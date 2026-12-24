@@ -800,6 +800,9 @@ const RAW = {
   'inbox.downloadPrintPack': ['Tải Print Pack HTML', 'Download print pack HTML', '下载打印包 HTML'],
   'inbox.downloadGuestSenders': ['Tải số mục khách gửi', 'Download guest sender counts', '下载访客发送统计'],
   'inbox.weeklyGoal': ['Tuần này: {size} verified / mục tiêu {target} GiB ({percent}%)', 'This week: {size} verified / {target} GiB goal ({percent}%)', '本周：{size} 已验证 / 目标 {target} GiB（{percent}%）'],
+  'inbox.memoryLaneTitle': ['Memory Lane / Loại file / Giờ gửi', 'Memory lane / File types / Transfer hours', '回忆 / 文件类型 / 传输时段'],
+  'inbox.memoryLaneBody': ['Tuần trước cùng ngày: {weekCount} file verified ({weekSize}) · Tháng trước: {monthCount} file ({monthSize})', 'Same day last week: {weekCount} verified files ({weekSize}) · Last month: {monthCount} files ({monthSize})', '上周同日：{weekCount} 个已验证文件（{weekSize}）· 上月：{monthCount} 个（{monthSize}）'],
+  'inbox.downloadBackupBuddy': ['Tải Backup Buddy checklist', 'Download backup buddy checklist', '下载备份清单'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
