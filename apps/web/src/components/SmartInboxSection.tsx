@@ -29,6 +29,7 @@ import { buildBurstRescuePlan, summarizeBurstRescue } from '../burst-rescue';
 import { buildSafeShareManifest, summarizePrivacyPreflight } from '../privacy-preflight';
 import { buildLocalRecapText, summarizeLocalRecap } from '../local-recap';
 import { buildDeadlineIcs, findDeadlines } from '../deadline-radar';
+import { buildStudyPackManifest, buildStudyPackSummaryText, summarizeStudyPack } from '../study-pack';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -354,6 +355,10 @@ export default function SmartInboxSection({
     [creatorPack, shootSessions, burstRescue, privacyPreflight],
   );
   const deadlines = useMemo(() => findDeadlines(items), [items]);
+  const studyPack = useMemo(
+    () => summarizeStudyPack(items, deadlines),
+    [items, deadlines],
+  );
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
     const untimed = shootSessions.filter((session) => !session.startAt);
@@ -440,6 +445,18 @@ export default function SmartInboxSection({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'airbridge-deadlines.ics';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadStudyPack() {
+    const blob = new Blob([buildStudyPackManifest(studyPack, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-study-pack.txt';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -787,7 +804,7 @@ export default function SmartInboxSection({
                 {burstRescue.groups.slice(0, 3).map((group) => (
                   <li
                     key={group.id}
-                    className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
+                    className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800"
                   >
                     <p className="break-all font-medium text-slate-50" title={group.keeper.title}>
                       {t('inbox.burstKeeper', {
@@ -813,7 +830,7 @@ export default function SmartInboxSection({
                 {displayedShootSessions.map((session) => (
                   <li
                     key={session.id}
-                    className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
+                    className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800"
                   >
                     <p className="break-all font-medium text-slate-50" title={session.coverTitle}>
                       {session.displayName}
@@ -878,13 +895,62 @@ export default function SmartInboxSection({
             {deadlines.slice(0, 6).map((entry) => (
               <li
                 key={entry.id}
-                className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
+                className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800"
               >
                 <p className="break-words font-medium text-slate-50">{entry.title}</p>
                 <p className="mt-1">
                   {formatTime(entry.dueAt.getTime())}
                   {entry.overdue ? ` · ${t('inbox.deadlineOverdue')}` : ''}
                 </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {studyPack.classifiedCount > 0 && (
+        <div className="mt-4 rounded-2xl border border-indigo-400/35 bg-indigo-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:flex-wrap">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-indigo-950">
+                {t('inbox.studyTitle', {
+                  count: studyPack.classifiedCount,
+                  unknown: studyPack.unknownCount,
+                })}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                {t('inbox.studyBody')}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={downloadStudyPack}
+                className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+              >
+                {t('inbox.downloadStudyPack')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onCopyText(buildStudyPackSummaryText(studyPack, formatBytes))}
+                className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+              >
+                {t('inbox.copyStudySummary')}
+              </button>
+            </div>
+          </div>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-3">
+            {studyPack.groups.slice(0, 6).map((group) => (
+              <li
+                key={group.subject}
+                className="min-w-0 rounded-xl border border-indigo-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800"
+              >
+                {t('inbox.studyGroup', {
+                  subject: group.subject,
+                  count: group.items.length,
+                  size: formatBytes(group.totalBytes),
+                  deadlines: group.deadlines.length,
+                })}
               </li>
             ))}
           </ul>

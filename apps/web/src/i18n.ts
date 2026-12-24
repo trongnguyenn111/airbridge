@@ -638,6 +638,23 @@ const RAW = {
   ],
   'inbox.deadlineOverdue': ['Đã quá hạn', 'Overdue', '已逾期'],
   'inbox.downloadDeadlineIcs': ['Tải lịch .ics', 'Download .ics calendar', '下载 .ics 日历'],
+  'inbox.studyTitle': [
+    'Gói học tập ({count} mục đã xếp môn · {unknown} chưa rõ)',
+    'Study pack ({count} classified items · {unknown} unknown)',
+    '学习包（已分类 {count} 项 · 未知 {unknown} 项）',
+  ],
+  'inbox.studyBody': [
+    'Chỉ xếp theo tiêu đề/nội dung chữ tường minh, không OCR và không xem nội dung ảnh. Mục chưa rõ môn không bị đoán.',
+    'Classified only from explicit titles/text, with no OCR or image-content inspection. Unknown items are not guessed.',
+    '仅根据明确的标题/文字分类，不使用 OCR，也不查看图片内容。未知项目不会被猜测。',
+  ],
+  'inbox.studyGroup': [
+    '{subject}: {count} mục · {size} · {deadlines} hạn',
+    '{subject}: {count} items · {size} · {deadlines} deadlines',
+    '{subject}：{count} 项 · {size} · {deadlines} 个期限',
+  ],
+  'inbox.downloadStudyPack': ['Tải gói học tập', 'Download study pack', '下载学习包'],
+  'inbox.copyStudySummary': ['Chép tóm tắt học tập', 'Copy study summary', '复制学习摘要'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;
