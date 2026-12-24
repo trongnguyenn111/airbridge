@@ -130,7 +130,7 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function waitForOnline(signal?: AbortSignal, timeoutMs = 120_000): Promise<void> {
-  const w = globalThis as { navigator?: { onLine?: boolean }; addEventListener?: typeof addEventListener; removeEventListener?: typeof removeEventListener };
+  const w = globalThis as { navigator?: { onLine?: boolean }; addEventListener?: (type: string, listener: () => void) => void; removeEventListener?: (type: string, listener: () => void) => void };
   if (w.navigator?.onLine !== false || !w.addEventListener) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const done = () => { cleanup(); resolve(); };

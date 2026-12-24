@@ -60,7 +60,7 @@ export async function measureRelayRttMs(
   for (let i = 0; i < samples; i += 1) {
     try {
       const start = now();
-      const res = await fetchImpl(url, { cache: 'no-store', ...(opts.signal ? { signal: opts.signal } : {}) });
+      const res = await fetchImpl(url, { cache: 'no-store', ...(opts.signal ? { signal: opts.signal } : {}) } as RequestInit);
       if (res.ok) rtts.push(Math.max(0, now() - start));
     } catch {
       if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
