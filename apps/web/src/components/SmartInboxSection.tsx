@@ -40,6 +40,7 @@ import { classifyStudySubjects } from '../study-pack';
 import { buildNoteChecklistMarkdown, summarizeLinkVault, summarizeNoteChecklist, summarizePhotoDiet } from '../link-vault';
 import { buildConsentChecklist, buildDeviceStoryText, buildOfflineSurvivalKit, CONSENT_CHECKS, summarizeDeviceStory } from '../survival-kit';
 import { matchesInboxPreset, parseInboxPreset, parseInboxSortMode, sortInboxItems, type InboxPreset, type InboxSortMode } from '../inbox-view';
+import { buildGuestSenderText, buildPrintPackHtml, summarizeGuestSenders, summarizeWeeklyGoal } from '../focus-pack';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -350,6 +351,8 @@ export default function SmartInboxSection({
   const [compactCards, setCompactCards] = useState(() => {
     try { return localStorage.getItem('airbridge:inbox-density') === 'compact'; } catch { return false; }
   });
+  const [focusSnapshot, setFocusSnapshot] = useState<null | { showIntelligence: boolean; compactCards: boolean; preset: InboxPreset }>(null);
+  const [weeklyTargetGiB, setWeeklyTargetGiB] = useState<1 | 5 | 10>(5);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
@@ -406,6 +409,8 @@ export default function SmartInboxSection({
   const noteChecklist = useMemo(() => summarizeNoteChecklist(items), [items]);
   const photoDiet = useMemo(() => summarizePhotoDiet(items), [items]);
   const deviceStory = useMemo(() => summarizeDeviceStory(items), [items]);
+  const weeklyGoal = useMemo(() => summarizeWeeklyGoal(items, weeklyTargetGiB), [items, weeklyTargetGiB]);
+  const guestSenders = useMemo(() => summarizeGuestSenders(items), [items]);
   const renamePlan = useMemo(
     () => buildRenamePlan(items, (item) => classifyStudySubjects({ id: item.id, kind: item.kind, title: item.title })[0] ?? item.category ?? 'airbridge'),
     [items],
@@ -791,7 +796,7 @@ export default function SmartInboxSection({
             Ảnh, video, tài liệu và chữ/link gửi sang PC đều gom gọn ở đây.
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowQuickAdd((v) => !v)}
@@ -812,6 +817,26 @@ export default function SmartInboxSection({
             className="btn-soft min-h-[44px] !px-3.5 text-sm"
           >
             {t('inbox.intelligenceToggle')} {showIntelligence ? '▲' : '▼'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={Boolean(focusSnapshot)}
+            onClick={() => {
+              if (focusSnapshot) {
+                setShowIntelligence(focusSnapshot.showIntelligence);
+                setCompactCards(focusSnapshot.compactCards);
+                setPreset(focusSnapshot.preset);
+                setFocusSnapshot(null);
+              } else {
+                setFocusSnapshot({ showIntelligence, compactCards, preset });
+                setShowIntelligence(false);
+                setCompactCards(true);
+                setPreset('needs-review');
+              }
+            }}
+            className="btn-soft min-h-[44px] !px-3.5 text-sm"
+          >
+            {focusSnapshot ? t('inbox.exitFocusMode') : t('inbox.focusMode')}
           </button>
           <button
             type="button"
@@ -1368,6 +1393,28 @@ export default function SmartInboxSection({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="mt-4 rounded-2xl border border-sky-400/35 bg-sky-500/[0.08] px-4 py-3.5">
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
+            <div className="min-w-0">
+              <p className="font-semibold text-sky-950">{t('inbox.printPackTitle')}</p>
+              <p className="mt-1 text-sm text-slate-700">{t('inbox.weeklyGoal', { size: formatBytes(weeklyGoal.verifiedBytes), target: weeklyTargetGiB, percent: weeklyGoal.percent })}</p>
+              <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-white/70" role="progressbar" aria-valuenow={weeklyGoal.percent} aria-valuemin={0} aria-valuemax={100} aria-label={t('inbox.weeklyGoal', { size: formatBytes(weeklyGoal.verifiedBytes), target: weeklyTargetGiB, percent: weeklyGoal.percent })}>
+                <div className="h-full bg-sky-600" style={{ width: `${weeklyGoal.percent}%` }} />
+              </div>
+              {guestSenders.length > 0 && <p className="mt-2 text-xs text-slate-600">{guestSenders.slice(0, 4).map((row) => `${row.label}: ${row.count}`).join(' · ')}</p>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select aria-label="Mục tiêu tuần GiB" value={weeklyTargetGiB} onChange={(event) => setWeeklyTargetGiB(Number(event.target.value) as 1 | 5 | 10)} className="field min-h-[44px] !py-2 text-sm">
+                <option value={1}>1 GiB</option><option value={5}>5 GiB</option><option value={10}>10 GiB</option>
+              </select>
+              <button type="button" onClick={() => downloadTextFile('airbridge-print-pack.html', buildPrintPackHtml(items))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadPrintPack')}</button>
+              <button type="button" onClick={() => downloadTextFile('airbridge-guest-senders.txt', buildGuestSenderText(guestSenders))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadGuestSenders')}</button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -794,6 +794,12 @@ const RAW = {
   'inbox.presetReview': ['Cần rà soát', 'Needs review', '需要检查'],
   'inbox.densityCompact': ['Thẻ gọn', 'Compact cards', '紧凑卡片'],
   'inbox.densityComfortable': ['Thẻ thoáng', 'Comfortable cards', '宽松卡片'],
+  'inbox.focusMode': ['Chế độ tập trung', 'Focus mode', '专注模式'],
+  'inbox.exitFocusMode': ['Thoát tập trung', 'Exit focus', '退出专注'],
+  'inbox.printPackTitle': ['Print Pack / Mục tiêu tuần / Khách gửi', 'Print pack / Weekly goal / Guest senders', '打印包 / 本周目标 / 访客发送'],
+  'inbox.downloadPrintPack': ['Tải Print Pack HTML', 'Download print pack HTML', '下载打印包 HTML'],
+  'inbox.downloadGuestSenders': ['Tải số mục khách gửi', 'Download guest sender counts', '下载访客发送统计'],
+  'inbox.weeklyGoal': ['Tuần này: {size} verified / mục tiêu {target} GiB ({percent}%)', 'This week: {size} verified / {target} GiB goal ({percent}%)', '本周：{size} 已验证 / 目标 {target} GiB（{percent}%）'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
