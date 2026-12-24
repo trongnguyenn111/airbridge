@@ -39,6 +39,7 @@ import { buildGuestRecapManifest, buildGuestThankYouText, buildRenamePlan, build
 import { classifyStudySubjects } from '../study-pack';
 import { buildNoteChecklistMarkdown, summarizeLinkVault, summarizeNoteChecklist, summarizePhotoDiet } from '../link-vault';
 import { buildConsentChecklist, buildDeviceStoryText, buildOfflineSurvivalKit, CONSENT_CHECKS, summarizeDeviceStory } from '../survival-kit';
+import { matchesInboxPreset, parseInboxPreset, parseInboxSortMode, sortInboxItems, type InboxPreset, type InboxSortMode } from '../inbox-view';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -337,6 +338,18 @@ export default function SmartInboxSection({
   const [burstCompareGroupId, setBurstCompareGroupId] = useState<string | null>(null);
   const [burstPreviewErrors, setBurstPreviewErrors] = useState<ReadonlySet<string>>(new Set());
   const [consentChecked, setConsentChecked] = useState<boolean[]>([]);
+  const [showIntelligence, setShowIntelligence] = useState(() => {
+    try { return localStorage.getItem('airbridge:inbox-intelligence') !== 'hidden'; } catch { return true; }
+  });
+  const [sortMode, setSortMode] = useState<InboxSortMode>(() => {
+    try { return parseInboxSortMode(localStorage.getItem('airbridge:inbox-sort')); } catch { return 'newest'; }
+  });
+  const [preset, setPreset] = useState<InboxPreset>(() => {
+    try { return parseInboxPreset(localStorage.getItem('airbridge:inbox-preset')); } catch { return 'none'; }
+  });
+  const [compactCards, setCompactCards] = useState(() => {
+    try { return localStorage.getItem('airbridge:inbox-density') === 'compact'; } catch { return false; }
+  });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
@@ -553,17 +566,21 @@ export default function SmartInboxSection({
   const searchTokens = useMemo(() => tokenizeInboxSearch(query), [query]);
   const filteredItems = useMemo(
     () =>
-      items.filter(
-        (item) =>
-          matchesFilter(item, filter) &&
-          matchesInboxSearchTokens(searchTokens, searchIndex.get(item.id) ?? '') &&
-          matchesInboxDateRange(item, dateFrom, dateTo) &&
-          matchesInboxExtension(item, extFilter),
+      sortInboxItems(
+        items.filter(
+          (item) =>
+            matchesFilter(item, filter) &&
+            matchesInboxPreset(item, preset) &&
+            matchesInboxSearchTokens(searchTokens, searchIndex.get(item.id) ?? '') &&
+            matchesInboxDateRange(item, dateFrom, dateTo) &&
+            matchesInboxExtension(item, extFilter),
+        ),
+        sortMode,
       ),
-    [items, filter, searchTokens, dateFrom, dateTo, extFilter, searchIndex],
+    [items, filter, preset, sortMode, searchTokens, dateFrom, dateTo, extFilter, searchIndex],
   );
   const visibleItems = useMemo(() => filteredItems.slice(0, visibleCount), [filteredItems, visibleCount]);
-  useEffect(() => { setVisibleCount(60); }, [filter, query, dateFrom, dateTo, extFilter]);
+  useEffect(() => { setVisibleCount(60); }, [filter, preset, sortMode, query, dateFrom, dateTo, extFilter]);
 
   const selectableFiltered = useMemo(
     () => filteredItems.filter(isBulkDeletableInboxItem),
@@ -785,6 +802,19 @@ export default function SmartInboxSection({
           </button>
           <button
             type="button"
+            aria-expanded={showIntelligence}
+            aria-controls="airbridge-intelligence-cards"
+            onClick={() => setShowIntelligence((value) => {
+              const next = !value;
+              try { localStorage.setItem('airbridge:inbox-intelligence', next ? 'shown' : 'hidden'); } catch { /* ignore */ }
+              return next;
+            })}
+            className="btn-soft min-h-[44px] !px-3.5 text-sm"
+          >
+            {t('inbox.intelligenceToggle')} {showIntelligence ? '▲' : '▼'}
+          </button>
+          <button
+            type="button"
             onClick={onRefresh}
             className="btn-ghost !px-3 text-sm"
             aria-label="Làm mới Hộp thư"
@@ -814,6 +844,7 @@ export default function SmartInboxSection({
         </form>
       )}
 
+      <div id="airbridge-intelligence-cards" hidden={!showIntelligence}>
       {safeOffload.count > 0 && (
         <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-3.5">
           <div className="flex flex-col items-start justify-between gap-3 xl:flex-row">
@@ -1368,6 +1399,8 @@ export default function SmartInboxSection({
         </div>
       )}
 
+      </div>
+
       {items.length > 0 && (
         <>
           <div className="relative mt-4">
@@ -1434,6 +1467,59 @@ export default function SmartInboxSection({
               className="min-h-[44px] rounded-2xl border border-white/15 bg-white/[0.04] px-3 py-2 text-sm text-slate-300 transition hover:bg-white/10"
             >
               {showExtraFilters ? 'Thu gọn ▲' : 'Thêm ▾'}
+            </button>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="Preset lọc nhanh">
+            {([
+              ['verified', t('inbox.presetVerified')],
+              ['large', t('inbox.presetLarge')],
+              ['guest', t('inbox.presetGuest')],
+              ['needs-review', t('inbox.presetReview')],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={preset === id}
+                onClick={() => setPreset((value) => {
+                  const next = value === id ? 'none' : id;
+                  try { localStorage.setItem('airbridge:inbox-preset', next); } catch { /* ignore */ }
+                  return next;
+                })}
+                className={`min-h-[44px] rounded-2xl border px-3.5 py-2 text-sm font-medium ${preset === id ? 'border-blue-500 bg-blue-600 text-on-accent' : 'border-white/15 bg-white/[0.06] text-slate-200'}`}
+              >
+                {label}
+              </button>
+            ))}
+            <label className="flex min-h-[44px] items-center gap-2 text-sm text-slate-300">
+              {t('inbox.sortLabel')}
+              <select
+                aria-label={t('inbox.sortLabel')}
+                value={sortMode}
+                onChange={(event) => {
+                  const next = parseInboxSortMode(event.target.value);
+                  setSortMode(next);
+                  try { localStorage.setItem('airbridge:inbox-sort', next); } catch { /* ignore */ }
+                }}
+                className="field min-h-[44px] !py-2 text-sm"
+              >
+                <option value="newest">{t('inbox.sortNewest')}</option>
+                <option value="oldest">{t('inbox.sortOldest')}</option>
+                <option value="largest">{t('inbox.sortLargest')}</option>
+                <option value="name">{t('inbox.sortName')}</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              aria-pressed={compactCards}
+              onClick={() => setCompactCards((value) => {
+                const next = !value;
+                try { localStorage.setItem('airbridge:inbox-density', next ? 'compact' : 'comfortable'); } catch { /* ignore */ }
+                return next;
+              })}
+              className="min-h-[44px] rounded-2xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-sm text-slate-200"
+            >
+              {compactCards ? t('inbox.densityComfortable') : t('inbox.densityCompact')}
             </button>
           </div>
 
@@ -1713,7 +1799,7 @@ export default function SmartInboxSection({
         </div>
       )}
 
-      <ul className="mt-4 space-y-3">
+      <ul className={`mt-4 ${compactCards ? 'space-y-1.5' : 'space-y-3'}`} data-density={compactCards ? 'compact' : 'comfortable'}>
         {visibleItems.map((item) => {
           const fileRef = item.kind === 'file' && !item.quarantined ? toFileItem(item) : null;
           const previewKind = fileRef ? getPreviewKind(fileRef.name) : 'none';
