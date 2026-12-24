@@ -10,10 +10,6 @@ export interface MemoryLaneItem {
   checksumStatus?: string;
 }
 
-function localDayKey(date: Date): string {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
 export interface MemoryLane {
   lastWeekCount: number;
   lastWeekBytes: number;
@@ -22,21 +18,20 @@ export interface MemoryLane {
 }
 
 export function summarizeMemoryLane(items: readonly MemoryLaneItem[], now = new Date()): MemoryLane {
-  const lastWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-  const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate());
-  const weekKey = localDayKey(lastWeek);
-  const monthKey = localDayKey(lastMonth);
+  const lastWeekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).getTime();
+  const lastWeekEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
+  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()).getTime();
+  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate() + 1).getTime();
   const result: MemoryLane = { lastWeekCount: 0, lastWeekBytes: 0, lastMonthCount: 0, lastMonthBytes: 0 };
   for (const item of items) {
     if (item.kind !== 'file' || item.checksumStatus !== 'verified') continue;
     const time = Date.parse(item.at);
     if (!Number.isFinite(time)) continue;
-    const key = localDayKey(new Date(time));
-    if (key === weekKey) {
+    if (time >= lastWeekStart && time < lastWeekEnd) {
       result.lastWeekCount += 1;
       result.lastWeekBytes += item.size ?? 0;
     }
-    if (key === monthKey) {
+    if (time >= lastMonthStart && time < lastMonthEnd) {
       result.lastMonthCount += 1;
       result.lastMonthBytes += item.size ?? 0;
     }
@@ -54,8 +49,12 @@ export function summarizeFileTypeDiet(items: readonly MemoryLaneItem[]): FileTyp
   const rows = new Map<string, FileTypeRow>();
   for (const item of items) {
     if (item.kind !== 'file' || item.checksumStatus !== 'verified') continue;
-    const match = /\.([A-Za-z0-9]{1,12})$/.exec(item.title.trim());
-    const extension = match ? `.${match[1].toLowerCase()}` : 'không đuôi';
+    const title = item.title.trim();
+    const dot = title.lastIndexOf('.');
+    const rawExtension = dot > 0 ? title.slice(dot + 1) : '';
+    const extension = /^[A-Za-z0-9]{1,12}$/.test(rawExtension)
+      ? `.${rawExtension.toLowerCase()}`
+      : 'không đuôi';
     const row = rows.get(extension) ?? { extension, count: 0, bytes: 0 };
     row.count += 1;
     row.bytes += item.size ?? 0;
