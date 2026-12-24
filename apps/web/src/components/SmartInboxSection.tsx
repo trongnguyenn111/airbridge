@@ -1199,14 +1199,14 @@ export default function SmartInboxSection({
       )}
 
       {captionBank.entries.length > 0 && (
-        <div className="mt-4 rounded-2xl border border-fuchsia-400/35 bg-fuchsia-500/[0.08] px-4 py-3.5">
-          <p className="font-semibold text-fuchsia-950">
+        <div className="mt-4 rounded-2xl border border-violet-400/35 bg-violet-500/[0.08] px-4 py-3.5">
+          <p className="font-semibold text-violet-950">
             {t('inbox.captionBankTitle', { count: captionBank.entries.length, duplicates: captionBank.duplicateCount, hashtags: captionBank.hashtagCount })}
           </p>
           <p className="mt-1 text-xs leading-relaxed text-slate-700">{t('inbox.captionBankBody')}</p>
           <ul className="mt-3 grid gap-2 sm:grid-cols-2">
             {captionBank.entries.slice(0, 6).map((entry) => (
-              <li key={entry.caption} className="min-w-0 rounded-xl border border-fuchsia-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800">
+              <li key={entry.caption} className="min-w-0 rounded-xl border border-violet-900/10 bg-white/60 px-3 py-2 text-xs text-slate-800">
                 <p className="break-words">{entry.safeCaption}{entry.count > 1 ? ` ×${entry.count}` : ''}</p>
                 {(entry.hashtags.length > 0 || entry.mentions.length > 0) && (
                   <p className="mt-1 break-words text-slate-600">{[...entry.hashtags, ...entry.mentions].join(' ')}</p>
