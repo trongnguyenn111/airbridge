@@ -817,9 +817,9 @@ const RAW = {
   'inbox.clearLocalConfirm': ['Xóa ghim/view/tùy chọn local? Không xóa file trên PC.', 'Clear local pins/views/preferences? PC files are not deleted.', '清除本地固定/视图/偏好？不会删除 PC 文件。'],
   'inbox.emptyPinned': ['Chưa ghim mục nào — bấm ☆ trên thẻ file để ghim.', 'No pinned items yet — tap ☆ on a file card to pin it.', '尚无固定项 — 点击文件卡上的 ☆ 固定。'],
   'inbox.shortcutsBody': [
-    'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
-    'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
-    'j/k：下一/上一卡片 · x：选择/取消当前卡片 · /：搜索 · ?：帮助 · Esc：关闭',
+    'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn · p: ghim/bỏ ghim · g: gập/mở thẻ thông minh · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
+    'j/k: next/previous card · x: toggle selection · p: pin/unpin · g: toggle smart cards · /: search · ?: help · Esc: close',
+    'j/k：下一/上一卡片 · x：选择/取消 · p：固定/取消固定 · g：折叠/展开智能卡片 · /：搜索 · ?：帮助 · Esc：关闭',
   ],
 } as const;
 
