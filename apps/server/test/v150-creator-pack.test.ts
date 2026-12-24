@@ -8,6 +8,7 @@ import {
 } from "../../web/src/inbox-filter.js";
 import type { SafeOffloadItem } from "../../web/src/safe-offload.js";
 import { convertHeicBufferToJpeg, heicConversionKey } from "../src/heic.js";
+import { InboxStore } from "../src/inbox.js";
 
 const sha = (c: string) => c.repeat(64);
 function media(patch: Partial<SafeOffloadItem>): SafeOffloadItem & { text?: string; url?: string } {
@@ -67,7 +68,7 @@ describe("tìm Hộp thư token hoá một lần", () => {
         matchesInboxSearch(item, query, haystack),
       );
     }
-    expect(tokenizeInboxSearch("  Ảnh   ĐẸP ")).toEqual(["anh", "dep"]);
+    expect(tokenizeInboxSearch("  Ảnh   ĐẸP ảnh ")).toEqual(["anh", "dep"]);
   });
 });
 
@@ -88,7 +89,7 @@ describe("HEIC single-flight theo SHA nội dung", () => {
     expect(calls).toBe(2);
     expect(a).toEqual(b);
     expect(c[3]).toBe(8);
-    expect(heicConversionKey(same)).toMatch(/^[0-9a-f]{64}:0\.92$/);
+    expect(heicConversionKey(same)).toMatch(/^[0-9a-f]{64}:JPEG:0\.92:heic-convert-2\.1\.0$/);
   });
 
   it("lỗi không bị cache, lần sau retry được", async () => {
@@ -101,5 +102,18 @@ describe("HEIC single-flight theo SHA nội dung", () => {
     await expect(convertHeicBufferToJpeg(Buffer.from([9]), converter)).rejects.toThrow("decode fail");
     await expect(convertHeicBufferToJpeg(Buffer.from([9]), converter)).resolves.toHaveLength(4);
     expect(calls).toBe(2);
+  });
+});
+
+describe("cache haystack tìm kiếm phía server", () => {
+  it("query lặp lại đúng kết quả và update làm cache hết hạn", () => {
+    const store = new InboxStore([
+      { id: "1", kind: "file", title: "Ảnh đẹp.jpg", at: "2026-12-25T00:00:00.000Z", from: "iPhone", source: "upload", category: "images", relativePath: "Ảnh đẹp.jpg" },
+    ]);
+    expect(store.query({ q: "anh dep" })).toHaveLength(1);
+    expect(store.query({ q: "anh dep" })).toHaveLength(1);
+    store.update("1", { title: "Video mới.mov", relativePath: "Video mới.mov" });
+    expect(store.query({ q: "anh dep" })).toHaveLength(0);
+    expect(store.query({ q: "video moi" })).toHaveLength(1);
   });
 });

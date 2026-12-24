@@ -327,6 +327,7 @@ export default function SmartInboxSection({
 
   const warningCount = useMemo(() => items.filter(isWarningItem).length, [items]);
   const safeOffload = useMemo(() => summarizeSafeOffload(items), [items]);
+  const creatorPack = useMemo(() => buildCreatorPack(items), [items]);
 
   function downloadSafeOffloadReceipt() {
     const blob = new Blob([buildSafeOffloadReceipt(safeOffload, formatBytes)], {
@@ -341,8 +342,7 @@ export default function SmartInboxSection({
   }
 
   function downloadCreatorPack() {
-    const pack = buildCreatorPack(items);
-    const blob = new Blob([buildCreatorPackManifest(pack, formatBytes)], {
+    const blob = new Blob([buildCreatorPackManifest(creatorPack, formatBytes)], {
       type: 'text/plain;charset=utf-8',
     });
     const url = URL.createObjectURL(blob);
@@ -574,6 +574,15 @@ export default function SmartInboxSection({
               >
                 {t('inbox.creatorPack')}
               </button>
+              {creatorPack.captions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onCopyText(creatorPack.captions.join('\n\n'))}
+                  className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+                >
+                  {t('inbox.copyCaption')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={downloadSafeOffloadReceipt}

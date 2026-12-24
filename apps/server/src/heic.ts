@@ -24,6 +24,7 @@ function loadConvert(): Promise<HeicConvert> {
 /** heic-convert cần nạp file vào RAM; giới hạn để tránh phình bộ nhớ với file lạ. */
 export const MAX_HEIC_BYTES = 64 * 1024 * 1024;
 export const HEIC_JPEG_QUALITY = 0.92;
+export const HEIC_CONVERTER_VERSION = "heic-convert-2.1.0";
 
 export function isHeicFilename(filename: string): boolean {
   return /\.(heic|heif)$/i.test(filename);
@@ -39,7 +40,7 @@ const inFlightConversions = new Map<string, Promise<Buffer>>();
 
 export function heicConversionKey(buffer: Buffer, quality = HEIC_JPEG_QUALITY): string {
   const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-  return `${sha256}:${quality}`;
+  return `${sha256}:JPEG:${quality}:${HEIC_CONVERTER_VERSION}`;
 }
 
 export async function convertHeicBufferToJpeg(

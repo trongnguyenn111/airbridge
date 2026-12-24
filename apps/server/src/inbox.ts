@@ -667,6 +667,9 @@ function sanitizeStoredItem(raw: unknown): InboxItem | null {
 
 export class InboxStore {
   private items: InboxItem[] = [];
+  // Cache haystack tìm kiếm theo object: update() tạo object mới nên tự hết hạn,
+  // WeakMap không giữ mục đã xoá. Tránh fold lại toàn bộ Hộp thư mỗi query.
+  private searchHaystackCache = new WeakMap<InboxItem, string>();
 
   constructor(initial: unknown = []) {
     if (Array.isArray(initial)) {
@@ -779,18 +782,22 @@ export class InboxStore {
       }
 
       if (tokens.length === 0) return true;
-      const haystack = normalizeVietnamese(
-        [
-          item.title,
-          item.text ?? "",
-          item.url ?? "",
-          item.from,
-          item.relativePath ?? "",
-          item.categoryLabel ?? "",
-          item.duplicateOf ?? "",
-          item.warning ?? "",
-        ].join("\n"),
-      );
+      let haystack = this.searchHaystackCache.get(item);
+      if (!haystack) {
+        haystack = normalizeVietnamese(
+          [
+            item.title,
+            item.text ?? "",
+            item.url ?? "",
+            item.from,
+            item.relativePath ?? "",
+            item.categoryLabel ?? "",
+            item.duplicateOf ?? "",
+            item.warning ?? "",
+          ].join("\n"),
+        );
+        this.searchHaystackCache.set(item, haystack);
+      }
       return tokens.every((token) => haystack.includes(token));
     });
   }

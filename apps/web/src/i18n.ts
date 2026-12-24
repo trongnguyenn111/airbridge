@@ -578,6 +578,7 @@ const RAW = {
   ],
   'inbox.offloadReceipt': ['Tải biên nhận an toàn', 'Download safety receipt', '下载安全回执'],
   'inbox.creatorPack': ['Tải gói đăng bài', 'Download creator pack', '下载发布素材包'],
+  'inbox.copyCaption': ['Chép caption', 'Copy caption', '复制文案'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

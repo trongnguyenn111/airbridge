@@ -19,6 +19,8 @@ export interface CreatorPack {
   links: string[];
   totalBytes: number;
   excludedCount: number;
+  omittedCaptions: number;
+  omittedLinks: number;
 }
 
 const MAX_CAPTIONS = 20;
@@ -39,15 +41,19 @@ export function buildCreatorPack(
 
   const captions: string[] = [];
   const links: string[] = [];
+  let omittedCaptions = 0;
+  let omittedLinks = 0;
   const notes = items
     .filter((item) => item.kind === 'text' || item.kind === 'link')
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   for (const note of notes) {
     const text = cleanNote(note.text ?? (note.kind === 'text' ? note.title : ''));
-    if (text && !captions.includes(text) && captions.length < MAX_CAPTIONS) captions.push(text);
+    if (text && !captions.includes(text)) {
+      if (captions.length < MAX_CAPTIONS) captions.push(text); else omittedCaptions += 1;
+    }
     const url = cleanNote(note.url ?? (note.kind === 'link' ? note.title : ''));
-    if (/^https?:\/\//i.test(url) && !links.includes(url) && links.length < MAX_CAPTIONS) {
-      links.push(url);
+    if (/^https?:\/\//i.test(url) && !links.includes(url)) {
+      if (links.length < MAX_CAPTIONS) links.push(url); else omittedLinks += 1;
     }
   }
 
@@ -57,6 +63,8 @@ export function buildCreatorPack(
     links,
     totalBytes: media.reduce((sum, item) => sum + (item.size ?? 0), 0),
     excludedCount: offload.excludedCount + offload.duplicateCopies.count,
+    omittedCaptions,
+    omittedLinks,
   };
 }
 
@@ -70,6 +78,8 @@ export function buildCreatorPackManifest(
     `Tạo lúc: ${generatedAt.toISOString()}`,
     `Media đã verified trên PC: ${pack.media.length} · Tổng ${formatBytes(pack.totalBytes)} (${pack.totalBytes} byte)`,
     `Mục bị loại khỏi gói (trùng/chưa verified/không an toàn): ${pack.excludedCount}`,
+    `Caption/link bị bỏ vì vượt trần ${MAX_CAPTIONS}: ${pack.omittedCaptions}/${pack.omittedLinks}`,
+    'Manifest này KHÔNG chứa file media; file gốc trên PC có thể còn EXIF/GPS.',
     '',
     'THỨ TỰ ĐĂNG GỢI Ý (cũ → mới, tự đổi theo ý bạn):',
   ];

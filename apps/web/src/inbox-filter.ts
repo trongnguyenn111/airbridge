@@ -44,7 +44,7 @@ export function inboxSearchHaystack(item: InboxFilterItem): string {
 
 /** Tách từ khoá một lần cho cả danh sách, tránh fold/split lại ở từng mục. */
 export function tokenizeInboxSearch(query: string): string[] {
-  return foldVietnamese(query).split(/\s+/).filter(Boolean);
+  return [...new Set(foldVietnamese(query).split(/\s+/).filter(Boolean))];
 }
 
 export function matchesInboxSearchTokens(tokens: readonly string[], haystack: string): boolean {
