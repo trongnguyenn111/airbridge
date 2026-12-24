@@ -24,6 +24,7 @@ import {
 import { getPreviewKind } from '../preview';
 import { buildSafeOffloadReceipt, summarizeSafeOffload } from '../safe-offload';
 import { buildCreatorPack, buildCreatorPackManifest } from '../creator-pack';
+import { buildShootSessionPlan, buildShootSessions } from '../shoot-sessions';
 import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
@@ -327,7 +328,14 @@ export default function SmartInboxSection({
 
   const warningCount = useMemo(() => items.filter(isWarningItem).length, [items]);
   const safeOffload = useMemo(() => summarizeSafeOffload(items), [items]);
-  const creatorPack = useMemo(() => buildCreatorPack(items), [items]);
+  const creatorPack = useMemo(
+    () => buildCreatorPack(items, safeOffload),
+    [items, safeOffload],
+  );
+  const shootSessions = useMemo(
+    () => buildShootSessions(creatorPack, items),
+    [creatorPack, items],
+  );
 
   function downloadSafeOffloadReceipt() {
     const blob = new Blob([buildSafeOffloadReceipt(safeOffload, formatBytes)], {
@@ -349,6 +357,18 @@ export default function SmartInboxSection({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'airbridge-creator-pack.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function downloadShootSessionPlan() {
+    const blob = new Blob([buildShootSessionPlan(shootSessions, formatBytes)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'airbridge-shoot-sessions.txt';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -549,7 +569,7 @@ export default function SmartInboxSection({
 
       {safeOffload.count > 0 && (
         <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col items-start justify-between gap-3 xl:flex-row">
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-emerald-50">{t('inbox.offloadTitle')}</p>
               <p className="mt-1 text-sm text-slate-100">
@@ -566,7 +586,7 @@ export default function SmartInboxSection({
                 })}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
+            <div className="flex min-w-0 max-w-full flex-wrap gap-2">
               <button
                 type="button"
                 onClick={downloadCreatorPack}
@@ -585,6 +605,13 @@ export default function SmartInboxSection({
               )}
               <button
                 type="button"
+                onClick={downloadShootSessionPlan}
+                className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+              >
+                {t('inbox.shootPlan')}
+              </button>
+              <button
+                type="button"
                 onClick={downloadSafeOffloadReceipt}
                 className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
               >
@@ -592,6 +619,35 @@ export default function SmartInboxSection({
               </button>
             </div>
           </div>
+          {shootSessions.length > 0 && (
+            <div className="mt-3 border-t border-emerald-300/20 pt-3">
+              <p className="text-sm font-semibold text-emerald-50">
+                {t('inbox.shootSessions', { count: shootSessions.filter((s) => s.startAt).length || shootSessions.length })}
+              </p>
+              <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+                {(shootSessions.filter((s) => s.startAt).slice(-3).length > 0 ? shootSessions.filter((s) => s.startAt).slice(-3) : shootSessions).map((session) => (
+                  <li
+                    key={session.id}
+                    className="min-w-0 rounded-xl border border-white/10 bg-black/15 px-3 py-2 text-xs text-slate-200"
+                  >
+                    <p className="break-all font-medium text-slate-50" title={session.coverTitle}>
+                      {session.coverTitle}
+                    </p>
+                    <p className="mt-1">
+                      {t('inbox.shootSessionSummary', {
+                        photos: session.photos,
+                        videos: session.videos,
+                        size: formatBytes(session.totalBytes),
+                      })}
+                    </p>
+                    {session.captions[0] && (
+                      <p className="mt-1 break-words text-slate-300">{session.captions[0]}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 

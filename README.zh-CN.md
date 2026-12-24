@@ -24,7 +24,7 @@
 
 </div>
 
-> **版本与真实状态说明：** **v1.4.0 已于 2026 年 12 月 24 日发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0)，提供 `AirBridge.Setup.1.4.0.exe`（99,192,917 字节）与 `AirBridge-Portable-1.4.0.exe`（88,084,614 字节）。桌面主界面有两个大按钮——**📶 同一 Wi-Fi** 与 **🌍 其他网络 / 远程（4G）**——跨网发送开箱即用，经项目免费默认 Cloudflare Workers 中继（`airbridge-relay.trongnguyenn180229.workers.dev`，端到端加密，文件进入隔离区等待机主批准；免费额度限制——会话上限 560 MiB、最长 2 小时、空闲 60 秒关闭；也可在设置中自托管中继）。发布后的 A–H 轮（版本号不变，本地提交）新增：视频/音频/PDF 内嵌预览（A）、多选 ZIP 下载（B）、最多 3 个文件并行上传队列（C）、PWA 安装卡 + 设备重命名/最近活动（D）、诊断中的 LAN 测速（E）、默认关闭的可选剪贴板自动同步（F）、传输时保持屏幕常亮 + 默认关闭的 Windows 自启动 + 应用内检查更新 + 会过期的访客下载链接 + 一键快捷指令设置（H）。自动化检查在 Linux 上全部通过（**Vitest 341/341**、**真实 HTTP smoke 63/63**）；**真实 iPhone 4G 扫码、真实 Dell/Windows 安装、真机 Wake Lock/剪贴板行为尚未实测**（不宣称 100%）。
+> **版本与真实状态说明：** **v1.4.0 已于 2026 年 12 月 24 日发布**于 [GitHub Releases](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0)，提供 `AirBridge.Setup.1.4.0.exe`（99,192,917 字节）与 `AirBridge-Portable-1.4.0.exe`（88,084,614 字节）。桌面主界面有两个大按钮——**📶 同一 Wi-Fi** 与 **🌍 其他网络 / 远程（4G）**——跨网发送开箱即用，经项目免费默认 Cloudflare Workers 中继（`airbridge-relay.trongnguyenn180229.workers.dev`，端到端加密，文件进入隔离区等待机主批准；免费额度限制——会话上限 560 MiB、最长 2 小时、空闲 60 秒关闭；也可在设置中自托管中继）。发布后的 A–H 轮（版本号不变，本地提交）新增：视频/音频/PDF 内嵌预览（A）、多选 ZIP 下载（B）、最多 3 个文件并行上传队列（C）、PWA 安装卡 + 设备重命名/最近活动（D）、诊断中的 LAN 测速（E）、默认关闭的可选剪贴板自动同步（F）、传输时保持屏幕常亮 + 默认关闭的 Windows 自启动 + 应用内检查更新 + 会过期的访客下载链接 + 一键快捷指令设置（H）。自动化检查在 Linux 上全部通过（**Vitest 345/345**、**真实 HTTP smoke 63/63**）；**真实 iPhone 4G 扫码、真实 Dell/Windows 安装、真机 Wake Lock/剪贴板行为尚未实测**（不宣称 100%）。
 
 AirBridge 通过家庭 Wi-Fi 连接**未越狱的 iPhone** 与 **Windows 电脑**——无云账号、无需公共中转。
 用 iPhone 相机扫码配对一次（或在 v1.4.0 中直接打开 `http://<电脑名>.local:8765`），即可双向传输
@@ -55,7 +55,7 @@ LocalSend、PairDrop、KDE Connect 都很好；AirBridge 专为**未越狱 iPhon
 - 📱 **iPhone 零安装** — 原生相机扫码 → Safari PWA。无需越狱、无需云账号。
 
 诚实说明见下：真实 iPhone/Windows/4G **尚未实测** — Linux 自动化检查全绿
-（**Vitest 341/341**、**真实 HTTP smoke 63/63**）。
+（**Vitest 345/345**、**真实 HTTP smoke 63/63**）。
 
 ## 安装与上手（普通用户简明指南）
 
@@ -79,7 +79,7 @@ LocalSend、PairDrop、KDE Connect 都很好；AirBridge 专为**未越狱 iPhon
 | 平台 | 安装 / 运行方式 | 状态 |
 |---|---|---|
 | Windows x64（v1.4.0 已发布，2026-12-24） | 下载 [`AirBridge.Setup.1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0)（99,192,917 字节）或 [`AirBridge-Portable-1.4.0.exe`](https://github.com/trongnguyenn111/airbridge/releases/tag/v1.4.0)（88,084,614 字节） | 由 CI 在 `windows-latest` 构建；尚未在真实 Dell/Windows 实机验证 |
-| 任意电脑（v1.4.0 源码） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 341/341 + smoke 63/63 + Rust `cargo test` 26/26） |
+| 任意电脑（v1.4.0 源码） | Node.js ≥ 20 + pnpm 10，运行下方命令 | 已在 Linux 验证（typecheck + lint + Vitest 345/345 + smoke 63/63 + Rust `cargo test` 26/26） |
 | iPhone | 无需装 App：同 Wi-Fi 下用相机扫码打开 Safari；跨网需配合自托管 WSS 中继 | 尚未在真实 iPhone 与真实 4G 环境实测 |
 | Android（Chrome） | 与 iPhone 共用同一套网页界面（标准 File/XHR/fetch API，无需装 App）：同 Wi-Fi 下用手机相机扫码在 Chrome 打开；默认设备名自动识别为 “Android” | **尚未在真实 Android 设备上实测**——与 iOS Safari 共用代码路径，目前仅通过自动化测试；iOS 专属功能（快捷指令/轻点背面、HEIC 转换）不适用 |
 
@@ -221,4 +221,4 @@ pnpm build       # shared + server + web + desktop
 - **需要越狱或云账号吗？** 不需要。原装 iPhone，无需安装 App，无云账号。
 - **跨网发送能开箱即用吗？** 能 — 经项目免费默认 Cloudflare Workers 中继（端到端加密，文件进入隔离区待审；免费额度：会话上限 560 MiB、最长 2 小时、空闲 60 秒关闭）。想完全自控，可在个人 VPS 上自托管 `scripts/relay.mjs` 或 `crates/airbridge-relay` 并配置 HTTPS/WSS，再在设置中指向它。
 - **家庭 Wi-Fi 下 iPhone 连不上电脑？** 确认同一家庭 Wi-Fi、关闭 VPN，并在*专用*网络放行 Windows 防火墙 TCP `8765`。
-- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 341/341、smoke 63/63、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。
+- **已在真机测完 100% 了吗？** 尚未：Linux 自动化测试（Vitest 345/345、smoke 63/63、Rust 中继 `cargo test` 26/26，含本地 10 MiB E2EE 中继测速与 390px Chromium 检查）已通过，真实 Dell Windows / iPhone / 4G 仍待按 [docs/DEMO.md](docs/DEMO.md) 实测。

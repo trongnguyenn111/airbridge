@@ -579,6 +579,17 @@ const RAW = {
   'inbox.offloadReceipt': ['Tải biên nhận an toàn', 'Download safety receipt', '下载安全回执'],
   'inbox.creatorPack': ['Tải gói đăng bài', 'Download creator pack', '下载发布素材包'],
   'inbox.copyCaption': ['Chép caption', 'Copy caption', '复制文案'],
+  'inbox.shootSessions': [
+    'Buổi chụp ({count} buổi, hiện 3 buổi gần nhất)',
+    'Shoot sessions ({count} sessions, showing latest 3)',
+    '拍摄场次（共 {count} 场，显示最近 3 场）',
+  ],
+  'inbox.shootSessionSummary': [
+    '{photos} ảnh · {videos} video · {size}',
+    '{photos} photos · {videos} videos · {size}',
+    '{photos} 张照片 · {videos} 个视频 · {size}',
+  ],
+  'inbox.shootPlan': ['Tải kế hoạch buổi chụp', 'Download shoot-session plan', '下载拍摄场次计划'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

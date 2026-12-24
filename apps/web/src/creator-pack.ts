@@ -2,7 +2,11 @@
 // danh sách đăng theo thứ tự thời gian + caption lấy từ mục chữ/link trong
 // Hộp thư. Không tự đăng, không sửa file, không hứa nền tảng sẽ giữ chất lượng.
 
-import { summarizeSafeOffload, type SafeOffloadItem } from './safe-offload.js';
+import {
+  summarizeSafeOffload,
+  type SafeOffloadItem,
+  type SafeOffloadSummary,
+} from './safe-offload.js';
 
 export interface CreatorPackNote {
   id: string;
@@ -32,8 +36,11 @@ function cleanNote(value: string | undefined): string {
 
 export function buildCreatorPack(
   items: readonly (SafeOffloadItem & CreatorPackNote)[],
+  precomputedOffload?: SafeOffloadSummary,
 ): CreatorPack {
-  const offload = summarizeSafeOffload(items);
+  // SmartInbox đã tính Safe Offload cho thẻ tóm tắt; tái dùng để không quét/
+  // khử trùng SHA toàn bộ Hộp thư lần hai trên iPhone yếu.
+  const offload = precomputedOffload ?? summarizeSafeOffload(items);
   const media = [...offload.items].sort((a, b) => {
     const byTime = Date.parse(a.at) - Date.parse(b.at);
     return Number.isNaN(byTime) || byTime === 0 ? a.title.localeCompare(b.title) : byTime;
