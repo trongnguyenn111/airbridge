@@ -38,6 +38,8 @@ import {
   AIRBRIDGE_VERSION,
   DEFAULT_REMOTE_SENDER_URL,
   PASTE_IMAGE_MAX_BYTES,
+  getSafeInlineMime,
+  isInlineQueryRequested,
   isValidSha256Hex,
   pasteImageMagicMatches,
   remoteRelayRequiresRegisterToken,
@@ -2713,11 +2715,42 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     // RFC 9110 §13.1.5: chỉ nối tiếp 206 khi If-Range khớp mạnh với ETag hoặc Last-Modified hiện tại.
     const rangeAllowed = !ifRange || ifRange === etag || ifRange === lastModified;
 
-    void reply.header(
-      "Content-Disposition",
-      `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
-    );
-    void reply.header("X-Content-Type-Options", "nosniff");
+    const inlineRequested = isInlineQueryRequested(req.query);
+    const safeInlineMime = getSafeInlineMime(downloadName);
+    const serveInline = inlineRequested && safeInlineMime !== null;
+    const disposition = serveInline ? "inline" : "attachment";
+    const extLower = path.extname(downloadName).toLowerCase();
+    const isWebExecutable =
+      extLower === ".svg" ||
+      extLower === ".svgz" ||
+      extLower === ".html" ||
+      extLower === ".htm" ||
+      extLower === ".xhtml" ||
+      extLower === ".xml" ||
+      extLower === ".js" ||
+      extLower === ".mjs" ||
+      extLower === ".hta";
+    const responseContentType = serveInline
+      ? safeInlineMime
+      : inlineRequested || isWebExecutable
+        ? "application/octet-stream"
+        : safeInlineMime;
+
+    const applyMediaHeaders = (): void => {
+      if (responseContentType) {
+        void reply.header("Content-Type", responseContentType);
+      }
+      void reply.header(
+        "Content-Disposition",
+        `${disposition}; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+      );
+      void reply.header("X-Content-Type-Options", "nosniff");
+      if (serveInline) {
+        void reply.header("X-Frame-Options", "SAMEORIGIN");
+        void reply.header("Content-Security-Policy", "frame-ancestors 'self'");
+      }
+    };
+
     void reply.header("Accept-Ranges", "bytes");
     void reply.header("ETag", etag);
     void reply.header("Last-Modified", lastModified);
@@ -2757,6 +2790,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           void reply.header("Content-Range", `bytes */${stat.size}`);
           return reply.code(416).send({ ok: false, error: "Range ngoài file" });
         }
+        applyMediaHeaders();
         void reply.code(206);
         void reply.header("Content-Range", `bytes ${start}-${end}/${stat.size}`);
         void reply.header("Content-Length", String(end - start + 1));
@@ -2764,6 +2798,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         return sendDownloadStream(reply, filePath, { start, end });
       }
     }
+    applyMediaHeaders();
     void reply.header("Content-Length", String(stat.size));
     if (req.method === "HEAD") return reply.send(null);
     return sendDownloadStream(reply, filePath);

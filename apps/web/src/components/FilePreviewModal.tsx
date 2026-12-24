@@ -5,6 +5,7 @@ import {
   fetchTextPreview,
   formatBytes,
   formatTime,
+  inlinePreviewUrl,
   isUnauthorizedError,
   toVietnameseError,
   type FileItem,
@@ -12,9 +13,12 @@ import {
 import {
   getFileExtension,
   getPreviewKind,
+  shouldWarnLargeMediaPreview,
   TEXT_PREVIEW_MAX_BYTES,
   type DecodedTextPreview,
+  type PreviewKind,
 } from '../preview';
+import { useI18n } from './I18nProvider';
 
 interface FilePreviewModalProps {
   file: FileItem | null;
@@ -24,6 +28,16 @@ interface FilePreviewModalProps {
   onUnauthorized?: (message: string) => void;
 }
 
+function previewIcon(kind: PreviewKind): string {
+  switch (kind) {
+    case 'image': return '🖼️';
+    case 'video': return '🎬';
+    case 'audio': return '🎵';
+    case 'pdf': return '📄';
+    default: return '📝';
+  }
+}
+
 export default function FilePreviewModal({
   file,
   onClose,
@@ -31,15 +45,22 @@ export default function FilePreviewModal({
   onCopyText,
   onUnauthorized,
 }: FilePreviewModalProps) {
+  const { t } = useI18n();
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [textPreview, setTextPreview] = useState<DecodedTextPreview | null>(null);
   const [formatJson, setFormatJson] = useState(false);
+  const [pdfConfirmed, setPdfConfirmed] = useState(false);
 
   const kind = file ? getPreviewKind(file.name) : 'none';
   const isJsonFile = file ? getFileExtension(file.name) === '.json' : false;
+  const isLargeMedia = file ? shouldWarnLargeMediaPreview(kind, file.size) : false;
+  const streamUrl = useMemo(() => {
+    if (!file || (kind !== 'video' && kind !== 'audio' && kind !== 'pdf')) return null;
+    return inlinePreviewUrl(file);
+  }, [file, kind]);
 
   useEffect(() => {
     if (!file) return;
@@ -67,16 +88,24 @@ export default function FilePreviewModal({
       setTextPreview(null);
       setError('');
       setLoading(false);
+      setPdfConfirmed(false);
+      return;
+    }
+
+    setError('');
+    setImageUrl(null);
+    setTextPreview(null);
+    setFormatJson(false);
+    setPdfConfirmed(false);
+
+    if (kind === 'video' || kind === 'audio' || kind === 'pdf') {
+      setLoading(false);
       return;
     }
 
     const controller = new AbortController();
     let createdObjectUrl: string | null = null;
     setLoading(true);
-    setError('');
-    setImageUrl(null);
-    setTextPreview(null);
-    setFormatJson(false);
 
     if (kind === 'image') {
       void fetchImagePreviewUrl(file, controller.signal)
@@ -155,7 +184,7 @@ export default function FilePreviewModal({
         <header className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3 sm:px-5">
           <div className="min-w-0 flex-1">
             <h3 id="preview-modal-title" className="truncate text-sm font-semibold text-slate-50 sm:text-base">
-              {kind === 'image' ? '🖼️' : '📝'} {file.name}
+              {previewIcon(kind)} {file.name}
             </h3>
             <p className="text-xs text-slate-300">
               {formatBytes(file.size)} · {formatTime(file.mtime)}
@@ -168,7 +197,7 @@ export default function FilePreviewModal({
                 onClick={() => onDownload(file)}
                 className="min-h-[44px] rounded-xl border border-sky-400/40 bg-sky-500/20 px-3.5 text-sm font-semibold text-sky-100 transition hover:bg-sky-500/30 active:scale-95"
               >
-                ⬇ Tải
+                {t('preview.download')}
               </button>
             ) : (
               <a
@@ -176,17 +205,17 @@ export default function FilePreviewModal({
                 download={file.name}
                 className="inline-flex min-h-[44px] items-center rounded-xl border border-sky-400/40 bg-sky-500/20 px-3.5 text-sm font-semibold text-sky-100 transition hover:bg-sky-500/30"
               >
-                ⬇ Tải
+                {t('preview.download')}
               </a>
             )}
             <button
               ref={closeBtnRef}
               type="button"
               onClick={onClose}
-              aria-label="Đóng xem trước"
+              aria-label={t('preview.closeLabel')}
               className="min-h-[44px] rounded-xl border border-white/18 bg-white/10 px-3.5 text-sm font-semibold text-slate-100 transition hover:bg-white/20 active:scale-95"
             >
-              ✕ Đóng
+              {t('preview.closeBtn')}
             </button>
           </div>
         </header>
@@ -194,7 +223,7 @@ export default function FilePreviewModal({
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-5">
           {loading && (
             <div className="flex min-h-[14rem] items-center justify-center text-sm text-slate-200">
-              Đang mở xem trước…
+              {t('preview.loading')}
             </div>
           )}
 
@@ -202,7 +231,7 @@ export default function FilePreviewModal({
             <div className="rounded-2xl border border-rose-400/40 bg-rose-500/10 px-4 py-4 text-sm text-rose-100">
               <p className="font-medium">{error}</p>
               <p className="mt-1.5 text-sm text-rose-100/85">
-                Bạn vẫn có thể bấm <strong>⬇ Tải</strong> ở góc trên để lưu file về máy.
+                {t('preview.errorFallback')}
               </p>
             </div>
           )}
@@ -215,6 +244,96 @@ export default function FilePreviewModal({
                 onError={() => setError('Trình duyệt không hiển thị được định dạng ảnh này.')}
                 className="max-h-[68dvh] max-w-full rounded-2xl bg-black/30 object-contain shadow-xl"
               />
+            </div>
+          )}
+
+          {!loading && !error && kind === 'video' && streamUrl && (
+            <div className="flex flex-col items-center gap-3">
+              {isLargeMedia && (
+                <p
+                  role="status"
+                  className="w-full rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-xs leading-relaxed text-amber-100"
+                >
+                  ⚠️ {t('preview.largeMediaWarn', { size: formatBytes(file.size) })}
+                </p>
+              )}
+              <video
+                src={streamUrl}
+                controls
+                preload="metadata"
+                playsInline
+                onError={() => setError(t('preview.mediaError'))}
+                className="max-h-[66dvh] w-full rounded-2xl bg-black object-contain shadow-xl"
+              />
+            </div>
+          )}
+
+          {!loading && !error && kind === 'audio' && streamUrl && (
+            <div className="flex flex-col items-center justify-center gap-4 py-6">
+              {isLargeMedia && (
+                <p
+                  role="status"
+                  className="w-full rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-xs leading-relaxed text-amber-100"
+                >
+                  ⚠️ {t('preview.largeMediaWarn', { size: formatBytes(file.size) })}
+                </p>
+              )}
+              <div className="text-5xl" aria-hidden="true">🎵</div>
+              <p className="max-w-full truncate text-sm font-medium text-slate-100">{file.name}</p>
+              <audio
+                src={streamUrl}
+                controls
+                preload="metadata"
+                onError={() => setError(t('preview.mediaError'))}
+                className="w-full max-w-xl"
+              />
+            </div>
+          )}
+
+          {!loading && !error && kind === 'pdf' && streamUrl && (
+            <div className="flex flex-col gap-3">
+              {isLargeMedia && !pdfConfirmed ? (
+                <div className="rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-5 text-center">
+                  <p className="text-sm font-medium text-amber-100">
+                    ⚠️ {t('preview.largePdfWarn', { size: formatBytes(file.size) })}
+                  </p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setPdfConfirmed(true)}
+                      className="btn-primary min-h-[44px] !rounded-xl !px-4 text-sm"
+                    >
+                      {t('preview.loadPdfBtn', { size: formatBytes(file.size) })}
+                    </button>
+                    <a
+                      href={downloadUrl(file)}
+                      download={file.name}
+                      className="btn-soft min-h-[44px] !rounded-xl !px-4 text-sm"
+                    >
+                      {t('preview.download')}
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-300">{t('preview.pdfMobileHint')}</p>
+                    <a
+                      href={streamUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-soft min-h-[44px] !rounded-xl !px-3.5 text-sm"
+                    >
+                      {t('preview.pdfOpenTab')}
+                    </a>
+                  </div>
+                  <iframe
+                    src={streamUrl}
+                    title={file.name}
+                    className="h-[64dvh] w-full rounded-2xl border border-white/15 bg-white"
+                  />
+                </>
+              )}
             </div>
           )}
 
@@ -246,7 +365,7 @@ export default function FilePreviewModal({
                       onClick={() => onCopyText(displayedText)}
                       className="btn-soft !min-h-[44px] !rounded-xl !px-3 text-sm"
                     >
-                      📋 Sao chép
+                      {t('common.copy')}
                     </button>
                   )}
                 </div>
@@ -266,10 +385,8 @@ export default function FilePreviewModal({
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-2.5 text-xs text-slate-300 sm:px-5">
-          <span>Xem trước trực tiếp trong Wi-Fi nhà</span>
-          <span>
-            Nhấn <kbd className="kbd">Esc</kbd> hoặc chạm nền tối để đóng
-          </span>
+          <span>{t('preview.footerLan')}</span>
+          <span>{t('preview.footerEsc')}</span>
         </footer>
       </div>
     </div>

@@ -172,7 +172,7 @@ describe("tiện ích xem trước file (preview.ts)", () => {
       expect(getPreviewKind(txt), txt).toBe("text");
       expect(getPreviewImageMime(txt), txt).toBeNull();
     }
-    for (const other of ["vector.svg", "photo.heic", "clip.mp4", "doc.pdf", "archive.zip", "data.bin"]) {
+    for (const other of ["vector.svg", "photo.heic", "page.html", "archive.zip", "data.bin"]) {
       expect(getPreviewKind(other), other).toBe("none");
       expect(getPreviewImageMime(other), other).toBeNull();
     }

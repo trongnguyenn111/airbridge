@@ -315,6 +315,45 @@ const RAW = {
     'Text sent from iPhone lands in the Windows clipboard automatically (press Ctrl+V to paste). To send back to iPhone, type below and send.',
     'iPhone 发送的文本会自动进入 Windows 剪贴板（按 Ctrl+V 粘贴）。如需发回 iPhone，在下方输入后发送。',
   ],
+
+  'preview.btnImage': ['👁️ Xem ảnh', '👁️ View image', '👁️ 查看图片'],
+  'preview.btnVideo': ['▶️ Xem video', '▶️ Play video', '▶️ 播放视频'],
+  'preview.btnAudio': ['🎵 Nghe', '🎵 Play audio', '🎵 播放音频'],
+  'preview.btnPdf': ['📄 Xem PDF', '📄 View PDF', '📄 预览 PDF'],
+  'preview.btnText': ['👁️ Xem trước', '👁️ Preview', '👁️ 预览'],
+  'preview.download': ['⬇ Tải', '⬇ Download', '⬇ 下载'],
+  'preview.closeLabel': ['Đóng xem trước', 'Close preview', '关闭预览'],
+  'preview.closeBtn': ['✕ Đóng', '✕ Close', '✕ 关闭'],
+  'preview.loading': ['Đang mở xem trước…', 'Loading preview…', '正在加载预览…'],
+  'preview.errorFallback': [
+    'Bạn vẫn có thể bấm ⬇ Tải ở góc trên để lưu file về máy.',
+    'You can still click ⬇ Download above to save the file.',
+    '您仍可点击上方 ⬇ 下载 将文件保存到设备。',
+  ],
+  'preview.mediaError': [
+    'Trình duyệt không phát được định dạng này (hoặc kết nối bị ngắt). Hãy thử bấm Tải về máy.',
+    'This browser cannot play this media format (or the connection dropped). Try downloading the file.',
+    '浏览器无法播放此格式（或连接已中断），请尝试下载文件。',
+  ],
+  'preview.largeMediaWarn': [
+    'File lớn ({size}) — chỉ nạp thông tin đầu (metadata) qua Range, chưa tải cả file cho đến khi bạn bấm phát.',
+    'Large file ({size}) — only metadata is loaded via HTTP Range; the full file is not preloaded until playback.',
+    '大文件（{size}）——仅通过 Range 加载元数据，不会预先下载整个文件。',
+  ],
+  'preview.largePdfWarn': [
+    'PDF lớn ({size}) — chưa tự tải để tiết kiệm băng thông Wi-Fi. Bạn có thể bấm Mở xem PDF hoặc Tải về máy.',
+    'Large PDF ({size}) — not preloaded automatically to save bandwidth. Open PDF preview or Download instead.',
+    '大号 PDF（{size}）——为节省流量未自动加载。您可以点击打开 PDF 预览或直接下载。',
+  ],
+  'preview.loadPdfBtn': ['📄 Mở xem PDF ({size})', '📄 Load PDF preview ({size})', '📄 加载 PDF 预览（{size}）'],
+  'preview.pdfOpenTab': ['↗ Mở PDF ở tab mới', '↗ Open PDF in new tab', '↗ 在新标签页打开 PDF'],
+  'preview.pdfMobileHint': [
+    'Mẹo: nếu trình duyệt chỉ hiện trang đầu PDF, hãy bấm “Mở PDF ở tab mới” hoặc Tải về máy.',
+    'Tip: if your browser only renders the first page inline, tap “Open PDF in new tab” or Download.',
+    '提示：若浏览器内嵌仅显示第一页，请点击“在新标签页打开 PDF”或下载查看。',
+  ],
+  'preview.footerLan': ['Xem trước trực tiếp trong Wi-Fi nhà', 'Direct preview over home Wi-Fi', '通过家庭 Wi-Fi 直接预览'],
+  'preview.footerEsc': ['Nhấn Esc hoặc chạm nền tối để đóng', 'Press Esc or tap backdrop to close', '按 Esc 或点击背景关闭'],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

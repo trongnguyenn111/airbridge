@@ -1030,7 +1030,15 @@ export default function SmartInboxSection({
                     onClick={() => onPreviewFile?.(fileRef)}
                     className="btn-soft !rounded-xl !px-3.5 text-sm"
                   >
-                    👁️ {previewKind === 'image' ? 'Xem ảnh' : 'Xem trước'}
+                    {previewKind === 'image'
+                      ? t('preview.btnImage')
+                      : previewKind === 'video'
+                        ? t('preview.btnVideo')
+                        : previewKind === 'audio'
+                          ? t('preview.btnAudio')
+                          : previewKind === 'pdf'
+                            ? t('preview.btnPdf')
+                            : t('preview.btnText')}
                   </button>
                 )}
 

@@ -1,13 +1,15 @@
-// Logic thuần cho xem trước file trên client: phân loại ảnh/văn bản, giới hạn ~64KB, giải mã UTF-8 an toàn.
+// Logic thuần cho xem trước file trên client: phân loại ảnh/video/audio/PDF/văn bản,
+// giới hạn văn bản ~64KB, giải mã UTF-8 an toàn, ngưỡng cảnh báo file media lớn.
 
 export const TEXT_PREVIEW_MAX_BYTES = 64 * 1024;
+export const MEDIA_PREVIEW_WARN_BYTES = 50 * 1024 * 1024;
 
-export type PreviewKind = 'image' | 'text' | 'none';
+export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none';
 
 /**
  * Chỉ xem trước ảnh bitmap an toàn cho thẻ <img>.
- * Cố ý không xem trước .svg (tránh script nếu mở blob URL tab mới) và .heic (trình duyệt Windows không giải mã trực tiếp;
- * AirBridge đã tự tạo bản .jpg song song).
+ * Cố ý không xem trước .svg/.html (tránh thực thi script — luôn chỉ tải về)
+ * và .heic (trình duyệt Windows không giải mã trực tiếp; AirBridge đã tạo bản .jpg song song).
  */
 const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.jpg': 'image/jpeg',
@@ -18,6 +20,30 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.bmp': 'image/bmp',
   '.avif': 'image/avif',
   '.ico': 'image/x-icon',
+};
+
+export const VIDEO_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+};
+
+export const AUDIO_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+};
+
+export const PDF_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.pdf': 'application/pdf',
+};
+
+export const SAFE_INLINE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ...IMAGE_MIME_BY_EXT,
+  ...VIDEO_MIME_BY_EXT,
+  ...AUDIO_MIME_BY_EXT,
+  ...PDF_MIME_BY_EXT,
 };
 
 const TEXT_PREVIEW_EXTS: ReadonlySet<string> = new Set(['.txt', '.md', '.json', '.log']);
@@ -32,11 +58,14 @@ export function getFileExtension(name: string): string {
   return base.slice(dot).toLowerCase();
 }
 
-/** Phân loại file có hỗ trợ xem trước ảnh, văn bản hay chỉ tải xuống. */
+/** Phân loại file có hỗ trợ xem trước ảnh, video, âm thanh, PDF, văn bản hay chỉ tải xuống. */
 export function getPreviewKind(name: string): PreviewKind {
   const ext = getFileExtension(name);
   if (!ext) return 'none';
   if (ext in IMAGE_MIME_BY_EXT) return 'image';
+  if (ext in VIDEO_MIME_BY_EXT) return 'video';
+  if (ext in AUDIO_MIME_BY_EXT) return 'audio';
+  if (ext in PDF_MIME_BY_EXT) return 'pdf';
   if (TEXT_PREVIEW_EXTS.has(ext)) return 'text';
   return 'none';
 }
@@ -45,6 +74,18 @@ export function getPreviewKind(name: string): PreviewKind {
 export function getPreviewImageMime(name: string): string | null {
   const ext = getFileExtension(name);
   return IMAGE_MIME_BY_EXT[ext] ?? null;
+}
+
+/** Trả về MIME xem trước inline an toàn (ảnh bitmap, video, audio, PDF), hoặc null nếu chỉ cho tải xuống. */
+export function getPreviewInlineMime(name: string): string | null {
+  const ext = getFileExtension(name);
+  return SAFE_INLINE_MIME_BY_EXT[ext] ?? null;
+}
+
+/** Cảnh báo trước khi mở media/PDF lớn để tránh tải toàn bộ file nặng qua Wi-Fi. */
+export function shouldWarnLargeMediaPreview(kind: PreviewKind, sizeBytes: number): boolean {
+  if (kind !== 'video' && kind !== 'audio' && kind !== 'pdf') return false;
+  return Number.isFinite(sizeBytes) && sizeBytes >= MEDIA_PREVIEW_WARN_BYTES;
 }
 
 /** Trích tổng kích thước file từ header Content-Range (ví dụ "bytes 0-65535/120000" -> 120000). */

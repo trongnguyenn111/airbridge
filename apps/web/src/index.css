@@ -74,6 +74,14 @@ summary { min-height: 44px; padding-block: 0.625rem; cursor: pointer; }
 .toast-in { animation: toast-in .25s ease-out; }
 @keyframes pulse-dot { 50% { opacity: .35; } }
 .dot-live { animation: pulse-dot 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 /* ---------------- Giao diện sáng ---------------- */
 html[data-theme="light"] body { background: #f4f7fb; color: #0f172a; }

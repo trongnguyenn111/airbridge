@@ -769,3 +769,64 @@ export interface ApiResponse<T = unknown> {
 
 export const AIRBRIDGE_PORT = 8765;
 export const AIRBRIDGE_VERSION = "1.4.0";
+
+/**
+ * Danh sách cho phép xem trước nội tuyến (inline) an toàn (Vòng A):
+ * chỉ ảnh bitmap an toàn, video (mp4/webm/mov), audio (mp3/wav/m4a/ogg) và PDF.
+ * TUYỆT ĐỐI không cho phép SVG, HTML, XHTML, XML hay script chạy inline —
+ * những định dạng đó luôn tải về dạng attachment + application/octet-stream + nosniff.
+ */
+export const INLINE_IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+};
+
+export const INLINE_VIDEO_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+};
+
+export const INLINE_AUDIO_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+};
+
+export const INLINE_PDF_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".pdf": "application/pdf",
+};
+
+export const SAFE_INLINE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ...INLINE_IMAGE_MIME_BY_EXT,
+  ...INLINE_VIDEO_MIME_BY_EXT,
+  ...INLINE_AUDIO_MIME_BY_EXT,
+  ...INLINE_PDF_MIME_BY_EXT,
+};
+
+export const MEDIA_PREVIEW_WARN_BYTES = 50 * 1024 * 1024;
+
+export function getSafeInlineMime(filename: string): string | null {
+  const trimmed = filename.trim();
+  const lastSlash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const base = lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return null;
+  const ext = base.slice(dot).toLowerCase();
+  return SAFE_INLINE_MIME_BY_EXT[ext] ?? null;
+}
+
+export function isInlineQueryRequested(query: unknown): boolean {
+  if (!query || typeof query !== "object") return false;
+  const raw = (query as { inline?: unknown }).inline;
+  if (typeof raw !== "string") return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}

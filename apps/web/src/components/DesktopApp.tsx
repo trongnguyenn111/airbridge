@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   api, desktopWsUrl, formatTime, toVietnameseError,
-  type ClipItem, type Device, type GuestPendingItem, type GuestSessionCreated,
+  type ClipItem, type Device, type FileItem, type GuestPendingItem, type GuestSessionCreated,
   type GuestSessionInfo, type InboxItem, type LocalTlsStatus, type PairingCreate,
   type PlatformCapabilities, type RemoteAuditEntry, type RemoteRelaySessionCreated,
   type RemoteRelayStatus, type SettingsInfo, type WsEvent,
@@ -24,6 +24,7 @@ import { matchesClipSearch } from '../transfer';
 import { createReconnectingWs, type ReconnectingWsHandle, type WsConnStatus } from '../ws';
 import DesktopSendSection from './DesktopSendSection';
 import DiagnosticsSection from './DiagnosticsSection';
+import FilePreviewModal from './FilePreviewModal';
 import GuestAccessSection from './GuestAccessSection';
 import RemoteRelaySection, {
   isRemoteRelayConfigured,
@@ -92,6 +93,7 @@ export default function DesktopApp() {
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState('');
+  const [previewFile, setPreviewFile] = useState<FileItem | null>(null);
   const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(null);
   const [settingsInfo, setSettingsInfo] = useState<SettingsInfo | null>(null);
   const [settingsError, setSettingsError] = useState('');
@@ -936,10 +938,11 @@ export default function DesktopApp() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const action = matchDesktopShortcut(e, { hasOpenModal: qrLightboxOpen });
+      const action = matchDesktopShortcut(e, { hasOpenModal: qrLightboxOpen || Boolean(previewFile) });
       if (action === 'close-modal') {
         e.preventDefault();
         setQrLightboxOpen(false);
+        setPreviewFile(null);
       } else if (action === 'open-send-picker') {
         e.preventDefault();
         if ((devices?.length ?? 0) === 0) {
@@ -961,7 +964,7 @@ export default function DesktopApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [qrLightboxOpen, activeTab, devices, toast]);
+  }, [qrLightboxOpen, previewFile, activeTab, devices, toast]);
 
   // Kéo-thả file ở bất kỳ đâu trong cửa sổ desktop: hiện lớp phủ, thả là gửi
   // tới thiết bị đã ghép (chuyển về tab Hộp thư để thấy tiến trình). Chỉ chặn
@@ -1754,6 +1757,7 @@ export default function DesktopApp() {
             onOpenFolder={handleOpenInboxFolder}
             onSaveText={handleSaveInboxText}
             onBulkDelete={handleBulkDeleteInbox}
+            onPreviewFile={(f) => setPreviewFile(f)}
           />
 
           <DesktopSendSection
@@ -2573,6 +2577,11 @@ export default function DesktopApp() {
           </div>
         </div>
       )}
+      <FilePreviewModal
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
+        onCopyText={(txt) => void copyText(txt)}
+      />
     </div>
   );
 }

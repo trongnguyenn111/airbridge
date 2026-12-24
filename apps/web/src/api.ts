@@ -690,7 +690,7 @@ export function resolveFileEndpoint(target: string | FileTargetRef): { url: stri
   if (typeof target === 'string') {
     return { url: `/api/files/${encodeURIComponent(target)}`, downloadName: target };
   }
-  if (target.inboxId && target.relativePath && target.relativePath.includes('/')) {
+  if (target.inboxId) {
     return {
       url: `/api/inbox/${encodeURIComponent(target.inboxId)}/download`,
       downloadName: target.name,
@@ -1064,6 +1064,14 @@ export async function uploadCamera(
 export function downloadUrl(target: string | FileTargetRef): string {
   const { url } = resolveFileEndpoint(target);
   return auth.token ? `${url}?token=${encodeURIComponent(auth.token)}` : url;
+}
+
+/** URL phát/xem nội tuyến (video/audio/PDF) dùng Range endpoint đã xác thực. */
+export function inlinePreviewUrl(target: string | FileTargetRef): string {
+  const { url } = resolveFileEndpoint(target);
+  const params = new URLSearchParams({ inline: '1' });
+  if (auth.token) params.set('token', auth.token);
+  return `${url}?${params.toString()}`;
 }
 
 export function wsUrl(): string {
