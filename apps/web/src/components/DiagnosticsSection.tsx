@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
-import { api, speedTestDownload, speedTestUpload, toVietnameseError, type ConnectionDiagnostics, type DiagnosticStatus } from '../api';
+import { api, DEFAULT_REMOTE_RELAY_URL, speedTestDownload, speedTestUpload, toVietnameseError, type ConnectionDiagnostics, type DiagnosticStatus } from '../api';
+import { chooseRoute, measureRelayRttMs, type RouteAdvice, type RouteKind, type RouteMeasurement } from '../route-advisor';
 import { formatMbps, mbpsFromBytes, SPEED_TEST_BYTES } from '../speed-test';
 import {
   buildDiagnosticReport,
@@ -24,8 +25,10 @@ const STATUS_STYLES: Record<DiagnosticStatus, string> = {
  */
 export default function DiagnosticsSection({
   onCopyText,
+  onApplyRoute,
 }: {
   onCopyText: (text: string) => void;
+  onApplyRoute?: (route: RouteKind) => void;
 }) {
   const { t } = useI18n();
   const [diag, setDiag] = useState<ConnectionDiagnostics | null>(null);
@@ -36,6 +39,32 @@ export default function DiagnosticsSection({
   const [speedResult, setSpeedResult] = useState<{ down: number; up: number } | null>(null);
   const [speedError, setSpeedError] = useState('');
   const speedAbortRef = useRef<AbortController | null>(null);
+  const [routeBusy, setRouteBusy] = useState(false);
+  const [routeMeasure, setRouteMeasure] = useState<RouteMeasurement | null>(null);
+  const [routeAdvice, setRouteAdvice] = useState<RouteAdvice | null>(null);
+
+  async function runRouteAdvisor() {
+    setRouteBusy(true);
+    setRouteMeasure(null);
+    setRouteAdvice(null);
+    try {
+      let lanMbps: number | null = null;
+      try {
+        const bytes = 2 * 1024 * 1024;
+        const start = performance.now();
+        const got = await speedTestDownload(bytes, new AbortController().signal);
+        lanMbps = mbpsFromBytes(got, performance.now() - start) || null;
+      } catch { lanMbps = null; }
+      let relayUrl = DEFAULT_REMOTE_RELAY_URL;
+      try { relayUrl = (await api.remoteRelayStatus()).relayUrl || relayUrl; } catch { /* dùng mặc định */ }
+      const relayRttMs = await measureRelayRttMs(relayUrl);
+      const measure = { lanMbps, relayRttMs };
+      setRouteMeasure(measure);
+      setRouteAdvice(chooseRoute(measure));
+    } finally {
+      setRouteBusy(false);
+    }
+  }
 
   async function runSpeedTest() {
     const controller = new AbortController();
@@ -126,6 +155,36 @@ export default function DiagnosticsSection({
         </div>
         {speedError && (
           <p role="alert" className="mt-2 text-sm text-amber-100">{speedError}</p>
+        )}
+      </div>
+      <div className="mt-4 rounded-2xl border border-white/12 bg-white/[0.03] px-4 py-3">
+        <span className="block text-sm font-semibold text-slate-100">{t('route.title')}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-slate-300">{t('route.hint')}</span>
+        <div className="mt-3 flex flex-wrap items-center gap-2.5">
+          <button type="button" className="btn-primary min-h-[44px] text-sm" disabled={routeBusy}
+            onClick={() => void runRouteAdvisor()}>
+            {routeBusy ? t('route.measuring') : t('route.run')}
+          </button>
+          {routeMeasure && routeAdvice && (
+            <span role="status" className="text-sm text-slate-100">
+              {t('route.lan', { value: routeMeasure.lanMbps ? formatMbps(routeMeasure.lanMbps) : t('route.unreachable') })}
+              {' · '}
+              {t('route.relay', { value: routeMeasure.relayRttMs !== null ? `${Math.round(routeMeasure.relayRttMs)} ms` : t('route.unreachable') })}
+            </span>
+          )}
+        </div>
+        {routeAdvice && (
+          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <p role="status" className="text-sm font-semibold text-slate-50">
+              {routeAdvice.route === 'lan' ? t('route.recommendLan') : t('route.recommendRemote')}
+            </p>
+            {onApplyRoute && (
+              <button type="button" className="btn-soft min-h-[44px] text-sm"
+                onClick={() => onApplyRoute(routeAdvice.route)}>
+                {routeAdvice.route === 'lan' ? t('route.applyLan') : t('route.applyRemote')}
+              </button>
+            )}
+          </div>
         )}
       </div>
       {error && (

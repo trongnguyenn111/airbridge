@@ -5,7 +5,7 @@
 // tích hợp chuột phải Explorer (HKCU, guard win32), mở thư mục nhận, xem trạng thái và thoát.
 // Không crash khi headless/CI: chỉ typecheck/build trên Linux, không chạy GUI trong CI.
 // LƯU Ý: Hành vi Tray/BrowserWindow/Explorer trên Windows thật chưa được kiểm chứng thực tế.
-import { app, BrowserWindow, dialog, globalShortcut, Menu, nativeImage, Notification, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, shell, Tray } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -247,7 +247,29 @@ function notifyUser(title: string, body: string, onClick?: () => void): void {
   console.log(`[AirBridge] ${title}: ${body}`);
 }
 
+// Kéo file Hộp thư ra app Windows khác (native drag). Chỉ file thật dưới thư mục tải xuống,
+// chặn path traversal/symlink ra ngoài; icon app làm ảnh kéo.
+let dragHandlerRegistered = false;
+function registerDragHandler(paths: RuntimePaths): void {
+  if (dragHandlerRegistered) return;
+  dragHandlerRegistered = true;
+  ipcMain.on("airbridge:start-drag", (event, filePath: unknown) => {
+    try {
+      if (typeof filePath !== "string" || !path.isAbsolute(filePath)) return;
+      const root = fs.realpathSync(path.join(os.homedir(), "Downloads"));
+      const real = fs.realpathSync(filePath);
+      if (real !== root && !real.startsWith(root + path.sep)) return;
+      if (!fs.statSync(real).isFile()) return;
+      const icon = nativeImage.createFromPath(paths.iconPath);
+      event.sender.startDrag({ file: real, icon: icon.isEmpty() ? nativeImage.createEmpty() : icon });
+    } catch {
+      /* file không còn tồn tại / ngoài phạm vi: bỏ qua, không crash */
+    }
+  });
+}
+
 function openDropWindow(paths: RuntimePaths): void {
+  registerDragHandler(paths);
   if (dropWindow && !dropWindow.isDestroyed()) {
     dropWindow.show();
     dropWindow.focus();
@@ -267,6 +289,7 @@ function openDropWindow(paths: RuntimePaths): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, "preload.js"),
     },
   });
   dropWindow = win;

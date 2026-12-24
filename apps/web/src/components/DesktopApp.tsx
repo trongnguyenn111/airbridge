@@ -2202,7 +2202,7 @@ export default function DesktopApp() {
               </div>
 
               {/* Chẩn đoán kết nối: LAN/mDNS/HTTPS/relay + báo cáo sao chép đã che bí mật */}
-              <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
+              <DiagnosticsSection onCopyText={(t) => void copyText(t)} onApplyRoute={(route) => { setConnectionMode(route); requestScrollToMode(route); }} />
 
               {/* Chỉ đường tới panel Gửi từ xa (khác mạng / 4G) ngay trên màn hình chính */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/[0.07] px-4 py-3.5">

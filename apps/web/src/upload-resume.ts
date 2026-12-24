@@ -129,6 +129,19 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export function waitForOnline(signal?: AbortSignal, timeoutMs = 120_000): Promise<void> {
+  const w = globalThis as { navigator?: { onLine?: boolean }; addEventListener?: typeof addEventListener; removeEventListener?: typeof removeEventListener };
+  if (w.navigator?.onLine !== false || !w.addEventListener) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const done = () => { cleanup(); resolve(); };
+    const timer = setTimeout(done, timeoutMs);
+    const onAbort = () => { cleanup(); reject(new TransferCancelledError('Đã hủy tải lên')); };
+    const cleanup = () => { clearTimeout(timer); w.removeEventListener?.('online', done); signal?.removeEventListener('abort', onAbort); };
+    w.addEventListener?.('online', done);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function isAbortLike(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
   if (err instanceof TransferCancelledError) return true;
@@ -195,8 +208,8 @@ export async function uploadFileResumable<TFile = unknown>(
     expectedSha256Override,
     onProgress,
     signal,
-    maxResumeAttempts = 5,
-    backoff = { baseMs: 800, maxMs: 8000 },
+    maxResumeAttempts = 30,
+    backoff = { baseMs: 800, maxMs: 15000 },
     storage,
     fetchImpl = fetch,
     sleepImpl = defaultSleep,
@@ -276,7 +289,8 @@ export async function uploadFileResumable<TFile = unknown>(
 
   // 2. Nếu chưa có phiên cũ hợp lệ -> khởi tạo phiên mới.
   if (!uploadId) {
-    let initRes: Response;
+    let initRes: Response | null = null;
+    for (let attempt = 0; attempt <= maxResumeAttempts && !initRes; attempt += 1) {
     try {
       initRes = await fetchImpl(`${baseUrl}/api/uploads/init`, {
         method: 'POST',
@@ -293,8 +307,13 @@ export async function uploadFileResumable<TFile = unknown>(
       });
     } catch (err) {
       if (isAbortLike(err, signal)) throw new TransferCancelledError('Đã hủy tải lên');
-      throw createNetworkError('upload', isBrowserOffline());
+      if (attempt >= maxResumeAttempts) throw createNetworkError('upload', isBrowserOffline());
+      emit(0, 'uploading', `Đứt mạng — đang thử kết nối lại (lần ${attempt + 1}/${maxResumeAttempts})…`);
+      await waitForOnline(signal);
+      await sleepImpl(computeBackoffMs(attempt + 1, backoff), signal);
     }
+    }
+    if (!initRes) throw createNetworkError('upload', isBrowserOffline());
     const initBody = (await initRes.json().catch(() => null)) as Envelope<{
       uploadId: string;
       chunkSize: number;
@@ -364,6 +383,7 @@ export async function uploadFileResumable<TFile = unknown>(
             'uploading',
             `Đứt mạng — đang nối tiếp từ ${Math.round((offset / Math.max(1, file.size)) * 100)}% (lần ${resumeAttempt}/${maxResumeAttempts})…`,
           );
+          await waitForOnline(signal);
           await sleepImpl(waitMs, signal);
           // Hỏi lại server offset thực tế trên đĩa trước khi gửi tiếp.
           try {
@@ -427,7 +447,9 @@ export async function uploadFileResumable<TFile = unknown>(
     }
     const expectedSha256 = expectedSha256Override ?? (hasher ? hasher.digestHex() : undefined);
 
-    let completeRes: Response;
+    let completeRes: Response | null = null;
+    let completeNetworkFailed = false;
+    for (let attempt = 0; attempt <= 5 && !completeRes; attempt += 1) {
     try {
       completeRes = await fetchImpl(`${baseUrl}/api/uploads/${encodeURIComponent(uploadId)}/complete`, {
         method: 'POST',
@@ -437,7 +459,19 @@ export async function uploadFileResumable<TFile = unknown>(
       });
     } catch (err) {
       if (isAbortLike(err, signal)) throw new TransferCancelledError('Đã hủy tải lên');
-      throw createNetworkError('upload', isBrowserOffline());
+      completeNetworkFailed = true;
+      if (attempt >= 5) throw createNetworkError('upload', isBrowserOffline());
+      emit(file.size, 'verifying', `Đứt mạng lúc chốt file — đang thử lại (lần ${attempt + 1}/5)…`);
+      await waitForOnline(signal);
+      await sleepImpl(computeBackoffMs(attempt + 1, backoff), signal);
+    }
+    }
+    if (!completeRes) throw createNetworkError('upload', isBrowserOffline());
+    // Complete không idempotent: đứt mạng rồi 404/410 nghĩa là lần trước có thể đã chốt xong.
+    // Không báo thành công giả — báo kiểm tra Hộp thư.
+    if (completeNetworkFailed && (completeRes.status === 404 || completeRes.status === 410)) {
+      saveResumeEntry(fingerprint, null, storage);
+      throw new ApiError('Mất mạng lúc chốt file — file có thể đã lưu trên PC, hãy kiểm tra Hộp thư trước khi gửi lại.', { status: completeRes.status });
     }
 
     const completeBody = (await completeRes.json().catch(() => null)) as Envelope<{

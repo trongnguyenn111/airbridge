@@ -20,6 +20,7 @@ import {
   summarizeInboxSelection,
 } from '../inbox-filter';
 import { getPreviewKind } from '../preview';
+import { buildDownloadUrlDragData, canDragOut, getElectronDragBridge } from '../drag-out';
 import {
   extractSmartTextEntities,
   validateSmartLink,
@@ -881,9 +882,24 @@ export default function SmartInboxSection({
                 )
               : [];
 
+          const dragOut = mode === 'desktop' && fileRef !== null && canDragOut(item);
           return (
             <li
               key={item.id}
+              draggable={dragOut}
+              title={dragOut ? t('inbox.dragOutHint') : undefined}
+              onDragStart={dragOut && fileRef ? (e) => {
+                const bridge = getElectronDragBridge();
+                if (bridge && item.savedFilePath) {
+                  e.preventDefault();
+                  bridge.startDrag(item.savedFilePath);
+                  return;
+                }
+                const abs = new URL(downloadUrl(fileRef), window.location.href).toString();
+                e.dataTransfer.effectAllowed = 'copy';
+                e.dataTransfer.setData('DownloadURL', buildDownloadUrlDragData(item.mime ?? 'application/octet-stream', fileRef.name, abs));
+                e.dataTransfer.setData('text/uri-list', abs);
+              } : undefined}
               className={`file-card rounded-2xl border px-4 py-4 ${
                 item.dangerous || item.linkSafety === 'blocked' || item.checksumStatus === 'mismatch'
                   ? 'border-amber-400/45 bg-amber-500/[0.07]'
