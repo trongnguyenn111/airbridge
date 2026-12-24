@@ -1429,7 +1429,7 @@ export default function SmartInboxSection({
               <p className="font-semibold text-teal-950">{t('inbox.memoryLaneTitle')}</p>
               <p className="mt-1 text-sm text-slate-700">{t('inbox.memoryLaneBody', { weekCount: memoryLane.lastWeekCount, weekSize: formatBytes(memoryLane.lastWeekBytes), monthCount: memoryLane.lastMonthCount, monthSize: formatBytes(memoryLane.lastMonthBytes) })}</p>
               {fileTypeDiet.length > 0 && <p className="mt-1 text-xs text-slate-600">{fileTypeDiet.slice(0, 5).map((row) => `${row.extension} ${formatBytes(row.bytes)}`).join(' · ')}</p>}
-              {transferWindow.quietHours.length > 0 && <p className="mt-1 text-xs text-slate-600">Giờ ít mục nhận nhất trong Hộp thư của bạn: {transferWindow.quietHours.map((hour) => `${hour}:00`).join(', ')} (không phải đo tốc độ mạng)</p>}
+              {transferWindow.quietHours.length > 0 && <p className="mt-1 text-xs text-slate-600">{t('inbox.quietHours', { hours: transferWindow.quietHours.map((hour) => `${hour}:00`).join(', ') })}</p>}
             </div>
             <button type="button" onClick={() => downloadTextFile('airbridge-backup-buddy.txt', buildBackupBuddyChecklist(items, formatBytes))} className="btn-soft min-h-[44px] shrink-0 !rounded-xl !px-3 text-xs">{t('inbox.downloadBackupBuddy')}</button>
           </div>

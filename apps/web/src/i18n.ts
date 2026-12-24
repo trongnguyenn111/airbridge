@@ -803,6 +803,7 @@ const RAW = {
   'inbox.memoryLaneTitle': ['Memory Lane / Loại file / Giờ gửi', 'Memory lane / File types / Transfer hours', '回忆 / 文件类型 / 传输时段'],
   'inbox.memoryLaneBody': ['Tuần trước cùng ngày: {weekCount} file verified ({weekSize}) · Tháng trước: {monthCount} file ({monthSize})', 'Same day last week: {weekCount} verified files ({weekSize}) · Last month: {monthCount} files ({monthSize})', '上周同日：{weekCount} 个已验证文件（{weekSize}）· 上月：{monthCount} 个（{monthSize}）'],
   'inbox.downloadBackupBuddy': ['Tải Backup Buddy checklist', 'Download backup buddy checklist', '下载备份清单'],
+  'inbox.quietHours': ['Giờ ít mục nhận nhất trong Hộp thư của bạn: {hours} (không phải đo tốc độ mạng)', 'Quietest received hours in your inbox: {hours} (not a network speed measurement)', '收件箱最安静时段：{hours}（不是网速测量）'],
   'inbox.shortcutsBody': [
     'j/k: thẻ tiếp/trước · x: chọn/bỏ chọn thẻ đang focus · /: tìm kiếm · ?: trợ giúp · Esc: đóng',
     'j/k: next/previous card · x: toggle focused card · /: search · ?: help · Esc: close',
