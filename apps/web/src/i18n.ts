@@ -316,6 +316,22 @@ const RAW = {
     'iPhone 发送的文本会自动进入 Windows 剪贴板（按 Ctrl+V 粘贴）。如需发回 iPhone，在下方输入后发送。',
   ],
 
+  'speed.title': ['Đo tốc độ mạng nhà (LAN)', 'Home network (LAN) speed test', '家庭网络（LAN）测速'],
+  'speed.hint': [
+    'Đo thật trên thiết bị và mạng này với payload 8 MiB mỗi chiều, không ghi đĩa. Kết quả chỉ đúng cho lúc đo.',
+    'Measured for real on this device and network with an 8 MiB payload each way, nothing written to disk. Results reflect this moment only.',
+    '在本设备与当前网络上实测，每方向 8 MiB，不写入磁盘。结果仅代表测量时刻。',
+  ],
+  'speed.run': ['🚀 Đo tốc độ', '🚀 Run speed test', '🚀 开始测速'],
+  'speed.cancel': ['Hủy đo', 'Cancel test', '取消测速'],
+  'speed.downloading': ['Đang đo tải xuống… {pct}%', 'Measuring download… {pct}%', '正在测下载… {pct}%'],
+  'speed.uploading': ['Đang đo tải lên…', 'Measuring upload…', '正在测上传…'],
+  'speed.result': [
+    '⬇ Tải xuống {down} · ⬆ Tải lên {up} (đo trên thiết bị/mạng này)',
+    '⬇ Download {down} · ⬆ Upload {up} (measured on this device/network)',
+    '⬇ 下载 {down} · ⬆ 上传 {up}（在本设备/网络上实测）',
+  ],
+  'speed.error': ['Đo tốc độ thất bại — kiểm tra kết nối tới PC rồi thử lại.', 'Speed test failed — check the connection to the PC and retry.', '测速失败——请检查与电脑的连接后重试。'],
   'install.title': ['Cài AirBridge lên màn hình chính', 'Add AirBridge to your Home Screen', '将 AirBridge 添加到主屏幕'],
   'install.androidHint': [
     'Cài như một ứng dụng để mở nhanh, không cần tìm lại địa chỉ mỗi lần.',

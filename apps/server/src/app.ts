@@ -14,7 +14,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Transform, type Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type {
   AirBridgeSettings,
@@ -5407,6 +5407,80 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         },
       }),
     };
+  });
+
+  // ---- Đo tốc độ LAN (Round E): paired/localhost, payload trần 8 MiB mỗi
+  // chiều, không ghi đĩa, giới hạn lượt để không thành đường xả băng thông.
+  const SPEED_TEST_MAX_BYTES = 8 * 1024 * 1024;
+  const speedTestHits = new Map<string, number[]>();
+  function speedTestRateOk(key: string): boolean {
+    const now = Date.now();
+    const hits = (speedTestHits.get(key) ?? []).filter((t) => now - t < 60_000);
+    if (hits.length >= 12) {
+      speedTestHits.set(key, hits);
+      return false;
+    }
+    hits.push(now);
+    speedTestHits.set(key, hits);
+    return true;
+  }
+  function clampSpeedBytes(raw: unknown): number {
+    const n = typeof raw === "string" ? Number(raw) : NaN;
+    if (!Number.isFinite(n)) return SPEED_TEST_MAX_BYTES;
+    return Math.max(64 * 1024, Math.min(SPEED_TEST_MAX_BYTES, Math.floor(n)));
+  }
+
+  app.get<{ Querystring: { bytes?: string } }>(
+    "/api/diagnostics/speed/download",
+    async (req, reply) => {
+      const auth = requireAuthOrLocalhost(req, reply);
+      if (!auth) return reply;
+      if (!speedTestRateOk(auth.device?.id ?? req.ip)) {
+        return reply.code(429).send({ ok: false, error: "Đo tốc độ quá nhiều lần, chờ một phút rồi thử lại" });
+      }
+      const total = clampSpeedBytes(req.query?.bytes);
+      const chunk = Buffer.alloc(64 * 1024);
+      reply.header("content-type", "application/octet-stream");
+      reply.header("content-length", String(total));
+      reply.header("cache-control", "no-store");
+      reply.header("x-content-type-options", "nosniff");
+      let sent = 0;
+      const stream = new Readable({
+        read() {
+          if (sent >= total) {
+            this.push(null);
+            return;
+          }
+          const n = Math.min(chunk.length, total - sent);
+          sent += n;
+          this.push(n === chunk.length ? chunk : chunk.subarray(0, n));
+        },
+      });
+      return reply.send(stream);
+    },
+  );
+
+  app.post("/api/diagnostics/speed/upload", async (req, reply) => {
+    const auth = requireAuthOrLocalhost(req, reply);
+    if (!auth) return reply;
+    if (!speedTestRateOk(auth.device?.id ?? req.ip)) {
+      return reply.code(429).send({ ok: false, error: "Đo tốc độ quá nhiều lần, chờ một phút rồi thử lại" });
+    }
+    const declared = Number(req.headers["content-length"] ?? NaN);
+    if (Number.isFinite(declared) && declared > SPEED_TEST_MAX_BYTES) {
+      return reply.code(413).send({ ok: false, error: "Payload đo tốc độ tối đa 8 MiB" });
+    }
+    let received = 0;
+    const body = req.body as AsyncIterable<Buffer> | undefined;
+    if (body && typeof body[Symbol.asyncIterator] === "function") {
+      for await (const part of body) {
+        received += (part as Buffer).length;
+        if (received > SPEED_TEST_MAX_BYTES) {
+          return reply.code(413).send({ ok: false, error: "Payload đo tốc độ tối đa 8 MiB" });
+        }
+      }
+    }
+    return { ok: true, data: { receivedBytes: received } };
   });
 
   // ---- Tùy chọn HTTPS mạng nhà (CA cục bộ, mặc định TẮT) ----

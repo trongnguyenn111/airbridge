@@ -708,6 +708,47 @@ export function resolveFileEndpoint(target: string | FileTargetRef): { url: stri
 }
 
 /** Upload 1 file bằng XHR để có tiến độ, tốc độ, ETA và hủy chủ động (AbortSignal). Field multipart: "file". */
+/** Đo tốc độ tải xuống LAN: đếm byte thật nhận được, hủy được qua AbortSignal. */
+export async function speedTestDownload(
+  bytes: number,
+  signal: AbortSignal,
+  onBytes?: (received: number) => void,
+): Promise<number> {
+  const res = await fetch(`/api/diagnostics/speed/download?bytes=${bytes}`, {
+    headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {},
+    signal,
+    cache: 'no-store',
+  });
+  if (!res.ok || !res.body) throw new Error(`Đo tốc độ tải xuống thất bại (${res.status})`);
+  const reader = res.body.getReader();
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value?.byteLength ?? 0;
+    onBytes?.(received);
+  }
+  return received;
+}
+
+/** Đo tốc độ tải lên LAN: gửi payload 0, server đếm rồi bỏ, không ghi đĩa. */
+export async function speedTestUpload(bytes: number, signal: AbortSignal): Promise<number> {
+  const payload = new Uint8Array(bytes);
+  const res = await fetch('/api/diagnostics/speed/upload', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      ...(auth.token ? { Authorization: `Bearer ${auth.token}` } : {}),
+    },
+    body: payload,
+    signal,
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error(`Đo tốc độ tải lên thất bại (${res.status})`);
+  const data = (await res.json()) as { data?: { receivedBytes?: number } };
+  return data.data?.receivedBytes ?? 0;
+}
+
 export function uploadFile(
   file: File,
   onProgress: (metrics: TransferMetrics) => void,

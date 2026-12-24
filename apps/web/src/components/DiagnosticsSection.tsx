@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useI18n } from './I18nProvider';
-import { api, toVietnameseError, type ConnectionDiagnostics, type DiagnosticStatus } from '../api';
+import { api, speedTestDownload, speedTestUpload, toVietnameseError, type ConnectionDiagnostics, type DiagnosticStatus } from '../api';
+import { formatMbps, mbpsFromBytes, SPEED_TEST_BYTES } from '../speed-test';
 import {
   buildDiagnosticReport,
   DIAGNOSTIC_STATUS_ICONS,
@@ -30,6 +31,42 @@ export default function DiagnosticsSection({
   const [diag, setDiag] = useState<ConnectionDiagnostics | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [speedPhase, setSpeedPhase] = useState<'idle' | 'down' | 'up'>('idle');
+  const [speedPct, setSpeedPct] = useState(0);
+  const [speedResult, setSpeedResult] = useState<{ down: number; up: number } | null>(null);
+  const [speedError, setSpeedError] = useState('');
+  const speedAbortRef = useRef<AbortController | null>(null);
+
+  async function runSpeedTest() {
+    const controller = new AbortController();
+    speedAbortRef.current = controller;
+    setSpeedError('');
+    setSpeedResult(null);
+    try {
+      setSpeedPhase('down');
+      setSpeedPct(0);
+      const downStart = performance.now();
+      const downBytes = await speedTestDownload(SPEED_TEST_BYTES, controller.signal, (received) =>
+        setSpeedPct(Math.min(100, Math.round((received / SPEED_TEST_BYTES) * 100))),
+      );
+      const downMs = performance.now() - downStart;
+      setSpeedPhase('up');
+      const upStart = performance.now();
+      const upBytes = await speedTestUpload(SPEED_TEST_BYTES, controller.signal);
+      const upMs = performance.now() - upStart;
+      setSpeedResult({
+        down: mbpsFromBytes(downBytes, downMs),
+        up: mbpsFromBytes(upBytes, upMs),
+      });
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) {
+        setSpeedError(t('speed.error'));
+      }
+    } finally {
+      setSpeedPhase('idle');
+      speedAbortRef.current = null;
+    }
+  }
 
   async function run() {
     setBusy(true);
@@ -61,6 +98,35 @@ export default function DiagnosticsSection({
           onClick={() => diag && onCopyText(buildDiagnosticReport(diag))}>
           📋 Sao chép báo cáo
         </button>
+      </div>
+      <div className="mt-4 rounded-2xl border border-white/12 bg-white/[0.03] px-4 py-3">
+        <span className="block text-sm font-semibold text-slate-100">{t('speed.title')}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-slate-300">{t('speed.hint')}</span>
+        <div className="mt-3 flex flex-wrap items-center gap-2.5">
+          {speedPhase === 'idle' ? (
+            <button type="button" className="btn-primary min-h-[44px] text-sm" onClick={() => void runSpeedTest()}>
+              {t('speed.run')}
+            </button>
+          ) : (
+            <button type="button" className="btn-danger min-h-[44px] text-sm" onClick={() => speedAbortRef.current?.abort()}>
+              {t('speed.cancel')}
+            </button>
+          )}
+          {speedPhase === 'down' && (
+            <span role="status" className="text-sm text-slate-200">{t('speed.downloading', { pct: String(speedPct) })}</span>
+          )}
+          {speedPhase === 'up' && (
+            <span role="status" className="text-sm text-slate-200">{t('speed.uploading')}</span>
+          )}
+          {speedResult && speedPhase === 'idle' && (
+            <span role="status" className="text-sm font-semibold text-slate-50">
+              {t('speed.result', { down: formatMbps(speedResult.down), up: formatMbps(speedResult.up) })}
+            </span>
+          )}
+        </div>
+        {speedError && (
+          <p role="alert" className="mt-2 text-sm text-amber-100">{speedError}</p>
+        )}
       </div>
       {error && (
         <p role="alert" className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-4 py-3 text-sm text-amber-100">
