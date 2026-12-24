@@ -72,7 +72,7 @@ export default function ThemeToggle({ className = '' }: { className?: string }) 
             onClick={() => choose(option)}
             className={`inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition active:scale-[.98] ${
               active
-                ? 'bg-gradient-to-r from-sky-700 via-indigo-600 to-fuchsia-700 text-on-accent shadow'
+                ? 'bg-blue-600 text-on-accent shadow'
                 : 'text-slate-200 hover:bg-white/10'
             }`}
           >

@@ -373,7 +373,7 @@ export default function GuestApp() {
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
             <div
               className={`h-full rounded-full transition-all duration-500 ${
-                isUrgent ? 'bg-amber-400' : 'bg-gradient-to-r from-cyan-400 to-sky-400'
+                isUrgent ? 'bg-amber-400' : 'bg-blue-500'
               }`}
               style={{ width: `${progressPct}%` }}
             />
@@ -494,7 +494,7 @@ export default function GuestApp() {
                               ? 'bg-amber-400'
                               : u.state === 'accepted'
                                 ? 'bg-emerald-400'
-                                : 'bg-gradient-to-r from-cyan-400 to-fuchsia-400'
+                                : 'bg-blue-500'
                         }`}
                         style={{ width: `${u.state === 'error' ? 100 : u.pct}%` }}
                       />

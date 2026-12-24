@@ -34,8 +34,8 @@ export default function WsStatusBadge({
 
   if (unpairedLabel) {
     return (
-      <div className="flex items-center gap-2 text-xs font-medium text-slate-300" aria-live="polite">
-        <span className="h-2.5 w-2.5 rounded-full bg-slate-400" />
+      <div className="flex items-center gap-2 text-sm font-semibold text-slate-300" aria-live="polite">
+        <span className="h-3 w-3 shrink-0 rounded-full bg-slate-400" />
         <span>{unpairedLabel}</span>
       </div>
     );
@@ -69,9 +69,9 @@ export default function WsStatusBadge({
     Boolean(onReconnect);
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 text-xs font-medium text-slate-200" aria-live="polite">
+    <div className="flex flex-wrap items-center justify-end gap-2 text-sm font-semibold text-slate-100" aria-live="polite">
       <span className="inline-flex items-center gap-1.5">
-        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass}`} />
+        <span className={`h-3 w-3 shrink-0 rounded-full ${dotClass}`} />
         <span>{label}</span>
       </span>
       {showRetry && (

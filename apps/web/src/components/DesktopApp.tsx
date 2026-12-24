@@ -38,6 +38,7 @@ import RemoteRelaySection, {
 import SmartInboxSection from './SmartInboxSection';
 import { useToast } from './Toasts';
 import { LanguageToggle, useI18n } from './I18nProvider';
+import { CheckIcon, GlobeIcon, WifiIcon } from './icons';
 import ThemeToggle from './ThemeToggle';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
@@ -1314,32 +1315,39 @@ export default function DesktopApp() {
         aria-labelledby="connect-mode-heading"
         className="glass mt-5 rounded-[2rem] p-4 sm:p-5"
       >
-        <h2 id="connect-mode-heading" className="text-lg font-bold text-slate-50 sm:text-xl">
+        <h2 id="connect-mode-heading" className="text-xl font-bold text-slate-50 sm:text-2xl">
           {t('connect.title')}
         </h2>
+        <p className="mt-1 text-base leading-relaxed text-slate-300">{t('connect.hint')}</p>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <button
             type="button"
             aria-pressed={connectionMode === 'lan'}
             onClick={handleSelectLanMode}
-            className={`flex min-h-[76px] w-full flex-col justify-center rounded-2xl border-2 px-5 py-4 text-left transition active:scale-[.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-400/50 ${
+            className={`mode-card focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/40 ${
               connectionMode === 'lan'
-                ? 'border-sky-400/75 bg-sky-500/15 shadow-lg shadow-sky-500/10'
-                : 'border-white/15 bg-white/[0.04] hover:bg-white/10'
+                ? 'border-blue-500 bg-blue-500/15 shadow-md'
+                : 'border-white/15 bg-white/[0.04] hover:border-blue-400/60 hover:bg-white/10'
             }`}
           >
-            <span className="flex w-full flex-wrap items-center justify-between gap-2">
-              <span className="text-lg font-bold text-slate-50 sm:text-xl">
-                {t('connect.lanTitle')}
+            <span className="flex w-full items-center gap-3.5">
+              <span className="icon-chip bg-blue-600 text-on-accent">
+                <WifiIcon className="h-7 w-7" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xl font-bold leading-tight text-slate-50 sm:text-2xl">
+                  {t('connect.lanTitle')}
+                </span>
+                <span className="mt-1 block text-base leading-relaxed text-slate-200">
+                  {t('connect.lanDesc')}
+                </span>
               </span>
               {connectionMode === 'lan' && (
-                <span className="rounded-full border border-sky-400/50 bg-sky-500/20 px-2.5 py-0.5 text-xs font-semibold text-sky-100">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-on-accent">
+                  <CheckIcon className="h-3.5 w-3.5" />
                   {t('connect.selected')}
                 </span>
               )}
-            </span>
-            <span className="mt-1.5 block text-sm leading-relaxed text-slate-200">
-              {t('connect.lanDesc')}
             </span>
           </button>
 
@@ -1347,31 +1355,37 @@ export default function DesktopApp() {
             type="button"
             aria-pressed={connectionMode === 'remote'}
             onClick={handleSelectRemoteMode}
-            className={`flex min-h-[76px] w-full flex-col justify-center rounded-2xl border-2 px-5 py-4 text-left transition active:scale-[.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-fuchsia-400/50 ${
+            className={`mode-card focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-500/40 ${
               connectionMode === 'remote'
-                ? 'border-fuchsia-400/75 bg-fuchsia-500/15 shadow-lg shadow-fuchsia-500/10'
-                : 'border-white/15 bg-white/[0.04] hover:bg-white/10'
+                ? 'border-amber-500 bg-amber-500/15 shadow-md'
+                : 'border-white/15 bg-white/[0.04] hover:border-amber-400/60 hover:bg-white/10'
             }`}
           >
-            <span className="flex w-full flex-wrap items-center justify-between gap-2">
-              <span className="text-lg font-bold text-slate-50 sm:text-xl">
-                {t('connect.remoteTitle')}
+            <span className="flex w-full items-center gap-3.5">
+              <span className="icon-chip bg-amber-600 text-on-accent">
+                <GlobeIcon className="h-7 w-7" />
               </span>
-              <span className="flex flex-wrap items-center gap-1.5">
+              <span className="min-w-0 flex-1">
+                <span className="block text-xl font-bold leading-tight text-slate-50 sm:text-2xl">
+                  {t('connect.remoteTitle')}
+                </span>
+                <span className="mt-1 block text-base leading-relaxed text-slate-200">
+                  {t('connect.remoteDesc')}
+                </span>
+              </span>
+              <span className="flex shrink-0 flex-col items-end gap-1.5">
                 {remotePending.length > 0 && (
                   <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-bold text-black">
                     {t('common.pendingCount', { count: remotePending.length })}
                   </span>
                 )}
                 {connectionMode === 'remote' && (
-                  <span className="rounded-full border border-fuchsia-400/50 bg-fuchsia-500/20 px-2.5 py-0.5 text-xs font-semibold text-fuchsia-100">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-3 py-1 text-xs font-bold text-on-accent">
+                    <CheckIcon className="h-3.5 w-3.5" />
                     {t('connect.selected')}
                   </span>
                 )}
               </span>
-            </span>
-            <span className="mt-1.5 block text-sm leading-relaxed text-slate-200">
-              {t('connect.remoteDesc')}
             </span>
           </button>
         </div>
@@ -1382,7 +1396,7 @@ export default function DesktopApp() {
         <section
           id="remote-relay-panel"
           ref={remotePanelRef}
-          className="glass mt-5 rounded-[2rem] border-fuchsia-400/35 p-5 sm:p-6"
+          className="glass mt-5 rounded-3xl border-amber-500/40 p-5 sm:p-6"
         >
           <RemoteRelaySection
             status={remoteRelayStatus}
@@ -1418,21 +1432,21 @@ export default function DesktopApp() {
             </span>
           </div>
 
-          <ol className="mt-3.5 space-y-2 rounded-2xl border border-white/12 bg-white/[0.04] p-4 text-sm leading-relaxed text-slate-200">
+          <ol className="mt-4 space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4 text-base leading-relaxed text-slate-100 sm:p-5">
             <li className="flex items-start gap-2.5">
-              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              <span className={`step-badge ${
                 activeStep > 1 ? 'bg-emerald-500/25 text-emerald-100' : 'bg-sky-500/25 text-sky-100'
               }`}>1</span>
               <span>{t('pair.desktopStep1')}</span>
             </li>
             <li className="flex items-start gap-2.5">
-              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              <span className={`step-badge ${
                 activeStep > 2 ? 'bg-emerald-500/25 text-emerald-100' : activeStep === 2 ? 'bg-amber-500/30 text-amber-100' : 'bg-white/10 text-slate-300'
               }`}>2</span>
               <span>{t('pair.desktopStep2')}</span>
             </li>
             <li className="flex items-start gap-2.5">
-              <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+              <span className={`step-badge ${
                 activeStep === 3 ? 'bg-emerald-500/25 text-emerald-100' : 'bg-white/10 text-slate-300'
               }`}>3</span>
               <span>{t('pair.desktopStep3')}</span>
@@ -1530,7 +1544,7 @@ export default function DesktopApp() {
                       <img
                         src={qr}
                         alt={t('pair.qrExpiredAlt')}
-                        className="w-52 max-w-full rounded-3xl bg-white p-2 opacity-35 grayscale shadow-2xl"
+                        className="w-60 max-w-full rounded-2xl border border-white/20 bg-white p-3 opacity-35 grayscale shadow-md"
                       />
                       <span className="absolute inset-0 flex items-center justify-center">
                         <span className="rounded-xl border border-amber-400/50 bg-slate-950/90 px-3.5 py-1.5 text-sm font-bold text-amber-100 shadow-lg">
@@ -1543,12 +1557,12 @@ export default function DesktopApp() {
                       type="button"
                       onClick={() => setQrLightboxOpen(true)}
                       title={t('pair.qrZoomTitle')}
-                      className="group relative rounded-3xl focus:outline-none focus:ring-4 focus:ring-sky-400/40"
+                      className="group relative rounded-2xl focus:outline-none focus:ring-4 focus:ring-blue-500/40"
                     >
                       <img
                         src={qr}
                         alt={`Mã QR ghép đôi, PIN ${pairing.pin}`}
-                        className="w-52 max-w-full rounded-3xl bg-white p-2 shadow-2xl transition group-hover:scale-[1.02]"
+                        className="w-60 max-w-full rounded-2xl border border-white/20 bg-white p-3 shadow-md transition duration-200 group-hover:scale-[1.02]"
                       />
                       <span className="mt-1.5 block text-xs text-slate-300 group-hover:text-sky-200">
                         {t('pair.qrZoom')}
@@ -1558,8 +1572,11 @@ export default function DesktopApp() {
                 </div>
               )}
 
-              <p className="mt-3 text-sm text-slate-300">{t('pair.pinOnce')}</p>
-              <p className={`text-4xl font-extrabold tracking-[.28em] sm:text-5xl ${isPinExpired ? 'text-slate-400 line-through' : 'text-white'}`}>
+              <p className="mt-4 text-base font-medium text-slate-300">{t('pair.pinOnce')}</p>
+              <p
+                className={`pin-code mt-1 ${isPinExpired ? 'text-slate-400 line-through' : 'text-white'}`}
+                aria-label={`${t('pair.pinLabel')}: ${pairing.pin.split('').join(' ')}`}
+              >
                 {pairing.pin}
               </p>
 
@@ -1595,7 +1612,7 @@ export default function DesktopApp() {
                           className={`h-full rounded-full transition-all duration-300 ${
                             countdown.isUrgent
                               ? 'bg-amber-400'
-                              : 'bg-gradient-to-r from-emerald-400 to-sky-400'
+                              : 'bg-blue-500'
                           }`}
                           style={{ width: `${countdown.progressPct}%` }}
                         />
@@ -1797,7 +1814,7 @@ export default function DesktopApp() {
               onClick={() => setActiveTab(t.id)}
               className={`flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3 text-sm font-semibold transition ${
                 active
-                  ? 'bg-gradient-to-r from-sky-700 to-fuchsia-700 text-on-accent shadow-lg'
+                  ? 'bg-blue-600 text-on-accent shadow-lg'
                   : 'text-slate-200 hover:bg-white/10'
               }`}
             >
@@ -2185,7 +2202,7 @@ export default function DesktopApp() {
               <DiagnosticsSection onCopyText={(t) => void copyText(t)} />
 
               {/* Chỉ đường tới panel Gửi từ xa (khác mạng / 4G) ngay trên màn hình chính */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-fuchsia-400/30 bg-fuchsia-500/[0.06] px-4 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/[0.07] px-4 py-3.5">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-100">{t('desktop.remoteMovedHint')}</p>
                   {remotePending.length > 0 && (

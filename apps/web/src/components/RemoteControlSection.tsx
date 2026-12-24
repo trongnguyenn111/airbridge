@@ -427,7 +427,7 @@ export default function RemoteControlSection({
             }}
             className={`min-h-[44px] whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition sm:text-sm ${
               subTab === id
-                ? 'bg-gradient-to-r from-sky-700 to-indigo-700 text-on-accent shadow'
+                ? 'bg-blue-600 text-on-accent shadow'
                 : 'text-slate-200 hover:bg-white/10'
             }`}
           >
@@ -448,7 +448,7 @@ export default function RemoteControlSection({
               onPointerUp={onPadUp}
               onPointerCancel={onPadUp}
               style={{ touchAction: 'none' }}
-              className={`relative flex h-56 min-w-0 flex-1 select-none flex-col items-center justify-center rounded-3xl border border-cyan-400/35 bg-gradient-to-br from-cyan-500/[0.09] via-indigo-500/[0.07] to-fuchsia-500/[0.09] p-4 text-center transition active:border-cyan-300/65 ${
+              className={`relative flex h-56 min-w-0 flex-1 select-none flex-col items-center justify-center rounded-3xl border border-blue-400/40 bg-blue-500/[0.08] p-4 text-center transition active:border-cyan-300/65 ${
                 disabledControls ? 'opacity-45' : ''
               }`}
             >

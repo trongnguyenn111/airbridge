@@ -185,7 +185,7 @@ export default function GuestAccessSection({
               <div className="h-2 overflow-hidden rounded-full bg-white/10">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
-                    activeCreatedUrgent ? 'bg-amber-400' : 'bg-gradient-to-r from-cyan-400 to-sky-400'
+                    activeCreatedUrgent ? 'bg-amber-400' : 'bg-blue-500'
                   }`}
                   style={{ width: `${activeCreatedPct}%` }}
                 />

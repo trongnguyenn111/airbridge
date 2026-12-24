@@ -18,7 +18,7 @@ export const THEME_LABELS: Record<ThemePreference, string> = {
 
 /** Màu nền thanh trạng thái/trình duyệt theo giao diện đã phân giải. */
 export const THEME_COLORS: Record<ResolvedTheme, string> = {
-  light: '#f4f7fb',
+  light: '#f8fafc',
   dark: '#0b1020',
 };
 
@@ -31,8 +31,8 @@ export const THEME_TEXT_PAIRS: Record<
   ResolvedTheme,
   { background: string; surface: string; text: string; muted: string }
 > = {
-  light: { background: '#f4f7fb', surface: '#ffffff', text: '#0f172a', muted: '#334155' },
-  dark: { background: '#000000', surface: '#111827', text: '#f8fafc', muted: '#cbd5e1' },
+  light: { background: '#f8fafc', surface: '#ffffff', text: '#0f172a', muted: '#475569' },
+  dark: { background: '#0b1020', surface: '#111827', text: '#f8fafc', muted: '#cbd5e1' },
 };
 
 export function parseThemePreference(raw: unknown): ThemePreference {

@@ -49,7 +49,7 @@ export default function TransferHistorySection({
               const dirBadge =
                 item.direction === 'upload'
                   ? { label: '⬆️ Gửi', cls: 'border-sky-400/35 bg-sky-500/15 text-sky-100' }
-                  : { label: '⬇️ Nhận', cls: 'border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-100' };
+                  : { label: '⬇️ Nhận', cls: 'border-amber-500/35 bg-amber-500/15 text-amber-100' };
               const statusBadge =
                 item.checksumStatus === 'mismatch'
                   ? { label: '⚠️ File bị lỗi', cls: 'border-amber-400/45 bg-amber-500/20 text-amber-100' }

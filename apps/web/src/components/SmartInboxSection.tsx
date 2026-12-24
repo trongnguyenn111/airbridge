@@ -28,6 +28,10 @@ import {
 } from '../smart-text';
 import { formatEta, formatSpeed } from '../transfer';
 import DownloadLinkPanel from './DownloadLinkPanel';
+import {
+  ArchiveIcon, AudioIcon, FileIcon, ImageIcon, InboxIcon, LinkIcon, TextIcon, VideoIcon, WarningIcon,
+} from './icons';
+import type { ComponentType } from 'react';
 
 export interface InboxDownloadState {
   loaded: number;
@@ -77,34 +81,42 @@ type FilterId =
 
 const PRIMARY_FILTERS: { id: FilterId; label: string }[] = [
   { id: 'all', label: 'Tất cả' },
-  { id: 'images', label: '🖼️ Ảnh' },
-  { id: 'videos', label: '🎬 Video' },
-  { id: 'documents', label: '📄 Tài liệu' },
-  { id: 'notes', label: '📝 Chữ & Link' },
+  { id: 'images', label: 'Ảnh' },
+  { id: 'videos', label: 'Video' },
+  { id: 'documents', label: 'Tài liệu' },
+  { id: 'notes', label: 'Chữ & Link' },
 ];
 
 const EXTRA_FILTERS: { id: FilterId; label: string }[] = [
-  { id: 'audio', label: '🎵 Âm thanh' },
-  { id: 'archives', label: '📦 File nén' },
-  { id: 'other', label: '📁 Khác' },
-  { id: 'duplicates', label: '♻️ Trùng nội dung' },
-  { id: 'warnings', label: '⚠️ Cần chú ý' },
+  { id: 'audio', label: 'Âm thanh' },
+  { id: 'archives', label: 'File nén' },
+  { id: 'other', label: 'Khác' },
+  { id: 'duplicates', label: 'Trùng nội dung' },
+  { id: 'warnings', label: 'Cần chú ý' },
 ];
 
 const LARGE_BLOB_WARN_BYTES = 250 * 1024 * 1024;
 
-function itemIcon(item: InboxItem): string {
-  if (item.dangerous) return '⚠️';
-  if (item.kind === 'link') return '🔗';
-  if (item.kind === 'text') return item.linkSafety === 'blocked' ? '🚫' : '📝';
+function itemIcon(item: InboxItem): ComponentType<{ className?: string }> {
+  if (item.dangerous || item.linkSafety === 'blocked') return WarningIcon;
+  if (item.kind === 'link') return LinkIcon;
+  if (item.kind === 'text') return TextIcon;
   switch (item.category) {
-    case 'images': return '🖼️';
-    case 'videos': return '🎬';
-    case 'documents': return '📄';
-    case 'audio': return '🎵';
-    case 'archives': return '📦';
-    default: return '📁';
+    case 'images': return ImageIcon;
+    case 'videos': return VideoIcon;
+    case 'documents': return FileIcon;
+    case 'audio': return AudioIcon;
+    case 'archives': return ArchiveIcon;
+    default: return FileIcon;
   }
+}
+
+/** Nhãn loại ngắn trên thẻ: đuôi file viết hoa, hoặc Chữ/Liên kết. */
+function itemTypeLabel(item: InboxItem, kindLabel: string): string {
+  if (item.kind !== 'file') return kindLabel;
+  const dot = item.title.lastIndexOf('.');
+  const ext = dot > 0 ? item.title.slice(dot + 1).trim() : '';
+  return ext && ext.length <= 8 ? ext.toUpperCase() : kindLabel;
 }
 
 function toFileItem(item: InboxItem): FileItem {
@@ -527,7 +539,7 @@ export default function SmartInboxSection({
                   aria-pressed={active}
                   className={`min-h-[44px] rounded-2xl border px-3.5 py-2 text-sm font-medium transition active:scale-95 ${
                     active
-                      ? 'border-cyan-400/65 bg-gradient-to-r from-cyan-500/30 via-indigo-500/30 to-fuchsia-500/30 text-white shadow'
+                      ? 'border-blue-500 bg-blue-600 text-on-accent shadow-sm'
                       : 'border-white/15 bg-white/[0.06] text-slate-200 hover:bg-white/12'
                   }`}
                 >
@@ -547,7 +559,7 @@ export default function SmartInboxSection({
                     : 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
                 }`}
               >
-                ⚠️ Cần chú ý ({warningCount})
+                Cần chú ý ({warningCount})
               </button>
             )}
 
@@ -785,25 +797,34 @@ export default function SmartInboxSection({
       )}
 
       {loading && items.length === 0 && (
-        <p className="mt-5 text-center text-sm text-slate-300">Đang tải Hộp thư PC…</p>
+        <div className="mt-5 space-y-3" role="status" aria-busy="true" aria-label={t('inbox.loading')}>
+          <div className="skeleton h-20" aria-hidden="true" />
+          <div className="skeleton h-20" aria-hidden="true" />
+          <p className="text-center text-sm font-medium text-slate-300">{t('inbox.loading')}</p>
+        </div>
       )}
 
       {!loading && !error && items.length === 0 && (
-        <div className="mt-5 rounded-3xl border border-white/12 bg-white/[0.04] px-5 py-7 text-center">
-          <div className="text-4xl" aria-hidden="true">📭</div>
-          <p className="mt-3 text-base font-semibold text-slate-100">
-            Chưa có file nào.
-          </p>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-            Gửi file từ iPhone sang, file sẽ hiện ở đây.
-          </p>
+        <div className="empty-state mt-5 border-white/20 bg-white/[0.04]">
+          <span className="icon-chip mx-auto bg-blue-600/20 text-blue-200">
+            <InboxIcon className="h-7 w-7" />
+          </span>
+          <p className="mt-3 text-lg font-bold text-slate-50">{t('inbox.emptyTitle')}</p>
+          <ol className="mx-auto mt-4 max-w-md space-y-2.5 text-left text-base leading-relaxed text-slate-200">
+            {[t('inbox.emptyStep1'), t('inbox.emptyStep2'), t('inbox.emptyStep3')].map((step, i) => (
+              <li key={step} className="flex items-start gap-3">
+                <span className="step-badge bg-blue-600 text-on-accent">{i + 1}</span>
+                <span>{step}</span>
+              </li>
+            ))}
+          </ol>
           {mode === 'mobile' && onGoToSend && (
             <button
               type="button"
               onClick={onGoToSend}
               className="btn-primary mt-4 px-6"
             >
-              📤 Gửi file ngay
+              Gửi file ngay
             </button>
           )}
         </div>
@@ -863,7 +884,7 @@ export default function SmartInboxSection({
           return (
             <li
               key={item.id}
-              className={`rounded-2xl border px-4 py-3.5 ${
+              className={`file-card rounded-2xl border px-4 py-4 ${
                 item.dangerous || item.linkSafety === 'blocked' || item.checksumStatus === 'mismatch'
                   ? 'border-amber-400/45 bg-amber-500/[0.07]'
                   : item.isDuplicate
@@ -894,11 +915,11 @@ export default function SmartInboxSection({
                     </span>
                   )
                 )}
-                <span className="mt-0.5 text-2xl leading-none" aria-hidden="true">
-                  {itemIcon(item)}
+                <span className="icon-chip bg-blue-600/15 text-blue-200">
+                  {(() => { const ItemIcon = itemIcon(item); return <ItemIcon className="h-6 w-6" />; })()}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-semibold leading-snug text-slate-50">
+                  <p className="break-words text-base font-semibold leading-snug text-slate-50">
                     {item.title}
                   </p>
                   {item.kind === 'text' && item.text && item.text !== item.title && (
@@ -906,7 +927,10 @@ export default function SmartInboxSection({
                       {item.text}
                     </p>
                   )}
-                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-300">
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-300">
+                    <span className="rounded-md border border-white/20 bg-white/10 px-1.5 py-0.5 text-xs font-bold tracking-wide text-slate-100">
+                      {itemTypeLabel(item, t(item.kind === 'link' ? 'inbox.kindLink' : item.kind === 'text' ? 'inbox.kindText' : 'inbox.kindFile'))}
+                    </span>
                     <span>{item.from}</span>
                     {item.size !== undefined && <span>· {formatBytes(item.size)}</span>}
                     <span>· {formatTime(item.at)}</span>
@@ -932,7 +956,7 @@ export default function SmartInboxSection({
                   </span>
                 )}
                 {item.kind === 'text' && item.linkSafety !== 'blocked' && (
-                  <span className="rounded-full border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-100">
+                  <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-100">
                     Ghi chú
                   </span>
                 )}
@@ -958,7 +982,7 @@ export default function SmartInboxSection({
                 )}
                 {item.isDuplicate && item.duplicateOf && (
                   <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-100">
-                    ♻️ Trùng nội dung với {item.duplicateOf} (giữ cả 2)
+                    Trùng nội dung với {item.duplicateOf} (giữ cả 2)
                   </span>
                 )}
                 {item.dangerous && (
@@ -987,7 +1011,7 @@ export default function SmartInboxSection({
                   </span>
                 )}
                 {item.source === 'remote' && (
-                  <span className="rounded-full border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-0.5 text-xs font-medium text-fuchsia-100">
+                  <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-100">
                     🌍 Gửi từ xa
                   </span>
                 )}
@@ -1211,7 +1235,7 @@ export default function SmartInboxSection({
                             ? 'bg-amber-400/80'
                             : dl.state === 'done'
                               ? 'bg-emerald-400'
-                              : 'bg-gradient-to-r from-sky-400 to-fuchsia-400'
+                              : 'bg-blue-500'
                       }`}
                       style={{ width: `${dl.state === 'error' ? 100 : dl.pct}%` }}
                     />

@@ -193,8 +193,8 @@ export default function RemoteRelaySection({
       return {
         title: t('remote.statusNeedsSetup'),
         subtitle: 'Chỉ nhập 1 lần — các lần sau bấm “Khác mạng” là tự tạo QR ngay.',
-        boxCls: 'border-fuchsia-400/40 bg-fuchsia-500/10',
-        titleCls: 'text-fuchsia-100',
+        boxCls: 'border-amber-500/40 bg-amber-500/10',
+        titleCls: 'text-amber-100',
       };
     }
     if (activeSession?.state === 'receiving') {
@@ -648,7 +648,7 @@ export default function RemoteRelaySection({
           {errorBlock}
 
           {activeSession && activeSession.state !== 'idle' && (
-            <div className="space-y-3.5 rounded-2xl border border-fuchsia-400/35 bg-fuchsia-500/[0.07] p-4">
+            <div className="space-y-3.5 rounded-2xl border border-amber-500/35 bg-amber-500/[0.07] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="text-base font-bold text-slate-50">
@@ -784,7 +784,7 @@ export default function RemoteRelaySection({
                 </span>
                 <input
                   type="checkbox"
-                  className="mt-1 h-6 w-6 shrink-0 accent-fuchsia-400"
+                  className="mt-1 h-6 w-6 shrink-0 accent-amber-500"
                   checked={status.enabled}
                   disabled={busy}
                   onChange={(e) => void onSaveConfig({ enabled: e.target.checked })}

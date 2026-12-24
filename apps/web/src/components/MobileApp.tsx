@@ -40,6 +40,8 @@ import ThemeToggle from './ThemeToggle';
 import { useToast } from './Toasts';
 import TransferHistorySection from './TransferHistorySection';
 import WsStatusBadge, { useRetryCountdown } from './WsStatusBadge';
+import { ClipboardIcon, InboxIcon, LinkIcon, RemoteIcon, SendIcon } from './icons';
+import type { ComponentType } from 'react';
 
 type Tab = MobileTab;
 type UploadState = 'queued' | 'uploading' | 'verifying' | 'done' | 'mismatch' | 'cancelled' | 'error';
@@ -88,12 +90,12 @@ interface DownloadJob {
   statusNote?: string;
 }
 
-const TABS: { id: Tab; icon: string; labelKey: MessageKey }[] = [
-  { id: 'send', icon: '📤', labelKey: 'tab.send' },
-  { id: 'files', icon: '📥', labelKey: 'tab.inbox' },
-  { id: 'clip', icon: '📋', labelKey: 'tab.clip' },
-  { id: 'link', icon: '🌐', labelKey: 'tab.link' },
-  { id: 'remote', icon: '🎛️', labelKey: 'tab.remote' },
+const TABS: { id: Tab; Icon: ComponentType<{ className?: string }>; labelKey: MessageKey }[] = [
+  { id: 'send', Icon: SendIcon, labelKey: 'tab.send' },
+  { id: 'files', Icon: InboxIcon, labelKey: 'tab.inbox' },
+  { id: 'clip', Icon: ClipboardIcon, labelKey: 'tab.clip' },
+  { id: 'link', Icon: LinkIcon, labelKey: 'tab.link' },
+  { id: 'remote', Icon: RemoteIcon, labelKey: 'tab.remote' },
 ];
 
 export default function MobileApp() {
@@ -1842,7 +1844,7 @@ export default function MobileApp() {
                               ? 'bg-emerald-400'
                               : j.state === 'verifying'
                                 ? 'bg-cyan-400'
-                                : 'bg-gradient-to-r from-sky-400 to-fuchsia-400';
+                                : 'bg-blue-500';
 
                       return (
                         <li key={j.id} className="rounded-2xl border border-white/12 bg-white/[0.05] px-4 py-3.5">
@@ -2160,7 +2162,7 @@ export default function MobileApp() {
       {/* Thanh điều hướng dưới cùng: vừa tầm ngón cái khi dùng một tay trên iPhone */}
       {paired && (
         <nav
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-black/92 backdrop-blur-xl"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-black/92"
           role="tablist"
           aria-label={t('tab.mainFeatures')}
         >
@@ -2174,13 +2176,13 @@ export default function MobileApp() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTab(tabDef.id)}
-                  className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 text-[11px] font-semibold transition ${
+                  className={`relative flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-xs font-semibold transition duration-200 ${
                     active
-                      ? 'bg-gradient-to-r from-sky-700 to-fuchsia-700 text-on-accent shadow-lg'
+                      ? 'bg-blue-600 text-on-accent shadow-lg'
                       : 'text-slate-300 hover:bg-white/10'
                   }`}
                 >
-                  <span className="text-lg leading-none">{tabDef.icon}</span>
+                  <tabDef.Icon className="h-6 w-6" />
                   <span className="max-w-full truncate">{t(tabDef.labelKey)}</span>
                   {tabDef.id === 'files' && inboxItems.length > 0 && !active && (
                     <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-cyan-400" aria-hidden="true" />
