@@ -571,6 +571,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ids, confirm: true }),
     }),
+  downloadInboxZip: (ids: string[]) => downloadInboxZipArchive(ids),
   sendInboxText: (payload: { text?: string; url?: string }) =>
     request<InboxItem>('/api/inbox/text', { method: 'POST', body: JSON.stringify(payload) }),
   saveInboxText: (id: string) =>
@@ -782,6 +783,37 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   a.remove();
   // Chờ đủ lâu để Safari iOS chuyển Blob sang trình tải của hệ thống trước khi thu hồi URL.
   setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+async function downloadInboxZipArchive(
+  ids: string[],
+): Promise<{ filename: string; included: number; skipped: number }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
+  let res: Response;
+  try {
+    res = await fetch('/api/inbox/zip', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ids }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    throw createNetworkError('download', offline);
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Envelope<unknown> | null;
+    throw new ApiError(httpStatusMessage(res.status, body?.error || body?.message), { status: res.status });
+  }
+  const cd = res.headers.get('Content-Disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(cd);
+  const filename = match?.[1] ?? 'airbridge-files.zip';
+  const included = Number(res.headers.get('X-AirBridge-Zip-Included') ?? ids.length) || ids.length;
+  const skipped = Number(res.headers.get('X-AirBridge-Zip-Skipped') ?? 0) || 0;
+  const blob = await res.blob();
+  triggerBlobDownload(blob, filename);
+  return { filename, included, skipped };
 }
 
 /** Upload 1 file theo từng đoạn nối tiếp kèm kiểm tra SHA-256 cuối file (tự nối tiếp khi đứt mạng). */

@@ -111,6 +111,13 @@ import {
 } from "./settings.js";
 import { readJson, writeJsonAtomic } from "./store.js";
 import { LocalTlsManager } from "./tls.js";
+import {
+  ZIP_MAX_ARCHIVE_BYTES,
+  createStoreZipStream,
+  dedupeZipEntryNames,
+  estimateStoreZipBytes,
+  type ZipStreamEntry,
+} from "./zip-stream.js";
 
 export interface AppOptions {
   dataDir: string;
@@ -3407,6 +3414,126 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       };
     },
   );
+
+  // Tải nhiều file đã chọn trong Hộp thư thành một file ZIP (Round B):
+  // - Paired/localhost only (khách QR bị 403 bởi hook bảo mật).
+  // - Chỉ nhận id mục trong Hộp thư (tối đa 300, không nhận đường dẫn client).
+  // - Dùng lại đúng kiểm tra traversal/symlink/realpath của resolveSafeRelativeFile.
+  // - Stream phương thức STORE thuần Node + CRC32, khử trùng tên file trong ZIP.
+  app.post<{ Body: { ids?: unknown } }>("/api/inbox/zip", async (req, reply) => {
+    if (!requireAuthOrLocalhost(req, reply)) return reply;
+    const body = req.body ?? {};
+    if (!Array.isArray(body.ids) || body.ids.length === 0) {
+      return reply.code(400).send({ ok: false, error: "Chưa chọn mục nào để tải ZIP" });
+    }
+    if (body.ids.length > MAX_INBOX_ITEMS) {
+      return reply
+        .code(400)
+        .send({ ok: false, error: `Tối đa ${MAX_INBOX_ITEMS} mục mỗi lần tải ZIP` });
+    }
+    const ids: string[] = [];
+    for (const raw of body.ids) {
+      if (typeof raw !== "string" || !raw || raw.length > 128) {
+        return reply.code(400).send({ ok: false, error: "Danh sách mục tải ZIP không hợp lệ" });
+      }
+      if (!ids.includes(raw)) ids.push(raw);
+    }
+
+    const skipped: { id: string; reason: string }[] = [];
+    const candidates: { baseName: string; filePath: string; mtime: Date; size: number }[] = [];
+
+    for (const id of ids) {
+      const item = inbox.get(id);
+      if (!item) {
+        skipped.push({ id, reason: "not-found" });
+        continue;
+      }
+      if (item.kind !== "file" || !item.relativePath || item.quarantined) {
+        skipped.push({ id, reason: "not-inbox-file" });
+        continue;
+      }
+      const resolved = await resolveSafeRelativeFile(downloadDir, item.relativePath);
+      if (!resolved) {
+        skipped.push({ id, reason: "unsafe-or-missing" });
+        continue;
+      }
+      if (activeUploads.has(resolved.filePath)) {
+        skipped.push({ id, reason: "uploading" });
+        continue;
+      }
+      const stat = await fsp.lstat(resolved.filePath).catch(() => null);
+      if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+        skipped.push({ id, reason: "unsafe-or-missing" });
+        continue;
+      }
+      if (stat.size > ZIP_MAX_ARCHIVE_BYTES) {
+        return reply
+          .code(413)
+          .send({ ok: false, error: `File ${resolved.baseName} vượt giới hạn 4 GB của định dạng ZIP` });
+      }
+      candidates.push({
+        baseName: resolved.baseName,
+        filePath: resolved.filePath,
+        mtime: stat.mtime,
+        size: stat.size,
+      });
+    }
+
+    if (candidates.length === 0) {
+      return reply.code(404).send({
+        ok: false,
+        error: "Không có file hợp lệ nào trong các mục đã chọn để tạo file ZIP",
+        skipped,
+      });
+    }
+
+    const uniqueNames = dedupeZipEntryNames(candidates.map((c) => c.baseName));
+    const entries: ZipStreamEntry[] = candidates.map((c, idx) => ({
+      name: uniqueNames[idx]!,
+      filePath: c.filePath,
+      mtime: c.mtime,
+      size: c.size,
+    }));
+
+    const estimatedBytes = estimateStoreZipBytes(entries);
+    if (estimatedBytes > ZIP_MAX_ARCHIVE_BYTES) {
+      return reply.code(413).send({
+        ok: false,
+        error: "Tổng dung lượng các file vượt giới hạn 4 GB của file ZIP — hãy bỏ bớt file rồi thử lại",
+      });
+    }
+
+    const now = new Date();
+    const stamp = [
+      String(now.getFullYear()),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+      "-",
+      String(now.getHours()).padStart(2, "0"),
+      String(now.getMinutes()).padStart(2, "0"),
+    ].join("");
+    const zipFilename = `airbridge-files-${stamp}.zip`;
+
+    void reply.header("Content-Type", "application/zip");
+    void reply.header(
+      "Content-Disposition",
+      `attachment; filename="${zipFilename}"; filename*=UTF-8''${encodeURIComponent(zipFilename)}`,
+    );
+    void reply.header("X-Content-Type-Options", "nosniff");
+    void reply.header("Cache-Control", "private, no-cache");
+    void reply.header("X-AirBridge-Zip-Included", String(entries.length));
+    void reply.header("X-AirBridge-Zip-Skipped", String(skipped.length));
+
+    const zipStream = createStoreZipStream(entries);
+    const onClose = (): void => {
+      if (!reply.raw.writableEnded && !zipStream.destroyed) {
+        zipStream.destroy();
+      }
+    };
+    reply.raw.once("close", onClose);
+    zipStream.once("close", () => reply.raw.off("close", onClose));
+    return reply.send(zipStream);
+  });
 
   // Instant Camera-to-PC: chụp trên iPhone gửi thẳng lên PC.
   app.post("/api/camera", async (req, reply) => {

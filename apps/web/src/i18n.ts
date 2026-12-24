@@ -354,6 +354,21 @@ const RAW = {
   ],
   'preview.footerLan': ['Xem trước trực tiếp trong Wi-Fi nhà', 'Direct preview over home Wi-Fi', '通过家庭 Wi-Fi 直接预览'],
   'preview.footerEsc': ['Nhấn Esc hoặc chạm nền tối để đóng', 'Press Esc or tap backdrop to close', '按 Esc 或点击背景关闭'],
+
+  'inbox.selectBtn': ['☑️ Chọn nhiều', '☑️ Select', '☑️ 多选'],
+  'inbox.downloadZip': ['📦 Tải ZIP ({count})', '📦 Download ZIP ({count})', '📦 打包下载 ZIP ({count})'],
+  'inbox.zipping': ['⏳ Đang nén ZIP…', '⏳ Creating ZIP…', '⏳ 正在打包 ZIP…'],
+  'inbox.zipDone': ['Đã tạo & tải {name} ({count} file)', 'Downloaded {name} ({count} files)', '已打包下载 {name}（{count} 个文件）'],
+  'inbox.zipDoneSkipped': [
+    'Đã tạo & tải {name} ({count} file, bỏ qua {skipped} mục không tải được)',
+    'Downloaded {name} ({count} files, skipped {skipped} unavailable item(s))',
+    '已打包下载 {name}（{count} 个文件，已跳过 {skipped} 个不可用项目）',
+  ],
+  'inbox.zipError': [
+    'Không tạo được file ZIP — hãy kiểm tra kết nối rồi thử lại',
+    'Could not create ZIP archive — check your connection and retry',
+    '无法创建 ZIP 压缩包——请检查连接后重试',
+  ],
 } as const;
 
 export type MessageKey = keyof typeof RAW;

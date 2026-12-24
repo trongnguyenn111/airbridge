@@ -706,6 +706,14 @@ export default function DesktopApp() {
     }
   }
 
+  async function handleBulkDownloadZip(ids: string[]) {
+    try {
+      return await api.downloadInboxZip(ids);
+    } catch (e) {
+      throw new Error(toVietnameseError(e, 'Không tạo được file ZIP'));
+    }
+  }
+
   async function handleSaveInboxText(item: InboxItem) {
     try {
       const res = await api.saveInboxText(item.id);
@@ -1757,6 +1765,7 @@ export default function DesktopApp() {
             onOpenFolder={handleOpenInboxFolder}
             onSaveText={handleSaveInboxText}
             onBulkDelete={handleBulkDeleteInbox}
+            onBulkDownloadZip={handleBulkDownloadZip}
             onPreviewFile={(f) => setPreviewFile(f)}
           />
 

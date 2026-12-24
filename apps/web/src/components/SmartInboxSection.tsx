@@ -54,6 +54,7 @@ interface SmartInboxSectionProps {
   onOpenFolder: (item: InboxItem) => Promise<void>;
   onSaveText: (item: InboxItem) => Promise<void>;
   onBulkDelete?: (ids: string[]) => Promise<InboxBulkDeleteResult>;
+  onBulkDownloadZip?: (ids: string[]) => Promise<{ filename: string; included: number; skipped: number }>;
   onPreviewFile?: (file: FileItem) => void;
   onDownloadFile?: (file: FileItem) => void;
   onCancelDownload?: (key: string) => void;
@@ -263,6 +264,7 @@ export default function SmartInboxSection({
   onOpenFolder,
   onSaveText,
   onBulkDelete,
+  onBulkDownloadZip,
   onPreviewFile,
   onDownloadFile,
   onCancelDownload,
@@ -288,8 +290,11 @@ export default function SmartInboxSection({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [zipDownloading, setZipDownloading] = useState(false);
   const [deleteNotice, setDeleteNotice] = useState('');
   const [deleteError, setDeleteError] = useState('');
+  const canMultiSelect = Boolean(onBulkDelete || onBulkDownloadZip);
+  const selectBusy = bulkDeleting || zipDownloading;
 
   useEffect(() => {
     if (!confirmDangerousFolderId) return;
@@ -386,7 +391,7 @@ export default function SmartInboxSection({
   }
 
   async function handleBulkDelete() {
-    if (!onBulkDelete || selection.count === 0 || bulkDeleting) return;
+    if (!onBulkDelete || selection.count === 0 || selectBusy) return;
     setBulkDeleting(true);
     setDeleteError('');
     try {
@@ -406,6 +411,31 @@ export default function SmartInboxSection({
       setConfirmBulkDelete(false);
     } finally {
       setBulkDeleting(false);
+    }
+  }
+
+  async function handleBulkDownloadZip() {
+    if (!onBulkDownloadZip || selection.count === 0 || selectBusy) return;
+    setConfirmBulkDelete(false);
+    setZipDownloading(true);
+    setDeleteNotice('');
+    setDeleteError('');
+    try {
+      const result = await onBulkDownloadZip([...selectedIds]);
+      setDeleteNotice(
+        result.skipped > 0
+          ? t('inbox.zipDoneSkipped', {
+              name: result.filename,
+              count: result.included,
+              skipped: result.skipped,
+            })
+          : t('inbox.zipDone', { name: result.filename, count: result.included }),
+      );
+      exitSelectMode();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : t('inbox.zipError'));
+    } finally {
+      setZipDownloading(false);
     }
   }
 
@@ -607,7 +637,7 @@ export default function SmartInboxSection({
                 ✕ Xóa lọc
               </button>
             )}
-            {onBulkDelete && !selectMode && (
+            {canMultiSelect && !selectMode && (
               <button
                 type="button"
                 onClick={() => {
@@ -617,7 +647,7 @@ export default function SmartInboxSection({
                 }}
                 className="btn-soft ml-auto min-h-[44px] !px-3.5 text-sm"
               >
-                ☑️ Chọn để xóa
+                {t('inbox.selectBtn')}
               </button>
             )}
           </div>
@@ -633,20 +663,20 @@ export default function SmartInboxSection({
             </p>
           )}
 
-          {/* Thanh chọn xóa hàng loạt (r8): chỉ file trong hộp thư chọn được */}
-          {onBulkDelete && selectMode && (
-            <div className="mt-3 rounded-2xl border border-rose-400/35 bg-rose-500/[0.07] px-4 py-3.5">
+          {/* Thanh chọn hàng loạt (r8 + Round B): tải ZIP hoặc xóa nhiều file trong hộp thư */}
+          {canMultiSelect && selectMode && (
+            <div className="mt-3 rounded-2xl border border-sky-400/35 bg-sky-500/[0.07] px-4 py-3.5">
               <p className="text-sm font-medium text-slate-100">
                 Đã chọn {selection.count} file
                 {selection.count > 0 ? ` · ${formatBytes(selection.totalBytes)}` : ''}
                 <span className="font-normal text-slate-300">
-                  {' '}— chỉ file trong Hộp thư mới chọn/xóa được, chữ/link giữ nguyên.
+                  {' '}— chỉ file trong Hộp thư mới chọn tải ZIP hoặc xóa được, chữ/link giữ nguyên.
                 </span>
               </p>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={selectableFiltered.length === 0 || bulkDeleting}
+                  disabled={selectableFiltered.length === 0 || selectBusy}
                   onClick={() => {
                     setConfirmBulkDelete(false);
                     setSelectedIds(new Set(selectableFiltered.map((i) => i.id)));
@@ -657,7 +687,7 @@ export default function SmartInboxSection({
                 </button>
                 <button
                   type="button"
-                  disabled={selection.count === 0 || bulkDeleting}
+                  disabled={selection.count === 0 || selectBusy}
                   onClick={() => {
                     setConfirmBulkDelete(false);
                     setSelectedIds(new Set());
@@ -666,17 +696,29 @@ export default function SmartInboxSection({
                 >
                   Bỏ chọn
                 </button>
+                {onBulkDownloadZip && (
+                  <button
+                    type="button"
+                    disabled={selection.count === 0 || selectBusy}
+                    onClick={() => void handleBulkDownloadZip()}
+                    className="btn-primary min-h-[44px] !rounded-xl !px-4 text-sm"
+                  >
+                    {zipDownloading ? t('inbox.zipping') : t('inbox.downloadZip', { count: selection.count })}
+                  </button>
+                )}
+                {onBulkDelete && (
+                  <button
+                    type="button"
+                    disabled={selection.count === 0 || selectBusy}
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="btn-danger min-h-[44px] !rounded-xl !px-4 text-sm"
+                  >
+                    🗑️ Xóa đã chọn ({selection.count})
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={selection.count === 0 || bulkDeleting}
-                  onClick={() => setConfirmBulkDelete(true)}
-                  className="btn-danger min-h-[44px] !rounded-xl !px-4 text-sm"
-                >
-                  🗑️ Xóa đã chọn ({selection.count})
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkDeleting}
+                  disabled={selectBusy}
                   onClick={exitSelectMode}
                   className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-sm"
                 >
@@ -828,22 +870,22 @@ export default function SmartInboxSection({
               }`}
             >
               <div className="flex items-start gap-3">
-                {selectMode && onBulkDelete && (
+                {selectMode && canMultiSelect && (
                   isBulkDeletableInboxItem(item) ? (
                     <label className="flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center">
                       <input
                         type="checkbox"
-                        aria-label={`Chọn xóa file ${item.title}`}
-                        className="h-6 w-6 accent-rose-500"
+                        aria-label={`Chọn file ${item.title}`}
+                        className="h-6 w-6 accent-sky-500"
                         checked={selectedIds.has(item.id)}
-                        disabled={bulkDeleting}
+                        disabled={selectBusy}
                         onChange={() => toggleSelected(item.id)}
                       />
                     </label>
                   ) : (
                     <span
                       className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-xs text-slate-400"
-                      title="Chỉ file trong Hộp thư mới xóa hàng loạt được"
+                      title="Chỉ file trong Hộp thư mới chọn tải ZIP hoặc xóa hàng loạt được"
                       aria-hidden="true"
                     >
                       —

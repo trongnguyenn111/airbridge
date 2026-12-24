@@ -1177,6 +1177,15 @@ export default function MobileApp() {
     }
   }
 
+  async function handleBulkDownloadZip(ids: string[]) {
+    try {
+      return await api.downloadInboxZip(ids);
+    } catch (e) {
+      if (isUnauthorizedError(e)) handleAuthLoss(toVietnameseError(e));
+      throw new Error(toVietnameseError(e, 'Không tạo được file ZIP'));
+    }
+  }
+
   async function handleSaveInboxText(item: InboxItem) {
     try {
       const res = await api.saveInboxText(item.id);
@@ -1901,6 +1910,7 @@ export default function MobileApp() {
               onOpenFolder={handleOpenInboxFolder}
               onSaveText={handleSaveInboxText}
               onBulkDelete={handleBulkDeleteInbox}
+              onBulkDownloadZip={handleBulkDownloadZip}
               onPreviewFile={(f) => setPreviewFile(f)}
               onDownloadFile={(f) => void startDownload(f)}
               onCancelDownload={cancelDownload}
