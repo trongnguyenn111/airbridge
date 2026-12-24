@@ -339,7 +339,8 @@ export default function SmartInboxSection({
   );
   const displayedShootSessions = useMemo(() => {
     const timed = shootSessions.filter((session) => session.startAt);
-    return timed.length > 0 ? timed.slice(-3) : shootSessions;
+    const untimed = shootSessions.filter((session) => !session.startAt);
+    return [...timed.slice(-3), ...untimed];
   }, [shootSessions]);
 
   function downloadSafeOffloadReceipt() {
@@ -612,7 +613,7 @@ export default function SmartInboxSection({
                 {t('inbox.storageGoal')}
                 <select
                   aria-label={t('inbox.storageGoal')}
-                  className="bg-transparent font-semibold outline-none"
+                  className="rounded-md bg-transparent font-semibold outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                   value={storageGoalGiB}
                   onChange={(e) => setStorageGoalGiB(Number(e.target.value))}
                 >

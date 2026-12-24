@@ -85,8 +85,8 @@ export function buildShootSessions(
   if (unsorted) sessions.push(unsorted);
 
   const captionNotes = notes
-    .filter((note) => note.kind === 'text' && note.text?.trim())
-    .map((note) => ({ text: note.text!.trim().slice(0, 2_000), at: timeOf(note.at) }))
+    .filter((note) => note.kind === 'text' && (note.text ?? note.title)?.trim())
+    .map((note) => ({ text: (note.text ?? note.title).trim().slice(0, 2_000), at: timeOf(note.at) }))
     .filter((note) => !Number.isNaN(note.at))
     .sort((a, b) => a.at - b.at);
 
@@ -123,7 +123,7 @@ export function buildShootSessions(
     } else if (session.startAt) {
       const hour = new Date(session.startAt).getHours();
       const part = hour < 11 ? 'sáng' : hour < 14 ? 'trưa' : hour < 18 ? 'chiều' : 'tối';
-      session.displayName = `Buổi ${part} · ${session.coverTitle}`;
+      session.displayName = `Nhận buổi ${part} · ${session.coverTitle}`;
     } else {
       session.displayName = `Chưa xếp · ${session.coverTitle}`;
     }
