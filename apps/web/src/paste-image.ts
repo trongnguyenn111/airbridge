@@ -4,6 +4,8 @@
 // khách QR dán ảnh đi đường upload khách cũ nên trần hiệu lực là min(trần dán, giới hạn khách).
 // Hằng số khớp PASTE_IMAGE_* trong @airbridge/shared (web không phụ thuộc package shared).
 
+import { translate, type Locale } from './i18n.js';
+
 export const PASTE_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 export const PASTE_IMAGE_MAX_COUNT = 10;
 
@@ -18,7 +20,7 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
 export interface PasteImagePlan {
   /** Ảnh hợp lệ, đã đổi tên chuẩn (giữ nguyên nội dung/type). */
   accepted: File[];
-  /** Ảnh/file bị loại kèm lý do tiếng Việt để báo rõ, không cắt bỏ im lặng. */
+  /** Ảnh/file bị loại kèm lý do theo locale để báo rõ, không cắt bỏ im lặng. */
   rejected: { name: string; reason: string }[];
   /** Clipboard có chứa file nào không (kể cả file không phải ảnh). */
   sawFiles: boolean;
@@ -77,10 +79,11 @@ function formatMb(bytes: number): string {
  */
 export function planPasteImages(
   files: File[],
-  options: { maxBytes?: number; maxCount?: number; now?: Date } = {},
+  options: { maxBytes?: number; maxCount?: number; now?: Date; locale?: Locale } = {},
 ): PasteImagePlan {
   const maxBytes = options.maxBytes ?? PASTE_IMAGE_MAX_BYTES;
   const maxCount = options.maxCount ?? PASTE_IMAGE_MAX_COUNT;
+  const locale = options.locale ?? 'vi';
   const now = options.now ?? new Date();
   const accepted: File[] = [];
   const rejected: { name: string; reason: string }[] = [];
@@ -90,28 +93,28 @@ export function planPasteImages(
     const ext = MIME_EXTENSIONS[mime];
     if (!ext) {
       rejected.push({
-        name: file.name || '(không tên)',
+        name: file.name || translate(locale, 'paste.unnamed'),
         reason: mime.startsWith('image/')
-          ? `định dạng ${mime} chưa hỗ trợ dán (chỉ PNG/JPEG/GIF/WebP/BMP)`
-          : 'không phải ảnh — hãy dùng nút Chọn file để gửi',
+          ? translate(locale, 'paste.unsupportedFormat', { mime })
+          : translate(locale, 'paste.notImage'),
       });
       continue;
     }
     if (file.size <= 0) {
-      rejected.push({ name: file.name || '(không tên)', reason: 'ảnh trống (0 byte)' });
+      rejected.push({ name: file.name || translate(locale, 'paste.unnamed'), reason: translate(locale, 'paste.empty') });
       continue;
     }
     if (file.size > maxBytes) {
       rejected.push({
-        name: file.name || '(không tên)',
-        reason: `ảnh ${formatMb(file.size)} vượt giới hạn ${formatMb(maxBytes)} mỗi ảnh dán`,
+        name: file.name || translate(locale, 'paste.unnamed'),
+        reason: translate(locale, 'paste.tooLarge', { size: formatMb(file.size), max: formatMb(maxBytes) }),
       });
       continue;
     }
     if (accepted.length >= maxCount) {
       rejected.push({
-        name: file.name || '(không tên)',
-        reason: `mỗi lần dán tối đa ${maxCount} ảnh — hãy dán tiếp phần còn lại`,
+        name: file.name || translate(locale, 'paste.unnamed'),
+        reason: translate(locale, 'paste.tooMany', { count: maxCount }),
       });
       continue;
     }

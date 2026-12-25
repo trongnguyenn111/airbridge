@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildSchoolReceiptCsv,
   buildSchoolSessionLabel,
+  extractSchoolSessionLabel,
   parseSchoolSessionLabel,
   sanitizeSchoolText,
+  schoolPurposeLabel,
   schoolTeacherGuide,
 } from "../../web/src/school-session.js";
 import { sanitizeGuestSenderName } from "../src/guest.js";
@@ -40,6 +42,45 @@ describe("AirBridge VN classroom preset (Cosmo)", () => {
     expect(csv).toContain('"bai-tap.pdf"');
     expect(csv).not.toContain("Riêng/");
     expect(csv).toContain("\"'=cmd\"");
+  });
+
+  it("builds English/Chinese labels and still parses legacy Vietnamese labels", () => {
+    expect(buildSchoolSessionLabel("assignment", "Math homework", "en")).toBe(
+      "Classroom · Assignments · Math homework",
+    );
+    expect(parseSchoolSessionLabel("Classroom · Assignments · Math homework")).toEqual({
+      purpose: "assignment",
+      className: "Math homework",
+    });
+    expect(buildSchoolSessionLabel("class-photos", "", "en")).toBe(
+      "Classroom · Class photos · Class session",
+    );
+    expect(parseSchoolSessionLabel(buildSchoolSessionLabel("group-documents", "小组", "zh-CN"))).toEqual({
+      purpose: "group-documents",
+      className: "小组",
+    });
+    // Nhãn cũ tiếng Việt (trước khi có i18n) vẫn parse/extract được.
+    expect(parseSchoolSessionLabel("Lớp học · Thu bài · Toán")).toEqual({
+      purpose: "assignment",
+      className: "Toán",
+    });
+    expect(extractSchoolSessionLabel("Nhóm 3 · Lớp học · Ảnh lớp · Kỷ yếu")).toBe(
+      "Lớp học · Ảnh lớp · Kỷ yếu",
+    );
+    expect(extractSchoolSessionLabel("Group 3 · Classroom · Assignments · Math")).toBe(
+      "Classroom · Assignments · Math",
+    );
+    expect(extractSchoolSessionLabel("Khách gửi file")).toBeNull();
+    expect(schoolPurposeLabel("assignment", "en")).toBe("Collect assignments");
+    expect(schoolPurposeLabel("assignment")).toBe("Thu bài tập");
+  });
+
+  it("teacher guide follows locale (English for Cosmo video)", () => {
+    const guide = schoolTeacherGuide("assignment", "Math homework", "en");
+    expect(guide).toContain("AirBridge VN — Classroom · Assignments · Math homework");
+    expect(guide).toContain("No app to install");
+    expect(guide).toContain("same Wi-Fi");
+    expect(guide).not.toContain("Giáo viên");
   });
 
   it("teacher guide is honest about Wi-Fi, approval, and guest privacy", () => {

@@ -89,7 +89,11 @@ const REMOTE_ACTION_LABELS: Record<string, string> = {
 };
 
 export default function DesktopApp() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  // Ref để toast trong effect WebSocket/copyText luôn theo ngôn ngữ hiện tại
+  // mà không buộc effect nối lại WebSocket mỗi lần đổi ngôn ngữ.
+  const tRef = useRef(t);
+  tRef.current = t;
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<DesktopTab>('inbox');
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('lan');
@@ -339,10 +343,10 @@ export default function DesktopApp() {
     try {
       const created = await api.createGuestSession(opts);
       setLatestGuestCreated(created);
-      toast('Đã mở mã QR cho khách — cho khách quét mã ngay nhé', 'ok');
+      toast(t('guestAccess.toastOpened'), 'ok');
       void loadGuests();
     } catch (e) {
-      toast(toVietnameseError(e, 'Không tạo được mã QR khách'), 'error');
+      toast(locale === 'vi' ? toVietnameseError(e, t('guestAccess.toastCreateFailed')) : t('guestAccess.toastCreateFailed'), 'error');
     } finally {
       setGuestCreating(false);
     }
@@ -352,31 +356,31 @@ export default function DesktopApp() {
     try {
       await api.revokeGuestSession(id);
       setLatestGuestCreated((cur) => (cur?.session.id === id ? null : cur));
-      toast('Đã tắt mã QR khách ngay lập tức', 'ok');
+      toast(t('guestAccess.toastRevoked'), 'ok');
       void loadGuests();
     } catch (e) {
-      toast(toVietnameseError(e, 'Không tắt được mã QR khách'), 'error');
+      toast(locale === 'vi' ? toVietnameseError(e, t('guestAccess.toastRevokeFailed')) : t('guestAccess.toastRevokeFailed'), 'error');
     }
   }
 
   async function handleApproveGuestPending(id: string) {
     try {
       await api.approveGuestPending(id);
-      toast('Đã nhận file của khách vào Hộp thư PC ✅', 'ok');
+      toast(t('guestAccess.toastApproved'), 'ok');
       void loadGuests();
       void loadInbox();
     } catch (e) {
-      toast(toVietnameseError(e, 'Không duyệt được file này'), 'error');
+      toast(locale === 'vi' ? toVietnameseError(e, t('guestAccess.toastApproveFailed')) : t('guestAccess.toastApproveFailed'), 'error');
     }
   }
 
   async function handleRejectGuestPending(id: string) {
     try {
       await api.rejectGuestPending(id);
-      toast('Đã từ chối và xóa file tạm 🗑️', 'info');
+      toast(t('guestAccess.toastRejected'), 'info');
       void loadGuests();
     } catch (e) {
-      toast(toVietnameseError(e, 'Không xóa được file này'), 'error');
+      toast(locale === 'vi' ? toVietnameseError(e, t('guestAccess.toastRejectFailed')) : t('guestAccess.toastRejectFailed'), 'error');
     }
   }
 
@@ -848,14 +852,14 @@ export default function DesktopApp() {
   const copyText = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast('Đã sao chép', 'ok');
+      toast(tRef.current('common.copied'), 'ok');
     } catch {
       const ta = document.createElement('textarea');
       ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
       const ok = document.execCommand('copy');
       ta.remove();
-      toast(ok ? 'Đã sao chép' : 'Không tự sao chép được — hãy bôi đen chữ rồi bấm Ctrl+C', ok ? 'ok' : 'error');
+      toast(ok ? tRef.current('common.copied') : tRef.current('common.copyFailed'), ok ? 'ok' : 'error');
     }
   }, [toast]);
 
@@ -959,10 +963,10 @@ export default function DesktopApp() {
             toast(
               isRemote
                 ? `🌍 Nhận file từ xa “${msg.item.title}” — đang ở khu cách ly chờ bạn duyệt`
-                : `🎟️ Khách vừa gửi “${msg.item.title}” — chờ bạn duyệt`,
+                : tRef.current('guestAccess.toastJustSent', { title: msg.item.title }),
               'info',
               {
-                label: 'Xem ngay',
+                label: isRemote ? 'Xem ngay' : tRef.current('guestAccess.toastViewNow'),
                 onClick: () => {
                   if (isRemote) {
                     openRemotePanelOnly();

@@ -10,9 +10,21 @@ import {
 import {
   buildSchoolSessionLabel,
   SCHOOL_PURPOSES,
+  schoolPurposeLabel,
   schoolTeacherGuide,
   type SchoolPurpose,
 } from '../school-session';
+import type { MessageKey } from '../i18n';
+import { useI18n } from './I18nProvider';
+
+const CATEGORY_LABEL_KEYS: Record<NonNullable<GuestPendingItem['category']>, MessageKey> = {
+  images: 'guestAccess.categoryImages',
+  videos: 'guestAccess.categoryVideos',
+  documents: 'guestAccess.categoryDocuments',
+  audio: 'guestAccess.categoryAudio',
+  archives: 'guestAccess.categoryArchives',
+  other: 'guestAccess.categoryOther',
+};
 
 interface GuestAccessSectionProps {
   sessions: GuestSessionInfo[];
@@ -56,9 +68,14 @@ export default function GuestAccessSection({
   onRefresh,
   className = '',
 }: GuestAccessSectionProps) {
-  const [label, setLabel] = useState('Khách gửi file');
+  const { t, locale } = useI18n();
+  // null = chưa sửa tay: hiện mặc định theo locale hiện tại (đổi ngôn ngữ là
+  // mặc định đổi theo); người dùng đã gõ thì giữ nguyên chữ của họ.
+  const [labelInput, setLabelInput] = useState<string | null>(null);
+  const label = labelInput ?? t('guestAccess.defaultLabel');
   const [schoolPurpose, setSchoolPurpose] = useState<SchoolPurpose>('assignment');
-  const [schoolClassName, setSchoolClassName] = useState('Buổi học hôm nay');
+  const [schoolClassNameInput, setSchoolClassNameInput] = useState<string | null>(null);
+  const schoolClassName = schoolClassNameInput ?? t('guestAccess.defaultClassName');
   const [ttlMinutes, setTtlMinutes] = useState<number>(settings?.guestDefaultTtlMinutes ?? 10);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
@@ -104,7 +121,7 @@ export default function GuestAccessSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-50">🎟️ QR cho khách gửi file</h2>
+            <h2 className="text-xl font-bold text-slate-50">{t('guestAccess.title')}</h2>
             <span
               className={`rounded-full border px-3 py-0.5 text-xs font-semibold ${
                 activeSessions.length > 0
@@ -113,48 +130,48 @@ export default function GuestAccessSection({
               }`}
             >
               {activeSessions.length > 0
-                ? `🟢 Đang mở (${activeSessions.length})`
-                : '⚪ Đang đóng'}
+                ? t('guestAccess.openCount', { count: activeSessions.length })
+                : t('guestAccess.closed')}
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-300">
-            Bạn bè quét QR để gửi ảnh hoặc tài liệu vào PC mà không cần cài app — hoàn toàn không xem được file trên máy bạn.
+            {t('guestAccess.intro')}
           </p>
         </div>
-        <button type="button" onClick={onRefresh} className="btn-ghost !px-3 text-sm" aria-label="Làm mới QR khách">
-          ↻ Làm mới
+        <button type="button" onClick={onRefresh} className="btn-ghost !px-3 text-sm" aria-label={t('guestAccess.refreshLabel')}>
+          {t('guestAccess.refresh')}
         </button>
       </div>
 
       <div className="mt-4 rounded-2xl border border-cyan-400/35 bg-cyan-500/[0.08] px-4 py-3.5">
-        <p className="font-semibold text-cyan-50">Tường ảnh sự kiện</p>
-        <p className="mt-1 text-sm text-slate-200">Sinh nhật, lớp học, đi chơi: cả nhóm quét một QR thả ảnh/video gốc vào PC, không cài app, không xem được file của nhau. Xem lại ở Hộp thư → Thêm → Tường sự kiện.</p>
-        <button type="button" disabled={creating} onClick={() => { setLabel('Tường ảnh sự kiện'); setTtlMinutes(60); void onCreateSession({ label: 'Tường ảnh sự kiện', ttlMinutes: 60 }); }} className="btn-primary mt-3 min-h-[44px] !rounded-xl !px-4 text-sm">Mở Tường ảnh sự kiện 60 phút</button>
+        <p className="font-semibold text-cyan-50">{t('guestAccess.eventWallTitle')}</p>
+        <p className="mt-1 text-sm text-slate-200">{t('guestAccess.eventWallBody')}</p>
+        <button type="button" disabled={creating} onClick={() => { const wallLabel = t('guestAccess.eventWallTitle'); setLabelInput(wallLabel); setTtlMinutes(60); void onCreateSession({ label: wallLabel, ttlMinutes: 60 }); }} className="btn-primary mt-3 min-h-[44px] !rounded-xl !px-4 text-sm">{t('guestAccess.eventWallOpen')}</button>
       </div>
 
       <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-3.5">
-        <p className="font-semibold text-emerald-50">🎓 AirBridge VN — thu bài / ảnh lớp bằng QR</p>
+        <p className="font-semibold text-emerald-50">{t('guestAccess.schoolTitle')}</p>
         <p className="mt-1 text-sm text-slate-200">
-          Giáo viên mở một QR cho cả lớp: học sinh quét bằng Camera, ghi tên học sinh/nhóm rồi gửi bài, ảnh lớp hoặc tài liệu nhóm. Không cài app, không xem được file của nhau; file chờ giáo viên duyệt nếu chế độ duyệt đang bật.
+          {t('guestAccess.schoolBody')}
         </p>
         <div className="mt-3 grid gap-2.5 sm:grid-cols-[1fr_auto]">
           <input
             type="text"
             maxLength={36}
-            aria-label="Tên lớp hoặc buổi học"
+            aria-label={t('guestAccess.classNameLabel')}
             className="field text-sm"
-            placeholder="Tên lớp / buổi học (vd: Toán — bài về nhà)"
+            placeholder={t('guestAccess.classNamePlaceholder')}
             value={schoolClassName}
-            onChange={(e) => setSchoolClassName(e.target.value)}
+            onChange={(e) => setSchoolClassNameInput(e.target.value)}
           />
           <select
-            aria-label="Mục đích buổi học"
+            aria-label={t('guestAccess.purposeLabel')}
             className="field !w-full text-sm sm:!w-auto"
             value={schoolPurpose}
             onChange={(e) => setSchoolPurpose(e.target.value as SchoolPurpose)}
           >
             {SCHOOL_PURPOSES.map((purpose) => (
-              <option key={purpose.id} value={purpose.id} className="bg-slate-900">{purpose.label}</option>
+              <option key={purpose.id} value={purpose.id} className="bg-slate-900">{schoolPurposeLabel(purpose.id, locale)}</option>
             ))}
           </select>
         </div>
@@ -163,24 +180,24 @@ export default function GuestAccessSection({
             type="button"
             disabled={creating}
             onClick={() => {
-              const schoolLabel = buildSchoolSessionLabel(schoolPurpose, schoolClassName);
-              setLabel(schoolLabel);
+              const schoolLabel = buildSchoolSessionLabel(schoolPurpose, schoolClassName, locale);
+              setLabelInput(schoolLabel);
               setTtlMinutes(60);
               void onCreateSession({ label: schoolLabel, ttlMinutes: 60 });
             }}
             className="btn-primary min-h-[44px] !rounded-xl !px-4 text-sm"
           >
-            Mở QR lớp học 60 phút
+            {t('guestAccess.schoolOpen')}
           </button>
           <button
             type="button"
-            onClick={() => onCopyUrl(schoolTeacherGuide(schoolPurpose, schoolClassName))}
+            onClick={() => onCopyUrl(schoolTeacherGuide(schoolPurpose, schoolClassName, locale))}
             className="btn-soft min-h-[44px] !rounded-xl !px-4 text-sm"
           >
-            Chép hướng dẫn giáo viên
+            {t('guestAccess.copyTeacherGuide')}
           </button>
         </div>
-        <p className="mt-2 text-xs text-slate-300">Nhãn phiên: {buildSchoolSessionLabel(schoolPurpose, schoolClassName)} · QR khách dùng cùng Wi-Fi với PC.</p>
+        <p className="mt-2 text-xs text-slate-300">{t('guestAccess.sessionLabelLine', { label: buildSchoolSessionLabel(schoolPurpose, schoolClassName, locale) })}</p>
       </div>
 
       {/* Khu tạo QR khách gọn gàng: 1 nút chính nổi bật nhất */}
@@ -188,39 +205,39 @@ export default function GuestAccessSection({
         <input
           type="text"
           maxLength={64}
-          aria-label="Ghi chú cho mã QR khách"
+          aria-label={t('guestAccess.noteLabel')}
           className="field text-sm"
-          placeholder="Ghi chú (vd: Bạn gửi ảnh)"
+          placeholder={t('guestAccess.notePlaceholder')}
           value={label}
-          onChange={(e) => setLabel(e.target.value)}
+          onChange={(e) => setLabelInput(e.target.value)}
         />
         <select
-          aria-label="Thời gian mở QR khách"
+          aria-label={t('guestAccess.ttlLabel')}
           className="field !w-full text-sm sm:!w-auto"
           value={ttlMinutes}
           onChange={(e) => setTtlMinutes(Number(e.target.value))}
         >
-          <option value={5} className="bg-slate-900">Mở 5 phút</option>
-          <option value={10} className="bg-slate-900">Mở 10 phút (mặc định)</option>
-          <option value={15} className="bg-slate-900">Mở 15 phút</option>
-          <option value={30} className="bg-slate-900">Mở 30 phút</option>
-          <option value={60} className="bg-slate-900">Mở 60 phút</option>
+          <option value={5} className="bg-slate-900">{t('guestAccess.ttlMinutes', { minutes: 5 })}</option>
+          <option value={10} className="bg-slate-900">{t('guestAccess.ttlDefault', { minutes: 10 })}</option>
+          <option value={15} className="bg-slate-900">{t('guestAccess.ttlMinutes', { minutes: 15 })}</option>
+          <option value={30} className="bg-slate-900">{t('guestAccess.ttlMinutes', { minutes: 30 })}</option>
+          <option value={60} className="bg-slate-900">{t('guestAccess.ttlMinutes', { minutes: 60 })}</option>
         </select>
         <button
           type="button"
           disabled={creating}
-          onClick={() => void onCreateSession({ label: label.trim() || 'Khách gửi file', ttlMinutes })}
+          onClick={() => void onCreateSession({ label: label.trim() || t('guestAccess.defaultLabel'), ttlMinutes })}
           className="btn-primary min-h-[48px] text-sm"
         >
-          {creating ? 'Đang tạo…' : '✨ Bật QR cho khách'}
+          {creating ? t('pair.creatingShort') : t('guestAccess.enableQr')}
         </button>
       </div>
 
       {settings && (
         <p className="mt-2.5 text-xs text-slate-300">
           {settings.guestAutoAccept
-            ? 'File khách gửi sẽ vào thẳng Hộp thư (có thể đổi trong Cài đặt nâng cao).'
-            : 'Mặc định an toàn: bạn duyệt file khách gửi trước khi đưa vào thư mục chính (đổi giới hạn trong Cài đặt nâng cao).'}
+            ? t('guestAccess.autoAcceptHint')
+            : t('guestAccess.approvalHint')}
         </p>
       )}
 
@@ -230,7 +247,7 @@ export default function GuestAccessSection({
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
             <img
               src={activeCreated.qrDataUrl}
-              alt="Mã QR cho khách gửi file"
+              alt={t('guestAccess.qrAlt')}
               className="mx-auto h-48 w-48 shrink-0 rounded-2xl bg-white p-2.5 shadow-xl sm:mx-0"
             />
             <div className="min-w-0 flex-1 space-y-3">
@@ -257,11 +274,11 @@ export default function GuestAccessSection({
               </div>
 
               <p className="text-sm text-slate-200">
-                Cho khách dùng Camera điện thoại quét mã QR này (cùng Wi-Fi nhà). Mã sẽ tự đóng khi hết giờ.
+                {t('guestAccess.scanHint')}
               </p>
 
               <p className="text-xs text-amber-200">
-                🔑 Vì an toàn, mã QR này chỉ hiện một lần — nếu đóng đi bạn có thể tạo mã mới.
+                {t('guestAccess.qrOnceHint')}
               </p>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -271,14 +288,14 @@ export default function GuestAccessSection({
                     onClick={() => onCopyUrl(activeCreated.guestUrl)}
                     className="btn-soft !rounded-xl text-sm"
                   >
-                    📋 Sao chép đường link
+                    {t('guestAccess.copyLink')}
                   </button>
                   <button
                     type="button"
                     onClick={onDismissCreated}
                     className="btn-ghost !rounded-xl text-sm"
                   >
-                    Ẩn QR
+                    {t('guestAccess.hideQr')}
                   </button>
                 </div>
 
@@ -294,14 +311,14 @@ export default function GuestAccessSection({
                         }}
                         className="btn-danger !rounded-xl text-sm"
                       >
-                        Xác nhận tắt QR
+                        {t('guestAccess.confirmTurnOffQr')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmRevokeId(null)}
                         className="btn-ghost !rounded-xl text-sm"
                       >
-                        Hủy
+                        {t('common.cancel')}
                       </button>
                     </div>
                   ) : (
@@ -310,7 +327,7 @@ export default function GuestAccessSection({
                       onClick={() => setConfirmRevokeId(activeCreated.session.id)}
                       className="btn-warn !rounded-xl text-sm"
                     >
-                      🚫 Tắt / Thu hồi QR
+                      {t('guestAccess.turnOffQr')}
                     </button>
                   )}
                 </div>
@@ -324,18 +341,18 @@ export default function GuestAccessSection({
       <div className="mt-6 border-t border-white/10 pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-slate-100">
-            🛡️ Chờ bạn duyệt ({pending.length})
+            {t('guestAccess.pendingTitle', { count: pending.length })}
           </h3>
           {pending.length > 0 && (
             <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-xs font-medium text-amber-100">
-              Chưa đưa vào thư mục chính
+              {t('guestAccess.pendingNotInMain')}
             </span>
           )}
         </div>
 
         {pending.length === 0 ? (
           <p className="mt-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 text-sm text-slate-300">
-            Chưa có file nào từ khách. Khi khách quét mã QR và gửi sang, file sẽ nằm chờ bạn duyệt ở đây.
+            {t('guestAccess.pendingEmpty')}
           </p>
         ) : (
           <ul className="mt-3 space-y-3">
@@ -364,20 +381,26 @@ export default function GuestAccessSection({
                       </p>
                     )}
                     <p className="mt-1 text-xs text-slate-300">
-                      Từ: {item.senderName ? `${item.senderName} · ` : ''}{item.sessionLabel}
+                      {t('guestAccess.from', {
+                        detail: `${item.senderName ? `${item.senderName} · ` : ''}${item.sessionLabel}`,
+                      })}
                       {item.size !== undefined ? ` · ${formatBytes(item.size)}` : ''}
-                      {item.categoryLabel ? ` · ${item.categoryLabel}` : ''}
+                      {item.category
+                        ? ` · ${t(CATEGORY_LABEL_KEYS[item.category])}`
+                        : item.categoryLabel
+                          ? ` · ${item.categoryLabel}`
+                          : ''}
                       {' · '}
                       {formatTime(item.at)}
                     </p>
                     {item.checksumStatus === 'verified' && (
                       <span className="mt-1.5 inline-block rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs text-emerald-100">
-                        ✅ Đã kiểm tra file nguyên vẹn
+                        {t('guest.verified')}
                       </span>
                     )}
                     {item.dangerous && (
                       <p className="mt-2 text-xs leading-relaxed text-amber-100">
-                        ⚠️ Đây là file chương trình/chạy lệnh — chỉ duyệt nhận nếu bạn tin người gửi (AirBridge VN không bao giờ tự mở).
+                        {t('guestAccess.dangerousWarn')}
                       </p>
                     )}
                   </div>
@@ -396,14 +419,14 @@ export default function GuestAccessSection({
                             }}
                             className="btn-warn !rounded-xl text-sm"
                           >
-                            Xác nhận vẫn nhận
+                            {t('guestAccess.confirmAcceptAnyway')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDangerousApproveId(null)}
                             className="btn-ghost !rounded-xl text-sm"
                           >
-                            Hủy
+                            {t('common.cancel')}
                           </button>
                         </div>
                       ) : (
@@ -420,7 +443,7 @@ export default function GuestAccessSection({
                           }}
                           className="btn-primary !rounded-xl text-sm"
                         >
-                          ✅ Duyệt vào Hộp thư
+                          {t('guestAccess.approve')}
                         </button>
                       )}
                     </div>
@@ -437,14 +460,14 @@ export default function GuestAccessSection({
                             }}
                             className="btn-danger !rounded-xl text-sm"
                           >
-                            Xác nhận xóa
+                            {t('guestAccess.confirmDelete')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRejectId(null)}
                             className="btn-ghost !rounded-xl text-sm"
                           >
-                            Hủy
+                            {t('common.cancel')}
                           </button>
                         </div>
                       ) : (
@@ -457,7 +480,7 @@ export default function GuestAccessSection({
                           }}
                           className="btn-ghost !rounded-xl text-sm text-rose-200 hover:!bg-rose-500/15"
                         >
-                          🗑️ Từ chối &amp; xóa
+                          {t('guestAccess.rejectDelete')}
                         </button>
                       )}
                     </div>
@@ -473,7 +496,7 @@ export default function GuestAccessSection({
       {sessions.length > 0 && (
         <div className="mt-6 border-t border-white/10 pt-5">
           <h3 className="text-sm font-semibold text-slate-200">
-            Mã QR khách đã tạo ({sessions.length})
+            {t('guestAccess.sessionsTitle', { count: sessions.length })}
           </h3>
           <ul className="mt-2.5 max-h-60 space-y-2 overflow-y-auto pr-1">
             {sessions.slice(0, 12).map((s) => {
@@ -498,14 +521,19 @@ export default function GuestAccessSection({
                         }`}
                       >
                         {isActive
-                          ? `🟢 Còn ${formatLeft(s.expiresAt, now)}`
+                          ? t('guestAccess.sessionLeft', { time: formatLeft(s.expiresAt, now) })
                           : s.revoked
-                            ? 'Đã tắt'
-                            : 'Hết giờ'}
+                            ? t('guestAccess.sessionOff')
+                            : t('guestAccess.sessionExpired')}
                       </span>
                     </div>
                     <p className="mt-0.5 text-xs text-slate-300">
-                      {s.filesCount}/{s.limits.maxFiles} file · {formatBytes(s.totalBytes)}/{formatBytes(s.limits.maxTotalBytes)}
+                      {t('guestAccess.sessionUsage', {
+                        files: s.filesCount,
+                        maxFiles: s.limits.maxFiles,
+                        used: formatBytes(s.totalBytes),
+                        maxTotal: formatBytes(s.limits.maxTotalBytes),
+                      })}
                     </p>
                   </div>
                   {isActive && (
@@ -519,14 +547,14 @@ export default function GuestAccessSection({
                           }}
                           className="btn-danger !rounded-xl !px-3 text-xs"
                         >
-                          Xác nhận tắt
+                          {t('guestAccess.confirmTurnOff')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmRevokeId(null)}
                           className="btn-ghost !rounded-xl !px-3 text-xs"
                         >
-                          Hủy
+                          {t('common.cancel')}
                         </button>
                       </div>
                     ) : (
@@ -535,7 +563,7 @@ export default function GuestAccessSection({
                         onClick={() => setConfirmRevokeId(s.id)}
                         className="btn-warn !rounded-xl !px-3.5 text-xs"
                       >
-                        Thu hồi
+                        {t('guestAccess.revoke')}
                       </button>
                     )
                   )}

@@ -55,7 +55,7 @@ function formatCountdown(ms: number): string {
 }
 
 export default function GuestApp() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const [token] = useState<string>(() => readInitialGuestToken());
   const [info, setInfo] = useState<GuestPublicInfo | null>(null);
@@ -74,9 +74,23 @@ export default function GuestApp() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
+  // Lỗi từ server là tiếng Việt: locale vi giữ nguyên thông điệp server như
+  // trước; en/zh dịch theo mã trạng thái (mất chi tiết server, không lẫn chữ).
+  const guestErrorMessage = useCallback(
+    (status: number, serverMessage?: string | null): string => {
+      if (locale === 'vi') return httpStatusMessage(status, serverMessage);
+      if (status === 401) return t('guest.errInvalidSession');
+      if (status === 410) return t('guest.errExpiredSession');
+      if (status === 413) return t('guest.errTooLarge');
+      if (status === 429) return t('guest.errRateLimit');
+      return t('guest.errGeneric', { status });
+    },
+    [locale, t],
+  );
+
   const loadInfo = useCallback(async () => {
     if (!token) {
-      setFatalError('Mã QR này chưa đầy đủ. Hãy nhờ chủ máy tính mở mã QR khách và quét lại.');
+      setFatalError(t('guest.incompleteQr'));
       setLoading(false);
       return;
     }
@@ -93,7 +107,7 @@ export default function GuestApp() {
         if (res.status === 401 || res.status === 410) {
           clearGuestToken();
         }
-        setFatalError(httpStatusMessage(res.status, body?.error));
+        setFatalError(guestErrorMessage(res.status, body?.error));
         setInfo(null);
       } else {
         setInfo(body.data);
@@ -101,11 +115,11 @@ export default function GuestApp() {
         setFatalError('');
       }
     } catch {
-      setFatalError('Không kết nối được tới máy tính. Kiểm tra điện thoại có đang dùng cùng Wi-Fi nhà với máy tính không.');
+      setFatalError(t('guest.connectFailed'));
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, t, guestErrorMessage]);
 
   useEffect(() => {
     void loadInfo();
@@ -179,10 +193,10 @@ export default function GuestApp() {
 
         if (xhr.status === 401 || xhr.status === 410) {
           clearGuestToken();
-          setFatalError(httpStatusMessage(xhr.status, body?.error));
+          setFatalError(guestErrorMessage(xhr.status, body?.error));
           setUploads((prev) =>
             prev.map((x) =>
-              x.id === id ? { ...x, state: 'error', note: httpStatusMessage(xhr.status, body?.error) } : x,
+              x.id === id ? { ...x, state: 'error', note: guestErrorMessage(xhr.status, body?.error) } : x,
             ),
           );
           resolve();
@@ -198,12 +212,12 @@ export default function GuestApp() {
                     pct: 100,
                     state: 'mismatch',
                     checksumStatus: 'mismatch',
-                    note: 'File bị lỗi trong lúc gửi — hãy chọn gửi lại file này.',
+                    note: t('guest.mismatchNote'),
                   }
                 : x,
             ),
           );
-          toast(`⚠️ ${file.name} bị lỗi khi gửi — hãy thử gửi lại`, 'error');
+          toast(t('guest.mismatchToast', { name: file.name }), 'error');
           resolve();
           return;
         }
@@ -222,17 +236,15 @@ export default function GuestApp() {
                     state: isPending ? 'pending' : 'accepted',
                     checksumStatus: cs,
                     dangerous: firstItem?.dangerous,
-                    note: isPending
-                      ? 'Đã gửi sang PC — chờ chủ máy bấm Duyệt (chưa vào Hộp thư)'
-                      : 'Đã lưu trên PC (Hộp thư)',
+                    note: isPending ? t('guest.pendingNote') : t('guest.acceptedNote'),
                   }
                 : x,
             ),
           );
           toast(
             isPending
-              ? `⏳ Đã gửi ${file.name} — chờ chủ PC bấm duyệt (chưa vào Hộp thư)`
-              : `✅ Đã lưu trên PC: ${file.name} (Hộp thư)`,
+              ? t('guest.pendingToast', { name: file.name })
+              : t('guest.acceptedToast', { name: file.name }),
             'ok',
           );
           void loadInfo();
@@ -240,14 +252,14 @@ export default function GuestApp() {
           return;
         }
 
-        const errMsg = httpStatusMessage(xhr.status, body?.error);
+        const errMsg = guestErrorMessage(xhr.status, body?.error);
         setUploads((prev) => prev.map((x) => (x.id === id ? { ...x, state: 'error', note: errMsg } : x)));
         toast(errMsg, 'error');
         resolve();
       };
 
       xhr.onerror = () => {
-        const msg = 'Mất kết nối Wi-Fi tới máy tính — hãy thử chọn gửi lại.';
+        const msg = t('guest.wifiLost');
         setUploads((prev) => prev.map((x) => (x.id === id ? { ...x, state: 'error', note: msg } : x)));
         toast(msg, 'error');
         resolve();
@@ -269,22 +281,26 @@ export default function GuestApp() {
       e.preventDefault();
       const remainingFiles = Math.max(0, info.limits.maxFiles - info.usage.filesCount);
       if (remainingFiles === 0) {
-        toast('Phiên khách đã đủ số file — hãy nhờ chủ máy tạo mã QR mới', 'error');
+        toast(t('guest.pasteFull'), 'error');
         return;
       }
       const plan = planPasteImages(files, {
         maxBytes: Math.min(PASTE_IMAGE_MAX_BYTES, info.limits.maxFileBytes),
         maxCount: Math.min(PASTE_IMAGE_MAX_COUNT, remainingFiles),
+        locale,
       });
       if (plan.rejected.length > 0) {
         const first = plan.rejected[0]!;
         toast(
-          `Không dán được ${first.name}: ${first.reason}${plan.rejected.length > 1 ? ` (và ${plan.rejected.length - 1} mục nữa)` : ''}`,
+          t('guest.pasteRejected', { name: first.name, reason: first.reason }) +
+            (plan.rejected.length > 1
+              ? t('guest.pasteRejectedMore', { count: plan.rejected.length - 1 })
+              : ''),
           'error',
         );
       }
       if (plan.accepted.length > 0) {
-        toast(`🖼️ Đang gửi ${plan.accepted.length} ảnh vừa dán sang PC…`, 'info');
+        toast(t('guest.pasteSending', { count: plan.accepted.length }), 'info');
         void (async () => {
           for (const file of plan.accepted) await sendOneFile(file);
         })();
@@ -293,7 +309,7 @@ export default function GuestApp() {
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
     // sendOneFile dùng info/token hiện tại; đăng ký lại khi info đổi (sau mỗi lần gửi).
-  }, [info, expired, fatalError, toast]);
+  }, [info, expired, fatalError, toast, t, locale]);
 
   async function handleFilesChosen(list: FileList | null) {
     if (!list || list.length === 0) return;
@@ -324,20 +340,25 @@ export default function GuestApp() {
       if (!res.ok || !body?.ok) {
         if (res.status === 401 || res.status === 410) {
           clearGuestToken();
-          setFatalError(httpStatusMessage(res.status, body?.error));
+          setFatalError(guestErrorMessage(res.status, body?.error));
         }
-        throw new ApiError(httpStatusMessage(res.status, body?.error), { status: res.status });
+        throw new ApiError(guestErrorMessage(res.status, body?.error), { status: res.status });
       }
       setTextInput('');
       toast(
-        body.data?.status === 'pending'
-          ? '⏳ Đã gửi chữ sang PC — chờ chủ máy bấm duyệt'
-          : '✅ Đã gửi chữ vào Hộp thư PC',
+        body.data?.status === 'pending' ? t('guest.textPendingToast') : t('guest.textAcceptedToast'),
         'ok',
       );
       void loadInfo();
     } catch (err) {
-      toast(toVietnameseError(err, 'Không gửi được văn bản'), 'error');
+      toast(
+        locale === 'vi'
+          ? toVietnameseError(err, t('guest.textSendFailed'))
+          : err instanceof ApiError
+            ? err.message
+            : t('guest.textSendFailed'),
+        'error',
+      );
     } finally {
       setSendingText(false);
     }
@@ -415,15 +436,15 @@ export default function GuestApp() {
                 : t('guest.sendFileDirect')}
             </p>
             <p className="mt-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-50">
-              Phiên: <strong>{info.sessionLabel}</strong>
+              {t('guest.sessionPrefix')} <strong>{info.sessionLabel}</strong>
             </p>
             <label className="mt-3 block text-sm font-medium text-slate-100">
-              Tên học sinh / nhóm
+              {t('guest.senderLabel')}
               <input
                 type="text"
                 maxLength={48}
                 className="field mt-1.5 text-sm"
-                placeholder="Ví dụ: Nhóm 3 hoặc tên của bạn"
+                placeholder={t('guest.senderPlaceholder')}
                 value={senderName}
                 onChange={(e) => {
                   setSenderName(e.target.value);
@@ -431,7 +452,7 @@ export default function GuestApp() {
                 }}
               />
             </label>
-            <p className="mt-1.5 text-xs text-slate-300">Tên này chỉ giúp giáo viên/người tổ chức phân loại bài gửi; bạn không xem được file của người khác.</p>
+            <p className="mt-1.5 text-xs text-slate-300">{t('guest.senderHint')}</p>
 
             <input
               ref={fileInputRef}

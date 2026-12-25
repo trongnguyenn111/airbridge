@@ -3,10 +3,11 @@
 // tay Hệ thống/Tiếng Việt/English/中文 và lựa chọn lưu localStorage trên
 // chính thiết bị/trình duyệt đó — không gửi lên server, không chứa bí mật.
 // Giá trị lạ/hỏng trong storage về mặc định "system" thay vì vỡ giao diện.
-// Phạm vi vòng này: UI chính (đầu trang, tab, ghép đôi, nút/hành động chính,
-// trạng thái kết nối, trang khách QR, chọn giao diện/ngôn ngữ). Chuỗi sâu
-// trong từng mục nâng cao (thông báo lỗi chi tiết từ server…) vẫn tiếng Việt
-// và sẽ dịch dần — ghi rõ trong CHANGELOG, không tuyên bố dịch 100%.
+// Phạm vi: UI chính (đầu trang, tab, ghép đôi, nút/hành động chính, trạng
+// thái kết nối, chọn giao diện/ngôn ngữ) + toàn bộ luồng QR khách/lớp học
+// (khu khách phía máy chủ, trang khách, nhãn phiên + hướng dẫn giáo viên).
+// Chuỗi sâu trong từng mục nâng cao khác (thông báo lỗi chi tiết từ server
+// ngoài luồng khách…) vẫn tiếng Việt và sẽ dịch dần — không tuyên bố 100%.
 
 export type Locale = 'vi' | 'en' | 'zh-CN';
 export type LanguagePreference = 'system' | Locale;
@@ -49,6 +50,11 @@ const RAW = {
 
   'common.copy': ['📋 Sao chép', '📋 Copy', '📋 复制'],
   'common.copied': ['Đã sao chép', 'Copied', '已复制'],
+  'common.copyFailed': [
+    'Không tự sao chép được — hãy bôi đen chữ rồi bấm Ctrl+C',
+    'Could not copy automatically — select the text and press Ctrl+C',
+    '无法自动复制——请选中文本后按 Ctrl+C',
+  ],
   'common.close': ['Đóng', 'Close', '关闭'],
   'common.cancel': ['Hủy', 'Cancel', '取消'],
   'common.retry': ['↻ Thử lại', '↻ Retry', '↻ 重试'],
@@ -349,6 +355,305 @@ const RAW = {
     '🔒 AirBridge 临时发送模式：仅向电脑发送文件和文本，无法查看电脑上的数据。',
   ],
   'guest.footerWifi': ['📶 Chỉ hoạt động khi điện thoại và máy tính dùng chung Wi-Fi nhà.', '📶 Works only when phone and computer share the same home Wi-Fi.', '📶 仅当手机与电脑使用同一家庭 Wi-Fi 时可用。'],
+  'guest.sessionPrefix': ['Phiên:', 'Session:', '会话：'],
+  'guest.senderLabel': ['Tên học sinh / nhóm', 'Student / group name', '学生 / 小组名称'],
+  'guest.senderPlaceholder': ['Ví dụ: Nhóm 3 hoặc tên của bạn', 'Example: Group 3 or your name', '例如：第 3 组或您的名字'],
+  'guest.senderHint': [
+    'Tên này chỉ giúp giáo viên/người tổ chức phân loại bài gửi; bạn không xem được file của người khác.',
+    'This name only helps the teacher/organizer sort submissions; you cannot see anyone else’s files.',
+    '此名称仅帮助老师/组织者分类提交内容；您无法查看他人的文件。',
+  ],
+  'guest.incompleteQr': [
+    'Mã QR này chưa đầy đủ. Hãy nhờ chủ máy tính mở mã QR khách và quét lại.',
+    'This QR code is incomplete. Ask the computer owner to open a guest QR code and scan again.',
+    '此二维码不完整。请让电脑机主打开访客二维码后重新扫描。',
+  ],
+  'guest.connectFailed': [
+    'Không kết nối được tới máy tính. Kiểm tra điện thoại có đang dùng cùng Wi-Fi nhà với máy tính không.',
+    'Could not connect to the computer. Check that your phone is on the same home Wi-Fi as the computer.',
+    '无法连接电脑。请检查手机是否与电脑使用同一家庭 Wi-Fi。',
+  ],
+  'guest.mismatchNote': [
+    'File bị lỗi trong lúc gửi — hãy chọn gửi lại file này.',
+    'The file was corrupted while sending — please send this file again.',
+    '文件在发送过程中损坏——请重新发送此文件。',
+  ],
+  'guest.mismatchToast': [
+    '⚠️ {name} bị lỗi khi gửi — hãy thử gửi lại',
+    '⚠️ {name} failed to send — please try again',
+    '⚠️ {name} 发送失败——请重试',
+  ],
+  'guest.pendingNote': [
+    'Đã gửi sang PC — chờ chủ máy bấm Duyệt (chưa vào Hộp thư)',
+    'Sent to the PC — waiting for the owner to approve (not in the Inbox yet)',
+    '已发送到电脑——等待机主批准（尚未进入收件箱）',
+  ],
+  'guest.acceptedNote': ['Đã lưu trên PC (Hộp thư)', 'Saved on the PC (Inbox)', '已保存到电脑（收件箱）'],
+  'guest.pendingToast': [
+    '⏳ Đã gửi {name} — chờ chủ PC bấm duyệt (chưa vào Hộp thư)',
+    '⏳ Sent {name} — waiting for the PC owner to approve (not in the Inbox yet)',
+    '⏳ 已发送 {name}——等待电脑机主批准（尚未进入收件箱）',
+  ],
+  'guest.acceptedToast': [
+    '✅ Đã lưu trên PC: {name} (Hộp thư)',
+    '✅ Saved on the PC: {name} (Inbox)',
+    '✅ 已保存到电脑：{name}（收件箱）',
+  ],
+  'guest.wifiLost': [
+    'Mất kết nối Wi-Fi tới máy tính — hãy thử chọn gửi lại.',
+    'Wi-Fi connection to the computer was lost — please try sending again.',
+    '与电脑的 Wi-Fi 连接已断开——请重新发送。',
+  ],
+  'guest.pasteFull': [
+    'Phiên khách đã đủ số file — hãy nhờ chủ máy tạo mã QR mới',
+    'This guest session has reached its file limit — ask the owner to create a new QR code',
+    '此访客会话已达到文件数量上限——请让机主创建新的二维码',
+  ],
+  'guest.pasteRejected': ['Không dán được {name}: {reason}', 'Could not paste {name}: {reason}', '无法粘贴 {name}：{reason}'],
+  'guest.pasteRejectedMore': [' (và {count} mục nữa)', ' (and {count} more item(s))', '（另有 {count} 项）'],
+  'guest.pasteSending': [
+    '🖼️ Đang gửi {count} ảnh vừa dán sang PC…',
+    '🖼️ Sending {count} pasted image(s) to the PC…',
+    '🖼️ 正在将 {count} 张粘贴的图片发送到电脑…',
+  ],
+  'guest.textPendingToast': [
+    '⏳ Đã gửi chữ sang PC — chờ chủ máy bấm duyệt',
+    '⏳ Text sent to the PC — waiting for the owner to approve',
+    '⏳ 文本已发送到电脑——等待机主批准',
+  ],
+  'guest.textAcceptedToast': [
+    '✅ Đã gửi chữ vào Hộp thư PC',
+    '✅ Text sent to the PC Inbox',
+    '✅ 文本已发送到电脑收件箱',
+  ],
+  'guest.textSendFailed': ['Không gửi được văn bản', 'Could not send the text', '无法发送文本'],
+  // Lỗi server ở luồng khách: bản vi giữ nguyên thông điệp server (xem GuestApp);
+  // en/zh dùng các khóa này theo mã trạng thái để không lẫn tiếng Việt.
+  'guest.errInvalidSession': [
+    'Phiên khách không còn hiệu lực — nhờ chủ PC tạo QR mới.',
+    'This guest session is no longer valid — ask the PC owner to create a new QR code.',
+    '此访客会话已失效——请让电脑机主创建新的二维码。',
+  ],
+  'guest.errExpiredSession': [
+    'Phiên khách đã hết hạn — nhờ chủ PC tạo QR mới.',
+    'This guest session has expired — ask the PC owner to create a new QR code.',
+    '此访客会话已过期——请让电脑机主创建新的二维码。',
+  ],
+  'guest.errTooLarge': [
+    'File vượt quá giới hạn dung lượng cho phép.',
+    'The file exceeds the allowed size limit.',
+    '文件超过允许的大小上限。',
+  ],
+  'guest.errRateLimit': [
+    'Khách gửi quá nhanh, vui lòng đợi một lát rồi thử lại.',
+    'Sending too quickly — please wait a moment and try again.',
+    '发送太快，请稍等片刻后重试。',
+  ],
+  'guest.errGeneric': ['Máy chủ trả lỗi ({status}).', 'The server returned an error ({status}).', '服务器返回错误（{status}）。'],
+
+  'paste.unsupportedFormat': [
+    'định dạng {mime} chưa hỗ trợ dán (chỉ PNG/JPEG/GIF/WebP/BMP)',
+    'format {mime} cannot be pasted (PNG/JPEG/GIF/WebP/BMP only)',
+    '不支持粘贴 {mime} 格式（仅 PNG/JPEG/GIF/WebP/BMP）',
+  ],
+  'paste.notImage': [
+    'không phải ảnh — hãy dùng nút Chọn file để gửi',
+    'not an image — use the Choose files button to send it',
+    '不是图片——请使用“选择文件”按钮发送',
+  ],
+  'paste.empty': ['ảnh trống (0 byte)', 'empty image (0 bytes)', '空图片（0 字节）'],
+  'paste.tooLarge': [
+    'ảnh {size} vượt giới hạn {max} mỗi ảnh dán',
+    'image {size} exceeds the {max} limit per pasted image',
+    '图片 {size} 超过每张粘贴图片 {max} 的上限',
+  ],
+  'paste.tooMany': [
+    'mỗi lần dán tối đa {count} ảnh — hãy dán tiếp phần còn lại',
+    'at most {count} images per paste — paste the rest next',
+    '每次最多粘贴 {count} 张图片——请再粘贴其余部分',
+  ],
+  'paste.unnamed': ['(không tên)', '(unnamed)', '（无名称）'],
+
+  // Khu QR khách phía máy chủ (GuestAccessSection) + preset lớp học.
+  'guestAccess.title': ['🎟️ QR cho khách gửi file', '🎟️ Guest QR for sending files', '🎟️ 访客扫码发送文件'],
+  'guestAccess.openCount': ['🟢 Đang mở ({count})', '🟢 Open ({count})', '🟢 已开启（{count}）'],
+  'guestAccess.closed': ['⚪ Đang đóng', '⚪ Closed', '⚪ 已关闭'],
+  'guestAccess.intro': [
+    'Bạn bè quét QR để gửi ảnh hoặc tài liệu vào PC mà không cần cài app — hoàn toàn không xem được file trên máy bạn.',
+    'Friends scan the QR code to send photos or documents to this PC with no app to install — they cannot see any files on your computer.',
+    '朋友扫描二维码即可向此电脑发送照片或文档，无需安装应用——他们无法查看您电脑上的任何文件。',
+  ],
+  'guestAccess.refresh': ['↻ Làm mới', '↻ Refresh', '↻ 刷新'],
+  'guestAccess.refreshLabel': ['Làm mới QR khách', 'Refresh guest QR', '刷新访客二维码'],
+  'guestAccess.eventWallTitle': ['Tường ảnh sự kiện', 'Event photo wall', '活动照片墙'],
+  'guestAccess.eventWallBody': [
+    'Sinh nhật, lớp học, đi chơi: cả nhóm quét một QR thả ảnh/video gốc vào PC, không cài app, không xem được file của nhau. Xem lại ở Hộp thư → Thêm → Tường sự kiện.',
+    'Birthdays, classes, trips: the whole group scans one QR code to drop original photos/videos onto the PC — no app, and nobody can see each other’s files. Review them in Inbox → More → Guest wall.',
+    '生日、课堂、出游：全组扫描同一个二维码即可将原图/视频放入电脑——无需应用，也看不到彼此的文件。可在收件箱 → 更多 → 活动墙中查看。',
+  ],
+  'guestAccess.eventWallOpen': [
+    'Mở Tường ảnh sự kiện 60 phút',
+    'Open event photo wall for 60 minutes',
+    '开启活动照片墙 60 分钟',
+  ],
+  'guestAccess.schoolTitle': [
+    '🎓 AirBridge VN — thu bài / ảnh lớp bằng QR',
+    '🎓 AirBridge VN — collect assignments / class photos by QR',
+    '🎓 AirBridge VN — 扫码收作业 / 班级照片',
+  ],
+  'guestAccess.schoolBody': [
+    'Giáo viên mở một QR cho cả lớp: học sinh quét bằng Camera, ghi tên học sinh/nhóm rồi gửi bài, ảnh lớp hoặc tài liệu nhóm. Không cài app, không xem được file của nhau; file chờ giáo viên duyệt nếu chế độ duyệt đang bật.',
+    'The teacher opens one QR code for the whole class: students scan it with the Camera, enter their student/group name, then send assignments, class photos or group documents. No app to install, nobody can see each other’s files, and files wait for teacher approval when approval mode is on.',
+    '老师为全班开启一个二维码：学生用相机扫描，填写学生/小组名称，然后发送作业、班级照片或小组资料。无需安装应用，彼此看不到对方文件；开启审批模式时，文件会等待老师批准。',
+  ],
+  'guestAccess.classNameLabel': ['Tên lớp hoặc buổi học', 'Class or session name', '班级或课堂名称'],
+  'guestAccess.classNamePlaceholder': [
+    'Tên lớp / buổi học (vd: Toán — bài về nhà)',
+    'Class / session name (e.g. Math — homework)',
+    '班级 / 课堂名称（例如：数学——家庭作业）',
+  ],
+  'guestAccess.purposeLabel': ['Mục đích buổi học', 'Class session purpose', '课堂用途'],
+  'guestAccess.schoolOpen': ['Mở QR lớp học 60 phút', 'Open classroom QR for 60 minutes', '开启课堂二维码 60 分钟'],
+  'guestAccess.copyTeacherGuide': ['Chép hướng dẫn giáo viên', 'Copy teacher guide', '复制教师指南'],
+  'guestAccess.sessionLabelLine': [
+    'Nhãn phiên: {label} · QR khách dùng cùng Wi-Fi với PC.',
+    'Session label: {label} · The guest QR uses the same Wi-Fi as the PC.',
+    '会话标签：{label} · 访客二维码与电脑使用同一 Wi-Fi。',
+  ],
+  'guestAccess.defaultLabel': ['Khách gửi file', 'Guest file send', '访客发送文件'],
+  'guestAccess.defaultClassName': ['Buổi học hôm nay', "Today's class session", '今天的课堂活动'],
+  'guestAccess.noteLabel': ['Ghi chú cho mã QR khách', 'Note for the guest QR code', '访客二维码备注'],
+  'guestAccess.notePlaceholder': ['Ghi chú (vd: Bạn gửi ảnh)', 'Note (e.g. Friend sending photos)', '备注（例如：朋友发送照片）'],
+  'guestAccess.ttlLabel': ['Thời gian mở QR khách', 'How long the guest QR stays open', '访客二维码开启时长'],
+  'guestAccess.ttlMinutes': ['Mở {minutes} phút', 'Open for {minutes} minutes', '开启 {minutes} 分钟'],
+  'guestAccess.ttlDefault': [
+    'Mở {minutes} phút (mặc định)',
+    'Open for {minutes} minutes (default)',
+    '开启 {minutes} 分钟（默认）',
+  ],
+  'guestAccess.enableQr': ['✨ Bật QR cho khách', '✨ Turn on guest QR', '✨ 开启访客二维码'],
+  'guestAccess.autoAcceptHint': [
+    'File khách gửi sẽ vào thẳng Hộp thư (có thể đổi trong Cài đặt nâng cao).',
+    'Guest files go straight into the Inbox (change this in Advanced settings).',
+    '访客文件将直接进入收件箱（可在高级设置中更改）。',
+  ],
+  'guestAccess.approvalHint': [
+    'Mặc định an toàn: bạn duyệt file khách gửi trước khi đưa vào thư mục chính (đổi giới hạn trong Cài đặt nâng cao).',
+    'Safe default: you approve guest files before they enter the main folder (change limits in Advanced settings).',
+    '安全默认：访客文件进入主文件夹前需经您批准（可在高级设置中更改限制）。',
+  ],
+  'guestAccess.qrAlt': ['Mã QR cho khách gửi file', 'QR code for guests to send files', '访客发送文件二维码'],
+  'guestAccess.scanHint': [
+    'Cho khách dùng Camera điện thoại quét mã QR này (cùng Wi-Fi nhà). Mã sẽ tự đóng khi hết giờ.',
+    'Have guests scan this QR code with their phone Camera (same home Wi-Fi). It closes automatically when time runs out.',
+    '请访客用手机相机扫描此二维码（同一家庭 Wi-Fi）。到期后将自动关闭。',
+  ],
+  'guestAccess.qrOnceHint': [
+    '🔑 Vì an toàn, mã QR này chỉ hiện một lần — nếu đóng đi bạn có thể tạo mã mới.',
+    '🔑 For safety, this QR code is shown only once — if you close it, you can create a new one.',
+    '🔑 出于安全，此二维码仅显示一次——关闭后可重新创建。',
+  ],
+  'guestAccess.copyLink': ['📋 Sao chép đường link', '📋 Copy link', '📋 复制链接'],
+  'guestAccess.hideQr': ['Ẩn QR', 'Hide QR', '隐藏二维码'],
+  'guestAccess.confirmTurnOffQr': ['Xác nhận tắt QR', 'Confirm turning off QR', '确认关闭二维码'],
+  'guestAccess.confirmTurnOff': ['Xác nhận tắt', 'Confirm turn off', '确认关闭'],
+  'guestAccess.turnOffQr': ['🚫 Tắt / Thu hồi QR', '🚫 Turn off / revoke QR', '🚫 关闭 / 撤销二维码'],
+  'guestAccess.pendingTitle': ['🛡️ Chờ bạn duyệt ({count})', '🛡️ Waiting for your approval ({count})', '🛡️ 等待您批准（{count}）'],
+  'guestAccess.pendingNotInMain': ['Chưa đưa vào thư mục chính', 'Not in the main folder yet', '尚未进入主文件夹'],
+  'guestAccess.pendingEmpty': [
+    'Chưa có file nào từ khách. Khi khách quét mã QR và gửi sang, file sẽ nằm chờ bạn duyệt ở đây.',
+    'No guest files yet. When guests scan the QR code and send files, they will wait here for your approval.',
+    '暂无访客文件。访客扫描二维码发送后，文件会在此处等待您批准。',
+  ],
+  'guestAccess.from': ['Từ: {detail}', 'From: {detail}', '来自：{detail}'],
+  'guestAccess.dangerousWarn': [
+    '⚠️ Đây là file chương trình/chạy lệnh — chỉ duyệt nhận nếu bạn tin người gửi (AirBridge VN không bao giờ tự mở).',
+    '⚠️ This is a program/script file — only approve it if you trust the sender (AirBridge VN never opens it automatically).',
+    '⚠️ 这是程序/脚本文件——仅在信任发送者时才批准（AirBridge VN 绝不会自动打开）。',
+  ],
+  'guestAccess.confirmAcceptAnyway': ['Xác nhận vẫn nhận', 'Confirm accept anyway', '确认仍要接收'],
+  'guestAccess.approve': ['✅ Duyệt vào Hộp thư', '✅ Approve into Inbox', '✅ 批准进入收件箱'],
+  'guestAccess.confirmDelete': ['Xác nhận xóa', 'Confirm delete', '确认删除'],
+  'guestAccess.rejectDelete': ['🗑️ Từ chối & xóa', '🗑️ Reject & delete', '🗑️ 拒绝并删除'],
+  'guestAccess.sessionsTitle': ['Mã QR khách đã tạo ({count})', 'Guest QR codes created ({count})', '已创建的访客二维码（{count}）'],
+  'guestAccess.sessionLeft': ['🟢 Còn {time}', '🟢 {time} left', '🟢 剩余 {time}'],
+  'guestAccess.sessionOff': ['Đã tắt', 'Turned off', '已关闭'],
+  'guestAccess.sessionExpired': ['Hết giờ', 'Expired', '已过期'],
+  'guestAccess.sessionUsage': [
+    '{files}/{maxFiles} file · {used}/{maxTotal}',
+    '{files}/{maxFiles} files · {used}/{maxTotal}',
+    '{files}/{maxFiles} 个文件 · {used}/{maxTotal}',
+  ],
+  'guestAccess.revoke': ['Thu hồi', 'Revoke', '撤销'],
+  'guestAccess.categoryImages': ['Ảnh', 'Photos', '照片'],
+  'guestAccess.categoryVideos': ['Video', 'Videos', '视频'],
+  'guestAccess.categoryDocuments': ['Tài liệu', 'Documents', '文档'],
+  'guestAccess.categoryAudio': ['Âm thanh', 'Audio', '音频'],
+  'guestAccess.categoryArchives': ['File nén', 'Archives', '压缩文件'],
+  'guestAccess.categoryOther': ['Khác', 'Other', '其他'],
+  'guestAccess.toastOpened': [
+    'Đã mở mã QR cho khách — cho khách quét mã ngay nhé',
+    'Guest QR code is open — have guests scan it now',
+    '访客二维码已开启——请访客立即扫码',
+  ],
+  'guestAccess.toastCreateFailed': ['Không tạo được mã QR khách', 'Could not create the guest QR code', '无法创建访客二维码'],
+  'guestAccess.toastRevoked': ['Đã tắt mã QR khách ngay lập tức', 'Guest QR code turned off immediately', '访客二维码已立即关闭'],
+  'guestAccess.toastRevokeFailed': ['Không tắt được mã QR khách', 'Could not turn off the guest QR code', '无法关闭访客二维码'],
+  'guestAccess.toastApproved': [
+    'Đã nhận file của khách vào Hộp thư PC ✅',
+    'Guest file received into the PC Inbox ✅',
+    '访客文件已进入电脑收件箱 ✅',
+  ],
+  'guestAccess.toastApproveFailed': ['Không duyệt được file này', 'Could not approve this file', '无法批准此文件'],
+  'guestAccess.toastRejected': ['Đã từ chối và xóa file tạm 🗑️', 'Rejected and deleted the temporary file 🗑️', '已拒绝并删除临时文件 🗑️'],
+  'guestAccess.toastRejectFailed': ['Không xóa được file này', 'Could not delete this file', '无法删除此文件'],
+  'guestAccess.toastJustSent': [
+    '🎟️ Khách vừa gửi “{title}” — chờ bạn duyệt',
+    '🎟️ A guest just sent “{title}” — waiting for your approval',
+    '🎟️ 访客刚发送了“{title}”——等待您批准',
+  ],
+  'guestAccess.toastViewNow': ['Xem ngay', 'View now', '立即查看'],
+
+  // Nhãn phiên lớp học + hướng dẫn giáo viên (school-session.ts).
+  // Nhãn cũ tiếng Việt vẫn parse được; nhãn mới theo locale lúc tạo phiên.
+  'school.labelPrefix': ['Lớp học', 'Classroom', '课堂'],
+  'school.defaultClassName': ['Buổi học', 'Class session', '课堂活动'],
+  'school.purposeAssignment': ['Thu bài tập', 'Collect assignments', '收作业'],
+  'school.purposeAssignmentShort': ['Thu bài', 'Assignments', '作业'],
+  'school.purposeClassPhotos': ['Ảnh/video lớp', 'Class photos/videos', '班级照片/视频'],
+  'school.purposeClassPhotosShort': ['Ảnh lớp', 'Class photos', '班级照片'],
+  'school.purposeGroupDocuments': ['Tài liệu nhóm', 'Group documents', '小组资料'],
+  'school.purposeGroupDocumentsShort': ['Tài liệu nhóm', 'Group docs', '小组资料'],
+  'school.guide1': [
+    '1. Giáo viên/người tổ chức mở QR trên PC và chiếu hoặc gửi link trong lớp.',
+    '1. The teacher/organizer opens the QR code on the PC and projects it or shares the link with the class.',
+    '1. 老师/组织者在电脑上打开二维码，投屏或将链接发给全班。',
+  ],
+  'school.guide2': [
+    '2. Học sinh quét QR bằng Camera, ghi tên học sinh/nhóm rồi chọn file để gửi. Không cần cài app.',
+    '2. Students scan the QR code with the Camera, enter their student/group name, then choose files to send. No app to install.',
+    '2. 学生用相机扫描二维码，填写学生/小组名称，然后选择文件发送。无需安装应用。',
+  ],
+  'school.guide3': [
+    '3. Học sinh chỉ gửi file vào hàng chờ; không xem được file của bạn khác hay file trên PC.',
+    '3. Students only send files into the approval queue; they cannot see classmates’ files or files on the PC.',
+    '3. 学生只能将文件发送到等待队列；无法查看同学的文件或电脑上的文件。',
+  ],
+  'school.guide4': [
+    '4. Giáo viên duyệt file trong AirBridge VN rồi xuất danh sách biên nhận khi kết thúc buổi.',
+    '4. The teacher approves files in AirBridge VN, then exports the receipt list at the end of the session.',
+    '4. 老师在 AirBridge VN 中批准文件，课程结束时导出回执清单。',
+  ],
+  'school.guideNote': [
+    'Lưu ý: QR khách dùng cùng Wi-Fi với PC và tự hết hạn theo thời gian đã chọn.',
+    'Note: the guest QR uses the same Wi-Fi as the PC and expires automatically after the selected time.',
+    '注意：访客二维码与电脑使用同一 Wi-Fi，并会在所选时间后自动过期。',
+  ],
+  'inbox.schoolReceipts': [
+    '🎓 Biên nhận lớp học ({count}) CSV',
+    '🎓 Classroom receipts ({count}) CSV',
+    '🎓 课堂回执（{count}）CSV',
+  ],
 
   'section.inboxPc': ['📥 Hộp thư PC', '📥 PC Inbox', '📥 电脑收件箱'],
   'section.desktopSend': ['📤 Gửi file từ PC sang iPhone', '📤 Send files from PC to iPhone', '📤 从电脑发送文件到 iPhone'],
