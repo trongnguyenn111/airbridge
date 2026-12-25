@@ -509,6 +509,8 @@ export interface GuestPendingItem {
   id: string;
   sessionId: string;
   sessionLabel: string;
+  /** Tên học sinh/nhóm/khách tự ghi khi gửi (không phải danh tính đã xác thực). */
+  senderName?: string;
   kind: InboxItemKind;
   title: string;
   at: string;

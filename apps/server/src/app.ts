@@ -54,6 +54,7 @@ import {
   GuestPendingStore,
   GuestRateLimiter,
   GuestSessionStore,
+  sanitizeGuestSenderName,
   toPublicGuestPending,
   toPublicGuestSession,
   type GuestRateLimitConfig,
@@ -4550,7 +4551,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const itemSource: InboxItemSource = isRemoteItem ? "remote" : "guest";
     const fromLabel = isRemoteItem
       ? pendingItem.sessionLabel
-      : `Khách · ${pendingItem.sessionLabel}`;
+      : `Khách${pendingItem.senderName ? ` · ${pendingItem.senderName}` : ""} · ${pendingItem.sessionLabel}`;
 
     if (pendingItem.kind === "text" || pendingItem.kind === "link") {
       guestPending.remove(pendingItem.id);
@@ -4657,9 +4658,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     return { ok: true, data: info };
   });
 
-  app.post<{ Body: { text?: string } }>("/api/guest/public/text", async (req, reply) => {
+  app.post<{ Body: { text?: string; senderName?: string } }>("/api/guest/public/text", async (req, reply) => {
     const session = await requireActiveGuest(req, reply, "upload");
     if (!session) return;
+    const senderName = sanitizeGuestSenderName(req.body?.senderName ?? req.headers["x-guest-sender"]);
     const rawText = req.body?.text;
     if (typeof rawText !== "string" || rawText.trim().length === 0) {
       return reply.code(400).send({ ok: false, error: "Thiếu nội dung văn bản" });
@@ -4697,6 +4699,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
           id: crypto.randomUUID(),
           sessionId: session.id,
           sessionLabel: session.label,
+          ...(senderName ? { senderName } : {}),
           kind: parsedUrl ? "link" : "text",
           title,
           at: new Date().toISOString(),
@@ -4721,7 +4724,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         };
       }
 
-      const fromLabel = `Khách · ${session.label}`;
+      const fromLabel = `Khách${senderName ? ` · ${senderName}` : ""} · ${session.label}`;
       const item = await recordTextOrLinkToInbox(clipped, fromLabel, "guest", {
         allowAutoOpen: false,
       });
@@ -5263,7 +5266,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
         return reply.code(400).send({ ok: false, error: "Không có file nào được gửi" });
       }
 
-      const fromLabel = `Khách · ${session.label}`;
+      const senderName = sanitizeGuestSenderName(req.headers["x-guest-sender"]);
+      const fromLabel = `Khách${senderName ? ` · ${senderName}` : ""} · ${session.label}`;
       const pendingResults: GuestPendingItem[] = [];
       const acceptedResults: { name: string; size: number; checksumStatus: ChecksumStatus }[] = [];
       const totalWritten = written.length;
@@ -5310,6 +5314,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
             id: crypto.randomUUID(),
             sessionId: session.id,
             sessionLabel: session.label,
+            ...(senderName ? { senderName } : {}),
             kind: "file",
             title: w.baseName,
             at: new Date().toISOString(),

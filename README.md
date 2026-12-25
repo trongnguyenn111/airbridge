@@ -64,6 +64,10 @@ no-install flow (full table: [Comparison](#comparison-verifiable-facts-only)):
 Honest limits stay stated below: real iPhone/Windows/4G hardware is **not yet measured** —
 automated checks on Linux pass (**Vitest 389/389**, **real-HTTP smoke 63/63**).
 
+## AirBridge VN for classrooms & community
+
+**AirBridge VN** is the display name for this independent student project; it is not affiliated with the separate AirBridge app by Fehu Marketing. For Cosmo Hacks, the classroom workflow is: a teacher opens a temporary **AirBridge VN** Guest QR on a Windows PC, students scan it with a phone camera, add their student/group name, and send assignment files, class photos/videos, or group documents without installing an app. Guests are upload-only and cannot see other students' files; the organizer approves pending files and can export a classroom receipt CSV. Technical identifiers such as the repository slug `airbridge`, package names, storage keys, relay hostnames, and historical release assets remain unchanged for compatibility.
+
 ## Install (Simple Everyday Guide)
 
 ### 1. On Windows PC (recommended — v1.4.0 released Dec 24, 2026)

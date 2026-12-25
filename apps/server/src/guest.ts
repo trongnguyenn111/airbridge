@@ -51,6 +51,28 @@ export const DEFAULT_GUEST_RATE_LIMIT: GuestRateLimitConfig = {
   infoWindowMs: 60_000,
 };
 
+/** Tên học sinh/nhóm tự ghi: chỉ để giáo viên phân loại, không phải xác thực danh tính. */
+export function sanitizeGuestSenderName(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  const clean = decoded
+    .normalize("NFC")
+    .split("")
+    .map((char) => (char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127 ? char : " "))
+    .join("")
+    .replace(/[<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 48)
+    .trim();
+  return clean || undefined;
+}
+
 export function hashGuestToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
@@ -553,6 +575,8 @@ function sanitizeStoredPending(raw: unknown): StoredGuestPendingItem | null {
     at: typeof o.at === "string" ? o.at : new Date(0).toISOString(),
   };
 
+  const senderName = sanitizeGuestSenderName(o.senderName);
+  if (senderName) item.senderName = senderName;
   if (typeof o.size === "number" && Number.isFinite(o.size) && o.size >= 0) item.size = o.size;
   if (typeof o.mime === "string" && o.mime) item.mime = o.mime.slice(0, 128);
   if (typeof o.category === "string" && (INBOX_CATEGORIES as readonly string[]).includes(o.category)) {

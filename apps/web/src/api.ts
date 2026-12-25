@@ -379,6 +379,7 @@ export interface GuestPendingItem {
   id: string;
   sessionId: string;
   sessionLabel: string;
+  senderName?: string;
   kind: InboxItemKind;
   title: string;
   at: string;

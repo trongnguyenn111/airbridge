@@ -7,6 +7,12 @@ import {
   type GuestSessionCreated,
   type GuestSessionInfo,
 } from '../api';
+import {
+  buildSchoolSessionLabel,
+  SCHOOL_PURPOSES,
+  schoolTeacherGuide,
+  type SchoolPurpose,
+} from '../school-session';
 
 interface GuestAccessSectionProps {
   sessions: GuestSessionInfo[];
@@ -51,6 +57,8 @@ export default function GuestAccessSection({
   className = '',
 }: GuestAccessSectionProps) {
   const [label, setLabel] = useState('Khách gửi file');
+  const [schoolPurpose, setSchoolPurpose] = useState<SchoolPurpose>('assignment');
+  const [schoolClassName, setSchoolClassName] = useState('Buổi học hôm nay');
   const [ttlMinutes, setTtlMinutes] = useState<number>(settings?.guestDefaultTtlMinutes ?? 10);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
@@ -122,6 +130,57 @@ export default function GuestAccessSection({
         <p className="font-semibold text-cyan-50">Tường ảnh sự kiện</p>
         <p className="mt-1 text-sm text-slate-200">Sinh nhật, lớp học, đi chơi: cả nhóm quét một QR thả ảnh/video gốc vào PC, không cài app, không xem được file của nhau. Xem lại ở Hộp thư → Thêm → Tường sự kiện.</p>
         <button type="button" disabled={creating} onClick={() => { setLabel('Tường ảnh sự kiện'); setTtlMinutes(60); void onCreateSession({ label: 'Tường ảnh sự kiện', ttlMinutes: 60 }); }} className="btn-primary mt-3 min-h-[44px] !rounded-xl !px-4 text-sm">Mở Tường ảnh sự kiện 60 phút</button>
+      </div>
+
+      <div className="mt-4 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.08] px-4 py-3.5">
+        <p className="font-semibold text-emerald-50">🎓 AirBridge VN — thu bài / ảnh lớp bằng QR</p>
+        <p className="mt-1 text-sm text-slate-200">
+          Giáo viên mở một QR cho cả lớp: học sinh quét bằng Camera, ghi tên học sinh/nhóm rồi gửi bài, ảnh lớp hoặc tài liệu nhóm. Không cài app, không xem được file của nhau; file chờ giáo viên duyệt nếu chế độ duyệt đang bật.
+        </p>
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-[1fr_auto]">
+          <input
+            type="text"
+            maxLength={36}
+            aria-label="Tên lớp hoặc buổi học"
+            className="field text-sm"
+            placeholder="Tên lớp / buổi học (vd: Toán — bài về nhà)"
+            value={schoolClassName}
+            onChange={(e) => setSchoolClassName(e.target.value)}
+          />
+          <select
+            aria-label="Mục đích buổi học"
+            className="field !w-full text-sm sm:!w-auto"
+            value={schoolPurpose}
+            onChange={(e) => setSchoolPurpose(e.target.value as SchoolPurpose)}
+          >
+            {SCHOOL_PURPOSES.map((purpose) => (
+              <option key={purpose.id} value={purpose.id} className="bg-slate-900">{purpose.label}</option>
+            ))}
+          </select>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={creating}
+            onClick={() => {
+              const schoolLabel = buildSchoolSessionLabel(schoolPurpose, schoolClassName);
+              setLabel(schoolLabel);
+              setTtlMinutes(60);
+              void onCreateSession({ label: schoolLabel, ttlMinutes: 60 });
+            }}
+            className="btn-primary min-h-[44px] !rounded-xl !px-4 text-sm"
+          >
+            Mở QR lớp học 60 phút
+          </button>
+          <button
+            type="button"
+            onClick={() => onCopyUrl(schoolTeacherGuide(schoolPurpose, schoolClassName))}
+            className="btn-soft min-h-[44px] !rounded-xl !px-4 text-sm"
+          >
+            Chép hướng dẫn giáo viên
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-slate-300">Nhãn phiên: {buildSchoolSessionLabel(schoolPurpose, schoolClassName)} · QR khách dùng cùng Wi-Fi với PC.</p>
       </div>
 
       {/* Khu tạo QR khách gọn gàng: 1 nút chính nổi bật nhất */}
@@ -305,7 +364,7 @@ export default function GuestAccessSection({
                       </p>
                     )}
                     <p className="mt-1 text-xs text-slate-300">
-                      Từ: {item.sessionLabel}
+                      Từ: {item.senderName ? `${item.senderName} · ` : ''}{item.sessionLabel}
                       {item.size !== undefined ? ` · ${formatBytes(item.size)}` : ''}
                       {item.categoryLabel ? ` · ${item.categoryLabel}` : ''}
                       {' · '}
@@ -318,7 +377,7 @@ export default function GuestAccessSection({
                     )}
                     {item.dangerous && (
                       <p className="mt-2 text-xs leading-relaxed text-amber-100">
-                        ⚠️ Đây là file chương trình/chạy lệnh — chỉ duyệt nhận nếu bạn tin người gửi (AirBridge không bao giờ tự mở).
+                        ⚠️ Đây là file chương trình/chạy lệnh — chỉ duyệt nhận nếu bạn tin người gửi (AirBridge VN không bao giờ tự mở).
                       </p>
                     )}
                   </div>

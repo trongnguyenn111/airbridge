@@ -41,6 +41,7 @@ import { buildNoteChecklistMarkdown, summarizeLinkVault, summarizeNoteChecklist,
 import { buildConsentChecklist, buildDeviceStoryText, buildOfflineSurvivalKit, CONSENT_CHECKS, summarizeDeviceStory } from '../survival-kit';
 import { matchesInboxPreset, parseInboxPreset, parseInboxSortMode, sortInboxItems, type InboxPreset, type InboxSortMode } from '../inbox-view';
 import { buildGuestSenderText, buildPrintPackHtml, summarizeGuestSenders, summarizeWeeklyGoal } from '../focus-pack';
+import { buildSchoolReceiptCsv, parseSchoolSessionLabel } from '../school-session';
 import { buildBackupBuddyChecklist, summarizeFileTypeDiet, summarizeMemoryLane, summarizeTransferWindow } from '../memory-lane';
 import { buildReleaseNotesDraft, buildScreenshotChecklist, summarizeInboxHealth } from '../inbox-health';
 import { buildLocalStoreExport, parsePinnedIds, parseSavedViews, togglePinnedId, upsertSavedView, type SavedView } from '../inbox-local-store';
@@ -407,6 +408,10 @@ export default function SmartInboxSection({
   );
   const burstCompareGroup = burstRescue.groups.find((group) => group.id === burstCompareGroupId) ?? null;
   const guestRecap = useMemo(() => summarizeGuestRecap(items), [items]);
+  const schoolItems = useMemo(
+    () => items.filter((item) => item.source === 'guest' && parseSchoolSessionLabel(item.from.slice(item.from.indexOf('Lớp học · ')))),
+    [items],
+  );
   const transferDiary = useMemo(() => summarizeTransferDiary(items), [items]);
   const linkVault = useMemo(() => summarizeLinkVault(items), [items]);
   const noteChecklist = useMemo(() => summarizeNoteChecklist(items), [items]);
@@ -1370,6 +1375,11 @@ export default function SmartInboxSection({
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" onClick={() => downloadTextFile('airbridge-guest-recap.txt', buildGuestRecapManifest(guestRecap, formatBytes))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.downloadGuestRecap')}</button>
                 <button type="button" onClick={() => onCopyText(buildGuestThankYouText(guestRecap))} className="btn-ghost min-h-[44px] !rounded-xl !px-3 text-xs">{t('inbox.copyGuestThanks')}</button>
+                {schoolItems.length > 0 && (
+                  <button type="button" onClick={() => downloadTextFile('airbridge-vn-school-receipts.csv', buildSchoolReceiptCsv(schoolItems.map((item) => ({ ...item, sessionLabel: item.from.slice(item.from.indexOf('Lớp học · ')) }))))} className="btn-soft min-h-[44px] !rounded-xl !px-3 text-xs">
+                    🎓 Biên nhận lớp học ({schoolItems.length}) CSV
+                  </button>
+                )}
               </div>
             </div>
           )}

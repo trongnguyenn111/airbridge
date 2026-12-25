@@ -63,6 +63,9 @@ export default function GuestApp() {
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [senderName, setSenderName] = useState(() => {
+    try { return sessionStorage.getItem('airbridge_guest_sender_name') ?? ''; } catch { return ''; }
+  });
   const [textInput, setTextInput] = useState('');
   const [sendingText, setSendingText] = useState(false);
   const [uploads, setUploads] = useState<GuestUploadEntry[]>([]);
@@ -147,6 +150,7 @@ export default function GuestApp() {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/guest/public/upload');
       xhr.setRequestHeader('X-Guest-Token', token);
+      if (senderName.trim()) xhr.setRequestHeader('X-Guest-Sender', encodeURIComponent(senderName.trim().slice(0, 48)));
       if (expectedSha256) xhr.setRequestHeader('X-Expected-Sha256', expectedSha256);
 
       xhr.upload.onprogress = (e) => {
@@ -310,7 +314,7 @@ export default function GuestApp() {
           'Content-Type': 'application/json',
           'X-Guest-Token': token,
         },
-        body: JSON.stringify({ text: textInput }),
+        body: JSON.stringify({ text: textInput, senderName: senderName.trim().slice(0, 48) || undefined }),
       });
       const body = (await res.json().catch(() => null)) as {
         ok?: boolean;
@@ -347,7 +351,7 @@ export default function GuestApp() {
             <img src="/icons/icon.png" alt="" className="h-10 w-10 shrink-0 rounded-2xl" />
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold leading-tight text-slate-50">
-                AirBridge <span className="text-cyan-300">{t('guest.titleSuffix')}</span>
+                AirBridge VN <span className="text-cyan-300">{t('guest.titleSuffix')}</span>
               </h1>
               <p className="truncate text-xs text-slate-300">
                 {info ? t('guest.sendTo', { name: info.serverName }) : t('guest.noApp')}
@@ -410,6 +414,24 @@ export default function GuestApp() {
                 ? t('guest.sendFileApproval')
                 : t('guest.sendFileDirect')}
             </p>
+            <p className="mt-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-50">
+              Phiên: <strong>{info.sessionLabel}</strong>
+            </p>
+            <label className="mt-3 block text-sm font-medium text-slate-100">
+              Tên học sinh / nhóm
+              <input
+                type="text"
+                maxLength={48}
+                className="field mt-1.5 text-sm"
+                placeholder="Ví dụ: Nhóm 3 hoặc tên của bạn"
+                value={senderName}
+                onChange={(e) => {
+                  setSenderName(e.target.value);
+                  try { sessionStorage.setItem('airbridge_guest_sender_name', e.target.value); } catch { /* bỏ qua */ }
+                }}
+              />
+            </label>
+            <p className="mt-1.5 text-xs text-slate-300">Tên này chỉ giúp giáo viên/người tổ chức phân loại bài gửi; bạn không xem được file của người khác.</p>
 
             <input
               ref={fileInputRef}
